@@ -241,3 +241,25 @@ test_fmt_size() {
     assert_eq "$(fmt_size 49152)" "48 KB"
     assert_eq "$(fmt_size $((150 * 1048576 + 5)))" "150 MB"
 }
+
+# Long messages are wrapped at word boundaries in a terminal (0.3.1); scripts get them unchanged.
+test_wrap_long_messages() {
+    load_relup
+    local long="Nothing in this release can be installed by relup. It handles .rpm packages and single-file programs."
+    local out
+    out=$(wrap_text 40 "$long")
+    assert_eq "$(wc -l <<< "$out")" 3 "wrapped line count"
+    while IFS= read -r line; do
+        ((${#line} <= 40)) || fail "line longer than 40: [$line]"
+        [[ $line != *" " ]] || fail "trailing space: [$line]"
+    done <<< "$out"
+    assert_eq "$(tr '\n' ' ' <<< "$out" | sed 's/ $//')" "$long" "no words lost"
+    # continuation lines keep the indentation of the line they belong to
+    out=$(wrap_text 40 "  Note: this file is already tracked as 'Tool' (tool.conf). Saving would track it twice.")
+    while IFS= read -r line; do [[ $line == "  "[!\ ]* ]] || fail "not indented: [$line]"; done <<< "$out"
+    assert_eq "$(wrap_text 40 "short")" "short" "short text unchanged"
+    # not a terminal: nothing is wrapped
+    assert_false wrap_width 1
+    run info "$long$long"
+    assert_eq "$output" "$long$long" "info output in a pipe"
+}

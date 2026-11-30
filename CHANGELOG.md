@@ -7,6 +7,7 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 ### Added
 - **Update right after a check.** When a check finds updates, relup offers to install them ("Update localsend to 1.20.0 now?" or "Update all 2 (…) now?"). It only asks in the menu or when `relup check` runs in a terminal; `-y` never answers it, so `relup check` in a script stays read-only.
 - **Exit codes for `relup check`:** 0 everything up to date, 10 updates available, 1 a program could not be checked.
+- **Warning about tracking a program twice.** If another config already covers the file you are adding (same repository and tag prefix, and its file pattern matches), the add wizard names it and the confirmation defaults to "no".
 
 ### Fixed
 - The same version written differently by a release tag and by rpm (`1.0` and `1.0.0`, or `1.2.3-1` and `1.2.3`) was never "up to date", so such a program showed an update forever and every `update` ended with "Nothing changed".
@@ -15,6 +16,7 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ### Changed
 - The add wizard explains that the release you pick is only used to recognise the program's files, and that relup always installs the newest release. If you pick an older release, it says which release will be installed instead. (Found in live testing: picking Zen 1.24b led, without explanation, to an offer to install 1.25b.)
+- Long messages are wrapped at word boundaries, a little short of the terminal's right edge (at most 100 columns), keeping their indentation. Output to a script or a file is not wrapped.
 - LocalSend replaces Brave as the example program in the help, the add wizard and the README (Brave's newest GitHub releases are nightly builds).
 
 ## [0.3.0] - 2026-11-27

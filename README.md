@@ -54,7 +54,7 @@ https://github.com/localsend/localsend/releases
   <img src="docs/add-program.png" alt="The first step of adding a program: relup asks for a GitHub URL, owner/repo or username, with b for the menu and q to quit" width="720">
 </p>
 
-Every question shows its default in brackets (press Enter to accept it), and you can type `q` at any question to cancel (in the menu: `b` to go back to the menu, `q` to quit). You then pick a release: any release of the program will do, because it is only used to recognise the program's files (useful when a repository publishes several products). `relup` always installs and tracks the newest release, and says so if you pick an older one. Then, when the release has both an `.rpm` and an AppImage or executable, which kind you want. After that come your CPU architecture (only if the file names mention one) and the file to track (only if several match). `relup` reads the package name from the file's header, checks whether you already have the program installed, shows a short summary and asks once before saving. If the program isn't installed yet, it offers to install it.
+Every question shows its default in brackets (press Enter to accept it), and you can type `q` at any question to cancel (in the menu: `b` to go back to the menu, `q` to quit). You then pick a release: any release of the program will do, because it is only used to recognise the program's files (useful when a repository publishes several products). `relup` always installs and tracks the newest release, and says so if you pick an older one. Then, when the release has both an `.rpm` and an AppImage or executable, which kind you want. After that come your CPU architecture (only if the file names mention one) and the file to track (only if several match). `relup` reads the package name from the file's header, checks whether you already have the program installed, warns if another config already tracks the same file, shows a short summary and asks once before saving. If the program isn't installed yet, it offers to install it.
 
 Once you are tracking programs, running `relup` opens the main menu:
 
@@ -265,12 +265,14 @@ Next (0.3.1):
 - Offer to update right after a check finds updates
 - Exit codes for `relup check`, so scripts can tell "up to date" from "updates available"
 - Small fixes: version numbers written differently (`1.0` vs `1.0.0`), a clearer message for an expired token
+- A warning when the program you add is already tracked, and long messages wrapped to fit the terminal
 
 Planned:
 - A tidier main menu with a short status line (programs tracked, last check)
 - Better detection of programs installed outside `relup` (elsewhere in `PATH`, an `.rpm` under another name, Flatpak)
 - A first-run settings wizard, and restoring the default settings
-- More install types (archives such as `.tar.gz`, `.deb`, Flatpak)
+- Installing an older release on purpose
+- More install types (archives such as `.tar.gz` and AppImages packed in a `.zip`, `.deb`, Flatpak)
 - Logging
 - Pin / skip a version, and keep the previous version for rollback
 - Checking several programs in parallel

@@ -248,6 +248,33 @@ test_add_older_release_is_explained() {
     assert_not_contains "Note: you picked"
 }
 
+# A config under another name that already covers the same file would be a near-duplicate (0.3.1).
+test_add_warns_when_already_tracked() {
+    local r=acme/tool
+    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")"
+    cat > "$APPS/my-tool.conf" <<'CONF'
+NAME='My Tool'
+REPO='Acme/Tool'
+TAG_PREFIX='v'
+ASSET_REGEX='^tool-.*\.AppImage$'
+INSTALL='binary'
+BIN_NAME='tool'
+CONF
+    run cli add acme/tool <<< $'1\n'                     # Enter takes the default, which is now "no"
+    assert_contains "Note: this file is already tracked as 'My Tool' (my-tool.conf)."
+    assert_contains "Track this program? [y/N"
+    assert_contains "Cancelled."
+    assert_missing "$APPS/tool.conf"
+    run cli add acme/tool <<< $'1\ny\nn'                # saying yes still saves it
+    assert_exists "$APPS/tool.conf"
+    # a different file in the same repository, or another tag prefix, is not a duplicate
+    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.rpm "$(fake_rpm tool 2.0.0)")")"
+    rm "$APPS/tool.conf"
+    run cli add acme/tool <<< $'1\nn'
+    assert_not_contains "already tracked"
+    assert_contains "Track this program? [Y/n"
+}
+
 test_add_without_installable_files() {
     local r=acme/src
     set_releases $r "$(mk_release v1.0.0 "$(mk_asset $r v1.0.0 src-1.0.0.tar.gz "tgz")" "$(mk_asset $r v1.0.0 src-1.0.0.zip "zip")")"

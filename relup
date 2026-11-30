@@ -50,10 +50,37 @@ if [[ -t 1 ]]; then
 else
     C_RED=""; C_GRN=""; C_YEL=""; C_BLD=""; C_RST=""
 fi
-info() { printf '%s\n' "$*"; }
-ok()   { printf '%s%s%s\n' "$C_GRN" "$*" "$C_RST"; }
-warn() { progress_done; printf '%s%s%s\n' "$C_YEL" "$*" "$C_RST" >&2; }
-err()  { progress_done; printf '%s%s%s\n' "$C_RED" "$*" "$C_RST" >&2; }
+# Long messages are wrapped at word boundaries so they don't run into the terminal's right edge.
+# Only in a terminal: scripts and logs get every message on one line, as before.
+WRAP_MAX=100
+wrap_width() {  # wrap_width <fd>: prints the width to wrap at, or fails when <fd> isn't a terminal
+    [[ -t $1 ]] || return 1
+    local size cols
+    size=$(stty size < /dev/tty 2>/dev/null) || return 1
+    cols=${size#* }
+    [[ $cols =~ ^[0-9]+$ ]] || return 1
+    cols=$((cols - 2))                       # a small margin from the edge
+    if ((cols > WRAP_MAX)); then cols=$WRAP_MAX; fi
+    if ((cols < 40)); then cols=40; fi
+    printf '%s' "$cols"
+}
+wrap_text() {  # wrap_text <width> <text>: continuation lines keep the line's own indentation
+    local width=$1 line indent
+    while IFS= read -r line; do
+        if ((${#line} <= width)); then printf '%s\n' "$line"; continue; fi
+        indent=${line%%[! ]*}
+        printf '%s\n' "${line#"$indent"}" | fold -s -w $((width - ${#indent})) | sed -E "s/ +\$//; s/^/${indent}/"
+    done <<< "$2"
+}
+_say() {  # _say <fd> <colour> <text>
+    local w text=$3
+    if ((${#text} > 40)) && w=$(wrap_width "$1"); then text=$(wrap_text "$w" "$text"); fi
+    printf '%s%s%s\n' "$2" "$text" "${2:+$C_RST}" >&"$1"
+}
+info() { _say 1 "" "$*"; }
+ok()   { _say 1 "$C_GRN" "$*"; }
+warn() { progress_done; _say 2 "$C_YEL" "$*"; }
+err()  { progress_done; _say 2 "$C_RED" "$*"; }
 
 # A status line for slow steps ("Checking for updates 2/5: localsend..."), rewritten in place and
 # removed when done. Only in a terminal, so scripts and logs get clean output.
@@ -1375,6 +1402,20 @@ default_name_from_asset() {  # LocalSend-1.19.0-linux-x86-64.rpm -> LocalSend ; 
     pretty_name "$base"
 }
 
+# Prints "<id><TAB><name>" for each tracked program whose config already covers this file: the same
+# repository and tag prefix, and an ASSET_REGEX that matches the file name. Configs with errors are skipped.
+tracking_configs() {  # tracking_configs <owner/repo> <tag-prefix> <file-name>
+    local id
+    for id in $(list_app_ids); do
+        (
+            load_app "$id" 2>/dev/null || exit 0
+            [[ ${REPO,,} == "${1,,}" && $TAG_PREFIX == "$2" ]] || exit 0
+            jq -en --arg re "$ASSET_REGEX" --arg n "$3" '$n | test($re)' >/dev/null 2>&1 || exit 0
+            printf '%s\t%s\n' "$id" "$NAME"
+        )
+    done
+}
+
 add_program() {  # add_program [url|owner/repo]
     local input=${1:-} prefix version regex name id file pkg="" installed status target v how="" newest
     info "${C_BLD}Add a program${C_RST}   (source: GitHub)"
@@ -1448,7 +1489,14 @@ add_program() {  # add_program [url|owner/repo]
     fi
     file="${APPS_DIR}/${id}.conf"
     if [[ -f $file ]]; then warn "  Note: ${id}.conf already exists and would be replaced."; fi
-    confirm_strict "Track this program?" y || { info "Cancelled."; return 1; }
+    # A config under another name that already covers this file would make a near-duplicate entry.
+    local dup_id dup_name track_default=y
+    while IFS=$'\t' read -r dup_id dup_name; do
+        [[ -n $dup_id && $dup_id != "$id" ]] || continue
+        warn "  Note: this file is already tracked as '${dup_name}' (${dup_id}.conf). Saving would track the same program twice."
+        track_default=n
+    done < <(tracking_configs "$W_REPO" "$prefix" "$W_ASSET")
+    confirm_strict "Track this program?" "$track_default" || { info "Cancelled."; return 1; }
     if [[ -f $file ]]; then
         confirm_strict "Replace the existing ${id}.conf?" n || { info "Cancelled."; return 1; }
     fi
