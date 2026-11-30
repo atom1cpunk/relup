@@ -4,6 +4,8 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-30
+
 ### Added
 - **Update right after a check.** When a check finds updates, relup offers to install them ("Update localsend to 1.20.0 now?" or "Update all 2 (…) now?"). It only asks in the menu or when `relup check` runs in a terminal; `-y` never answers it, so `relup check` in a script stays read-only.
 - **Exit codes for `relup check`:** 0 everything up to date, 10 updates available, 1 a program could not be checked.
@@ -79,7 +81,8 @@ First public release.
 - Interactive menu, `--help`, and plain-text per-program config files that are parsed as data, never executed.
 - Support for `.rpm` packages installed with `dnf`.
 
-[Unreleased]: https://github.com/atom1cpunk/relup/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/atom1cpunk/relup/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/atom1cpunk/relup/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/atom1cpunk/relup/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/atom1cpunk/relup/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/atom1cpunk/relup/releases/tag/v0.2.0

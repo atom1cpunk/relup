@@ -6,7 +6,7 @@ An interactive Bash tool that keeps programs you installed by hand up to date, s
 
 If you download `.rpm` packages, AppImages or single executables from GitHub release pages instead of using a package repository, `relup` remembers where each one came from, tells you when a newer release exists, and updates one program or all of them in a single step. It can even keep itself up to date.
 
-> **Status:** early development (v0.3.0). It installs **`.rpm` packages via `dnf`** (Fedora, RHEL and relatives) and **single-file programs** (AppImages, executables, scripts). Archives such as `.tar.gz` and other package formats are planned, see the [roadmap](#roadmap). GitHub is the only release source.
+> **Status:** early development (v0.3.1). It installs **`.rpm` packages via `dnf`** (Fedora, RHEL and relatives) and **single-file programs** (AppImages, executables, scripts). Archives such as `.tar.gz` and other package formats are planned, see the [roadmap](#roadmap). GitHub is the only release source.
 
 ## Features
 
@@ -260,12 +260,6 @@ tests/run.sh -v            # also show the output of passing tests
 The tests need only `bash`, `jq` and coreutils. They use the real `jq` but replace `curl`, `rpm` and `sudo` with small fakes (in `tests/mocks/`): a pretend GitHub served from files, a pretend rpm database, and a `sudo dnf` that only updates that database. Each test runs in its own temporary home folder, so your real configuration, installed programs and the network are never touched. GitHub runs the same checks (syntax, `shellcheck` and the tests) on every push and pull request.
 
 ## Roadmap
-
-Next (0.3.1):
-- Offer to update right after a check finds updates
-- Exit codes for `relup check`, so scripts can tell "up to date" from "updates available"
-- Small fixes: version numbers written differently (`1.0` vs `1.0.0`), a clearer message for an expired token
-- A warning when the program you add is already tracked, and long messages wrapped to fit the terminal
 
 Planned:
 - A tidier main menu with a short status line (programs tracked, last check)
