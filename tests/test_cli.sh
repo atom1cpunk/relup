@@ -232,6 +232,22 @@ test_add_recognises_existing_copy() {        # the Caligula case from the live t
     [[ -z $(download_requests) ]] || fail "something was downloaded:\n$(download_requests)"
 }
 
+# The live test of 0.3.1: picking an older release (Zen 1.24b) silently led to an offer to install
+# the newest. Until installing an older release is supported, the wizard must say so plainly.
+test_add_older_release_is_explained() {
+    local r=acme/tool
+    set_releases $r \
+        "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")" \
+        "$(mk_release v1.0.0 --date 2026-01-01 "$(mk_asset $r v1.0.0 tool-1.0.0.AppImage "$(fake_elf 1)")")"
+    run cli add acme/tool <<< $'2\ny\nn'                 # pick the older release, track it, don't install
+    assert_status 0
+    assert_contains "relup always installs the newest release, whichever you pick."
+    assert_contains "Note: you picked v1.0.0, but relup tracks the newest release, so it will install v2.0.0."
+    assert_contains "Tool: not installed -> 2.0.0"
+    run cli add acme/tool <<< $'1\ny\ny\nn'              # the newest: no note (y = replace the config)
+    assert_not_contains "Note: you picked"
+}
+
 test_add_without_installable_files() {
     local r=acme/src
     set_releases $r "$(mk_release v1.0.0 "$(mk_asset $r v1.0.0 src-1.0.0.tar.gz "tgz")" "$(mk_asset $r v1.0.0 src-1.0.0.zip "zip")")"
@@ -251,6 +267,7 @@ test_add_uses_tag_from_url() {
     assert_status 0
     assert_contains "Using release v1.0.0 from the URL."
     assert_contains "File:        tool-1.0.0.AppImage"
+    assert_contains "Note: you picked v1.0.0, but relup tracks the newest release, so it will install v2.0.0."
 }
 
 test_add_browse_user_repos() {

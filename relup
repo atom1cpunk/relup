@@ -1205,8 +1205,9 @@ wizard_pick_release() {  # sets W_RELEASE (json) and W_TAGNAME
                                | join("\t")' <<< "$releases")
     ((${#rows[@]})) || { err "No published releases with downloadable files in ${W_REPO}."; return 1; }
     info
-    info "Recent releases (1 = latest). Some repos publish several products;"
-    info "pick a release of the product you want to track."
+    info "Recent releases (1 = latest). Pick a release of the program you want to track."
+    info "It is only used to recognise the program's files (some repos publish several"
+    info "products): ${TOOL_NAME} always installs the newest release, whichever you pick."
     for row in "${rows[@]:0:shown}"; do
         i=$((i + 1))
         IFS=$'\t' read -r t d c <<< "$row"
@@ -1375,7 +1376,7 @@ default_name_from_asset() {  # LocalSend-1.19.0-linux-x86-64.rpm -> LocalSend ; 
 }
 
 add_program() {  # add_program [url|owner/repo]
-    local input=${1:-} prefix version regex name id file pkg="" installed status target v how=""
+    local input=${1:-} prefix version regex name id file pkg="" installed status target v how="" newest
     info "${C_BLD}Add a program${C_RST}   (source: GitHub)"
     if [[ -z $input ]]; then
         info "Enter a GitHub URL, owner/repo, or just a username to browse their repos."
@@ -1398,6 +1399,14 @@ add_program() {  # add_program [url|owner/repo]
     regex=$(build_asset_regex "$W_ASSET" "$version")
     if ! jq -en --arg re "$regex" --arg n "$W_ASSET" '$n | test($re)' >/dev/null 2>&1; then
         warn "Generated pattern doesn't match the chosen file; you may need to edit it afterwards."
+    fi
+    # Picking an older release is usually deliberate, so say plainly that it isn't what gets installed.
+    newest=$(jq -r --arg p "$prefix" --arg re "$regex" "${MATCHING_RELEASES_JQ}"' | first | .tag // empty' \
+                 <<< "$W_RELEASES" 2>/dev/null || true)
+    if [[ -n $newest && $newest != "$W_TAGNAME" ]]; then
+        info
+        warn "Note: you picked ${W_TAGNAME}, but ${TOOL_NAME} tracks the newest release, so it will install ${newest}."
+        warn "      Installing an older release on purpose isn't supported yet (planned)."
     fi
 
     # Everything below is worked out automatically; nothing here needs typing.

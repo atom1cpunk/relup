@@ -14,6 +14,7 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 - Repository descriptions shown by the add wizard are stripped of terminal control characters, so a description can't change your terminal.
 
 ### Changed
+- The add wizard explains that the release you pick is only used to recognise the program's files, and that relup always installs the newest release. If you pick an older release, it says which release will be installed instead. (Found in live testing: picking Zen 1.24b led, without explanation, to an offer to install 1.25b.)
 - LocalSend replaces Brave as the example program in the help, the add wizard and the README (Brave's newest GitHub releases are nightly builds).
 
 ## [0.3.0] - 2026-11-27
