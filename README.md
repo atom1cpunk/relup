@@ -6,7 +6,7 @@ An interactive Bash tool that keeps programs you installed by hand up to date, s
 
 If you download `.rpm` packages, AppImages or single executables from GitHub release pages instead of using a package repository, `relup` remembers where each one came from, tells you when a newer release exists, and updates one program or all of them in a single step. It can even keep itself up to date.
 
-> **Status:** early development (v0.3.0). It installs **`.rpm` packages via `dnf`** (Fedora, RHEL and relatives) and **single-file programs** (AppImages, executables, scripts). Archives such as `.tar.gz`, other package formats and other sources are planned, see the [roadmap](#roadmap).
+> **Status:** early development (v0.3.0). It installs **`.rpm` packages via `dnf`** (Fedora, RHEL and relatives) and **single-file programs** (AppImages, executables, scripts). Archives such as `.tar.gz` and other package formats are planned, see the [roadmap](#roadmap). GitHub is the only release source.
 
 ## Features
 
@@ -47,7 +47,7 @@ relup
 On first run, `relup` offers to add your first program. For example, enter:
 
 ```
-https://github.com/brave/brave-browser/releases
+https://github.com/localsend/localsend/releases
 ```
 
 <p align="center">
@@ -64,7 +64,7 @@ Once you are tracking programs, running `relup` opens the main menu:
 
 Every question in the menu, including yes/no questions, also accepts `b` to drop what you are doing and go straight back to the menu, and `q` to quit `relup`. The hint is shown next to each question. After each job, `relup` waits so you can read the output, then lets you return to the menu (Enter) or quit (`q`).
 
-While `relup` asks GitHub about your programs (checking or updating), a status line shows which program it is on, for example `Checking for updates 2/5: brave-browser...`. It disappears when the results appear.
+While `relup` asks GitHub about your programs (checking or updating), a status line shows which program it is on, for example `Checking for updates 2/5: localsend...`. It disappears when the results appear.
 
 ## Commands
 
@@ -160,8 +160,8 @@ Files live in `~/.config/relup/` (or `$XDG_CONFIG_HOME/relup/`):
 ~/.config/relup/
 ├── settings.conf        relup's own settings
 └── apps.d/
-    ├── brave-browser.conf
-    └── enteauth.conf    one file per tracked program
+    ├── localsend.conf
+    └── ente-auth.conf   one file per tracked program
 ```
 
 Two more folders hold data that `relup` can recreate: `~/.cache/relup/` (saved GitHub answers) and `~/.local/state/relup/installed/` (what was installed, for single-file programs). Both honour `XDG_CACHE_HOME` and `XDG_STATE_HOME`.
@@ -255,12 +255,21 @@ The tests need only `bash`, `jq` and coreutils. They use the real `jq` but repla
 
 ## Roadmap
 
-- GitLab as a second release source
+Next (0.3.1):
+- Offer to update right after a check finds updates
+- Exit codes for `relup check`, so scripts can tell "up to date" from "updates available"
+- Small fixes: version numbers written differently (`1.0` vs `1.0.0`), a clearer message for an expired token
+
+Planned:
+- A tidier main menu with a short status line (programs tracked, last check)
+- Better detection of programs installed outside `relup` (elsewhere in `PATH`, an `.rpm` under another name, Flatpak)
+- A first-run settings wizard, and restoring the default settings
 - More install types (archives such as `.tar.gz`, `.deb`, Flatpak)
 - Logging
-- Pin / skip a version
-- Keep the previous version for rollback
+- Pin / skip a version, and keep the previous version for rollback
 - Checking several programs in parallel
+
+**GitHub is the only release source.** Other sources, such as GitLab, are not planned until `relup`'s features and design have settled.
 
 ## Security notes
 

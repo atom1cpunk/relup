@@ -55,7 +55,7 @@ ok()   { printf '%s%s%s\n' "$C_GRN" "$*" "$C_RST"; }
 warn() { progress_done; printf '%s%s%s\n' "$C_YEL" "$*" "$C_RST" >&2; }
 err()  { progress_done; printf '%s%s%s\n' "$C_RED" "$*" "$C_RST" >&2; }
 
-# A status line for slow steps ("Checking for updates 2/5: brave..."), rewritten in place and
+# A status line for slow steps ("Checking for updates 2/5: localsend..."), rewritten in place and
 # removed when done. Only in a terminal, so scripts and logs get clean output.
 PROGRESS_SHOWN=0
 progress() {  # progress <text>
@@ -115,7 +115,7 @@ ENVIRONMENT
   VISUAL / EDITOR         Editor used by 'edit' and 'config'.
 
 EXAMPLES
-  ${TOOL_NAME} add https://github.com/brave/brave-browser/releases
+  ${TOOL_NAME} add https://github.com/localsend/localsend/releases
   ${TOOL_NAME} check
   ${TOOL_NAME} update --all --dry-run
   ${TOOL_NAME} update --all
@@ -424,7 +424,8 @@ gh_api() {  # gh_api <path> -> prints the JSON body
 }
 
 # Prints normalized releases: [{tag, draft, prerelease, date, assets:[{name,url,size,digest}]}]
-# Other sources (e.g. GitLab) can be added later by providing <source>_releases with the same output.
+# Other sources could be added by providing <source>_releases with the same output. None is planned
+# until relup's features and design have settled (see CLAUDE.md).
 github_releases() {  # github_releases <owner/repo> [page]
     local json page=${2:-1} query="per_page=100"
     if ((page > 1)); then query+="&page=${page}"; fi
@@ -1050,14 +1051,14 @@ slugify() {
     tr 'A-Z' 'a-z' <<< "$1" | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//'
 }
 
-pretty_name() {  # brave-browser -> Brave Browser
+pretty_name() {  # ente-auth -> Ente Auth
     tr '_-' '  ' <<< "$1" | sed -E 's/\b(.)/\u\1/g'
 }
 
 regex_escape() { printf '%s' "$1" | sed -E 's/[][\\.^$*+?(){}|]/\\&/g'; }
 
 # Turns a concrete file name into a pattern that survives version bumps:
-#   brave-browser-1.85.118-1.x86_64.rpm -> ^brave-browser-[0-9][0-9.]*-1\.x86_64\.rpm$
+#   LocalSend-1.19.0-linux-x86-64.rpm -> ^LocalSend-[0-9][0-9.]*-linux-x86-64\.rpm$
 build_asset_regex() {  # build_asset_regex <asset-name> <version>
     local name=$1 ver=$2 out="" head tail
     local before_re='[0-9.]$' after_re='^([0-9]|\.[0-9])'
@@ -1319,7 +1320,7 @@ add_program() {  # add_program [url|owner/repo]
     info "${C_BLD}Add a program${C_RST}   (source: GitHub)"
     if [[ -z $input ]]; then
         info "Enter a GitHub URL, owner/repo, or just a username to browse their repos."
-        info "  e.g. https://github.com/brave/brave-browser/releases"
+        info "  e.g. https://github.com/localsend/localsend/releases"
         ask_choice "GitHub URL, owner/repo or username" || return 1
         input=$ANSWER
     fi
