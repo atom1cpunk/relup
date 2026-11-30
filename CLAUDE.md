@@ -6,7 +6,7 @@ Read this file at the start of every session. It carries the context from the cl
 
 A single-file Bash tool (`relup`) that keeps programs installed by hand up to date from their GitHub release pages. It has an interactive menu and plain commands (`add`, `list`, `check`, `update <id>|--all`, `edit`, `remove`, `config`). Author: Dmitry Goldshmidt, GPLv3. Repo: `atom1cpunk/relup`.
 
-- Current code version: **0.3.1** (`TOOL_VERSION` in the script), merged to `main` 2026-11-30. Tagged releases: `v0.2.0`, `v0.2.1`, `v0.3.0` (the `v0.3.1` GitHub release is not created yet). The next version is 0.4.0 (see the roadmap).
+- Current code version: **0.3.1** (`TOOL_VERSION` in the script), released 2026-11-30. Tagged releases: `v0.2.0`, `v0.2.1`, `v0.3.0`, `v0.3.1`. The next version is 0.4.0 (see the roadmap).
 - Target system: Fedora (bash 4.4+, `curl`, `jq`, `sha256sum`, `rpm`, `dnf`). The `gh` CLI is installed and logged in.
 - The tool was renamed from `ghup` to `relup` before the first commit. The name may change again, so never hard-code it: use `TOOL_NAME` / `TOOL_VERSION`.
 
