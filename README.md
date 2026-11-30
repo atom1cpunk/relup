@@ -104,7 +104,11 @@ When there is no input to answer a question (for example `relup -y update --all`
 
 - **RELEASED** is the date the latest release was published on GitHub.
 - **INSTALLED ON** is when the package was installed or last upgraded.
-- Build suffixes are ignored when comparing, so `1.19.0+65` installed counts as up to date against a `1.19.0` release (as with `localsend` above).
+- Build suffixes are ignored when comparing, so `1.19.0+65` installed counts as up to date against a `1.19.0` release (as with `localsend` above). Versions written differently also count as the same: `1.0` and `1.0.0`, or a `1.2.3-1` release and an installed `1.2.3`.
+
+When updates are found, `relup` offers to install them straight away: `Update localsend to 1.20.0 now?`, or `Update all 2 (…) now?` for several. It only asks in the menu or when you run `relup check` yourself in a terminal, and `-y` never answers it, so `relup check` in a script or cron job never installs anything.
+
+`relup check` ends with an exit code that scripts can use: **0** everything is up to date, **10** updates are available, **1** at least one program could not be checked.
 
 ### Previewing an update
 
@@ -242,6 +246,8 @@ Without authentication, GitHub allows 60 API requests per hour, and each program
 2. If you use the GitHub CLI, set `USE_GH_AUTH=yes` in `settings.conf` to reuse its login (`gh auth login`), so there is no token to manage. The token is only ever sent to `api.github.com`, and is handed to `curl` on its standard input, so it never appears in the process list. `GITHUB_TOKEN` wins if both are set.
 
 If you do run out of requests, `relup` falls back to the last saved answer and tells you so, instead of failing. Set `CACHE=no` to turn the cache off; it is always safe to delete `~/.cache/relup/`. Never commit a token to a repository.
+
+If a token has expired or been revoked, GitHub answers "401" and `relup` says so (renew `GITHUB_TOKEN`, or run `gh auth login` when using `USE_GH_AUTH=yes`), and uses the last saved answer where it has one.
 
 ## Tests
 

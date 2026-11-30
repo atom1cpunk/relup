@@ -12,7 +12,7 @@ test_latest_release_skips_drafts_prereleases_and_other_products() {
     app_conf enteauth REPO=$r TAG_PREFIX=auth-v 'ASSET_REGEX=x86_64.*\.rpm$' PKG=enteauth
     rpm_installed enteauth 4.0.0
     run cli check
-    assert_status 0
+    assert_status 10                                    # updates available
     assert_line '^1 +enteauth +4\.0\.0 +5\.0\.0 +2026-10-01 +[0-9]{4}-[0-9]{2}-[0-9]{2} +update available$'
 }
 

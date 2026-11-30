@@ -4,6 +4,18 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+- **Update right after a check.** When a check finds updates, relup offers to install them ("Update localsend to 1.20.0 now?" or "Update all 2 (…) now?"). It only asks in the menu or when `relup check` runs in a terminal; `-y` never answers it, so `relup check` in a script stays read-only.
+- **Exit codes for `relup check`:** 0 everything up to date, 10 updates available, 1 a program could not be checked.
+
+### Fixed
+- The same version written differently by a release tag and by rpm (`1.0` and `1.0.0`, or `1.2.3-1` and `1.2.3`) was never "up to date", so such a program showed an update forever and every `update` ended with "Nothing changed".
+- An expired or revoked token (HTTP 401) gave a vague "GitHub API returned HTTP 401". relup now says the token is the problem and how to renew it, and uses the last saved answer if it has one.
+- Repository descriptions shown by the add wizard are stripped of terminal control characters, so a description can't change your terminal.
+
+### Changed
+- LocalSend replaces Brave as the example program in the help, the add wizard and the README (Brave's newest GitHub releases are nightly builds).
+
 ## [0.3.0] - 2026-11-27
 
 ### Added

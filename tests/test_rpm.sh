@@ -8,7 +8,7 @@ test_check_shows_each_state() {
     std_rpm_app old 2.0.0;     rpm_installed old 1.0.0
     std_rpm_app absent 2.0.0
     run cli check
-    assert_status 0
+    assert_status 10                                    # "old" has an update
     assert_line '^1 +absent +none +2\.0\.0 +2026-11-20 +- +not installed$'
     assert_line '^2 +current +2\.0\.0\+5 +2\.0\.0 .*up to date$'
     assert_line '^3 +newer +3\.0\.0 +2\.0\.0 .*up to date$'

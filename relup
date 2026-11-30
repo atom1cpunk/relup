@@ -408,6 +408,15 @@ gh_api() {  # gh_api <path> -> prints the JSON body
             fi ;;
         304)
             if [[ $cached -eq 1 ]]; then cat "$cfile"; touch "$cfile" "$efile" 2>/dev/null || true; else err "Unexpected 'not modified' reply from GitHub."; rc=1; fi ;;
+        401)
+            err "GitHub rejected the login token (HTTP 401): it has probably expired or been revoked."
+            err "  Renew GITHUB_TOKEN, or run 'gh auth login' if USE_GH_AUTH=yes."
+            if [[ $cached -eq 1 ]]; then
+                warn "Using the last saved data for ${path%%\?*}."
+                cat "$cfile"
+            else
+                rc=1
+            fi ;;
         403|429)
             if [[ $cached -eq 1 ]]; then
                 warn "GitHub's API limit was reached; using the last saved data for ${path%%\?*}."
@@ -679,11 +688,21 @@ STATUS_FRESH=0
 # rpm versions often carry build metadata the release tag lacks (1.19.0+65 vs tag 1.19.0).
 version_norm() { local v=${1#v}; printf '%s' "${v%%+*}"; }
 
+# The same version is often written differently by a release tag and by rpm: 1.0 / 1.0.0, or
+# 1.2.3-1 (a packaging release number) / 1.2.3. Used only to decide "same version".
+version_canon() {
+    local v
+    v=$(version_norm "$1")
+    if [[ $v =~ ^(.*[0-9])-[0-9]+$ ]]; then v=${BASH_REMATCH[1]}; fi
+    while [[ $v == *.0 ]]; do v=${v%.0}; done
+    printf '%s' "$v"
+}
+
 version_ge() {  # true when <a> is the same as, or newer than, <b>
     local a b
     a=$(version_norm "$1"); b=$(version_norm "$2")
     [[ $a =~ ^[0-9] && $b =~ ^[0-9] ]] || return 1      # "none", "?" and the like never count as a version
-    [[ $a == "$b" ]] && return 0
+    [[ $a == "$b" || $(version_canon "$a") == "$(version_canon "$b")" ]] && return 0
     [[ $(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n1) == "$a" ]]
 }
 
@@ -1027,8 +1046,13 @@ update_all() {
         if ((NO_INPUT)); then err "Nothing updated (no answer to 'Proceed with all?'; use -y to run unattended)."; return 1; fi
         return 0
     fi
+    update_ids "${todo[@]}"
+}
+
+update_ids() {  # update_ids <id>...: updates them without asking each time; reports failures
+    local id failed=()
     SKIP_UPDATE_CONFIRM=1
-    for id in "${todo[@]}"; do
+    for id in "$@"; do
         update_app "$id" || failed+=("$id")
         if ((BACK_TO_MENU)); then SKIP_UPDATE_CONFIRM=0; return 0; fi
     done
@@ -1037,6 +1061,41 @@ update_all() {
         err "Failed: ${failed[*]}"
         return 1
     fi
+}
+
+updates_found() {  # prints the ids whose status is "update available"
+    local id
+    for id in $(list_app_ids); do
+        if [[ ${ST_STATE[$id]:-} == "update available" ]]; then printf '%s\n' "$id"; fi
+    done
+}
+
+# After a check, offer to install what it found. Only asked in the menu or in a terminal, and -y
+# never answers it, so "relup check" in a script or cron job stays read-only.
+offer_updates() {
+    local todo=() q
+    mapfile -t todo < <(updates_found)
+    ((${#todo[@]})) || return 0
+    info
+    if ((${#todo[@]} == 1)); then
+        q="Update ${todo[0]} to ${ST_LATEST[${todo[0]}]} now?"
+    else
+        q="Update all ${#todo[@]} (${todo[*]}) now?"
+    fi
+    confirm_strict "$q" n || return 0
+    info
+    update_ids "${todo[@]}"
+}
+
+check_exit_code() {  # 1 = a program could not be checked, 10 = updates available, 0 = nothing to do
+    local id code=0
+    for id in $(list_app_ids); do
+        case ${ST_STATE[$id]:-error} in
+            error) return 1 ;;
+            "update available") code=10 ;;
+        esac
+    done
+    return $code
 }
 
 # ---------- add a program (guided) ----------
@@ -1102,7 +1161,7 @@ wizard_pick_user_repo() {  # sets W_REPO
     json=$(gh_api "users/${user}/repos?per_page=100&sort=pushed") || return 1
     progress_done
     mapfile -t rows < <(jq -r '.[] | select(.archived | not)
-                               | [.name, ((.description // "") | .[0:60])] | join("\t")' <<< "$json")
+                               | [.name, ((.description // "") | gsub("\\p{Cc}"; "") | .[0:60])] | join("\t")' <<< "$json")
     ((${#rows[@]})) || { err "No public repositories found for ${user}."; return 1; }
     for row in "${rows[@]:0:shown}"; do
         i=$((i + 1))
@@ -1558,7 +1617,7 @@ interactive() {
         if [[ $ANSWER =~ ^[Qq]$ ]]; then exit 0; fi
         clear_screen
         case $ANSWER in
-            1) if has_apps; then refresh_all; print_table; else warn "$none"; fi ;;
+            1) if has_apps; then refresh_all; print_table; offer_updates || true; else warn "$none"; fi ;;
             2) if has_apps; then
                    ensure_status; print_table; info
                    if pick_app; then update_app "$PICKED" || true; fi
@@ -1587,7 +1646,7 @@ require_apps() {
 }
 
 main() {
-    local args=() a
+    local args=() a rc
     for a in "$@"; do
         case $a in
             -h|--help)    usage; exit 0 ;;
@@ -1620,7 +1679,11 @@ main() {
         help)   usage ;;
         add)    add_program "${2:-}" ;;
         list)   require_apps; print_tracked ;;
-        check)  require_apps; refresh_all; print_table ;;
+        check)
+            require_apps; refresh_all; print_table
+            if [[ -t 0 && -t 1 ]]; then offer_updates || true; fi
+            rc=0; check_exit_code || rc=$?
+            exit "$rc" ;;
         update)
             require_apps
             case ${2:-} in

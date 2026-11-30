@@ -7,7 +7,8 @@
 #   any other URL                  -> $MOCK_GH/web/<host>/<path>
 #
 # Switches: $MOCK_GH/offline (curl fails as if there were no network),
-#           $MOCK_GH/ratelimit (every API request gets 403).
+#           $MOCK_GH/ratelimit (every API request gets 403),
+#           $MOCK_GH/unauthorized (requests carrying a token get 401, like an expired token).
 # Every request is appended to $MOCK_LOG as: URL <TAB> range <TAB> header|header|...
 set -u
 
@@ -46,7 +47,9 @@ body_file="" code=200 etag=""
 if [[ $url == https://api.github.com/* ]]; then
     path=${url#https://api.github.com/}
     key=$(printf '%s' "$path" | sed 's#[/?&=]#_#g')
-    if [[ -e $MOCK_GH/ratelimit ]]; then
+    if [[ -e $MOCK_GH/unauthorized && $hdr_list == *Authorization:* ]]; then
+        code=401
+    elif [[ -e $MOCK_GH/ratelimit ]]; then
         code=403; body_file=$MOCK_GH/ratelimit
     elif [[ -f $MOCK_GH/api/$key.json ]]; then
         body_file=$MOCK_GH/api/$key.json

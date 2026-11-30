@@ -14,6 +14,15 @@ test_version_compare() {
     assert_false version_ge unknown 1.0
     assert_false version_ge 1.0 none
     assert_false version_ge "?" 1.0
+    # the same version written differently (0.3.1)
+    assert_true  version_ge 1.0 1.0.0
+    assert_true  version_ge 1.0.0 1
+    assert_true  version_ge 1.2.3 1.2.3-1
+    assert_true  version_ge 10.0 10
+    assert_false version_ge 1.2.3 1.2.4-1
+    assert_false version_ge 1.1 1.10
+    assert_false version_ge 1.0 1.0.1
+    assert_eq "$(version_canon v1.20.0-3)" "1.20" "version_canon"
 }
 
 test_parse_conf_reads_data_and_never_runs_it() {
