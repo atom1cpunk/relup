@@ -18,6 +18,7 @@ A single-file Bash tool (`relup`) that keeps programs installed by hand up to da
 - `.claude/settings.json` + `.claude/hooks/check-relup.sh`: a Claude Code hook that runs `bash -n` and `shellcheck` (minus the 5 known notes) after every edit of `relup` and reports problems back to Claude.
 - `.github/workflows/tests.yml`: GitHub Actions runs `bash -n`, shellcheck and `tests/run.sh` on every push and pull request (Ubuntu runner; its shellcheck may be older than Fedora's).
 - `TODO.md` (in `.gitignore`, never committed): the user's private planning notes and roadmap (Roadmap by version, Inbox, Feature notes F1..., Completed at the bottom). Keep it in step with the roadmap below when plans change or items are finished.
+- `DESIGN.md` (in `.gitignore`, never committed): the user's private concept and design sketches (UI mock-ups, ideas still being shaped), one section per feature note (`F1`...). Keep `TODO.md` for planning; put sketches here.
 - User data (not in the repo): `~/.config/relup/settings.conf`, `~/.config/relup/apps.d/<id>.conf` (one per tracked program), cache `~/.cache/relup/`, state `~/.local/state/relup/installed/<id>`.
 
 ## Design rules (do not break these without asking)
