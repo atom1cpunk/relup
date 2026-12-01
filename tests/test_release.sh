@@ -55,7 +55,7 @@ test_required_refuses_a_plain_release() {
     imm_rpm_app tool 2.0.0 plain plain required
     run cli -y update tool
     assert_failed
-    assert_contains "v2.0.0 is not an immutable release and VERIFY_SIGNATURE=required — tool-2.0.0-1.x86_64.rpm was not installed."
+    assert_contains "v2.0.0 is neither signed by a trusted key nor an immutable release, and VERIFY_SIGNATURE=required — tool-2.0.0-1.x86_64.rpm was not installed."
     assert_no_sudo
 }
 

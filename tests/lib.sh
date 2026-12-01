@@ -10,7 +10,7 @@ RELUP="$ROOT/relup"
 setup_env() {
     T=$(mktemp -d "${TEST_TMP_ROOT:?}/t.XXXXXX")
     export HOME="$T/home"
-    export XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/state"
+    export XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/state" XDG_DATA_HOME="$T/data"
     export TMPDIR="$T/tmp"
     export MOCK_GH="$T/gh" MOCK_RPMDB="$T/rpmdb" MOCK_LOG="$T/curl.log" MOCK_SUDO_LOG="$T/sudo.log"
     unset GITHUB_TOKEN VISUAL EDITOR MOCK_DNF_NOOP MOCK_SUDO_UNLOCK
@@ -133,6 +133,35 @@ std_bin_app() {  # std_bin_app <id> <latest-version> [content]
         "$(mk_release "v$ver" "$(mk_asset "acme/$id" "v$ver" "$id-$ver-linux-x86_64.AppImage" "${3:-$(fake_elf "$ver")}")")"
     app_conf "$id" NAME="$id" SOURCE=github REPO="acme/$id" TAG_PREFIX=v \
         'ASSET_REGEX=^'"$id"'-[0-9][0-9.]*-linux-x86_64\.AppImage$' INSTALL=binary BIN_NAME="$id" VERIFY_CHECKSUM=auto
+}
+
+# ---------- OpenPGP ----------
+# Real gpg with throwaway keys (made once per test run, under $TEST_TMP_ROOT/keys). The fake curl
+# serves the fake keyserver: $MOCK_GH/web/keys.openpgp.org/vks/v1/by-fingerprint/<FPR>.
+skip_without_gpg() { if ! command -v gpg >/dev/null || ! command -v gpgv >/dev/null; then echo "skipped: gpg not installed"; exit 0; fi; }
+_tgpg() { gpg --batch --quiet --homedir "$KEY_HOME" --pinentry-mode loopback --passphrase '' "$@"; }
+test_key() {  # test_key <name>: sets KEY_HOME (holds the secret key) and KEY_FPR
+    KEY_HOME="$TEST_TMP_ROOT/keys/$1"
+    if [[ ! -d $KEY_HOME ]]; then
+        mkdir -p "$KEY_HOME"; chmod 700 "$KEY_HOME"
+        _tgpg --quick-gen-key "$1 Release <release@$1.example>" ed25519 sign never 2>/dev/null
+    fi
+    KEY_FPR=$(gpg --homedir "$KEY_HOME" --with-colons --list-keys 2>/dev/null | awk -F: '/^fpr/ { print $10; exit }')
+}
+public_key() { test_key "$1"; _tgpg --armor --export "$KEY_FPR"; }   # public_key <name> -> armored key
+publish_key() {  # publish_key <name>: puts the public key on the fake keys.openpgp.org
+    test_key "$1"
+    local f="$MOCK_GH/web/keys.openpgp.org/vks/v1/by-fingerprint/$KEY_FPR"
+    mkdir -p "${f%/*}"
+    public_key "$1" > "$f"
+}
+sign_text() {  # sign_text <name> <content> [--clear] -> armored detached signature, or the clearsigned text
+    test_key "$1"
+    local tmp="$T/to-sign" mode=--detach-sign
+    [[ ${3:-} == --clear ]] && mode=--clearsign
+    printf '%s' "$2" > "$tmp"
+    _tgpg --armor "$mode" -o - "$tmp" 2>/dev/null
+    rm -f "$tmp"
 }
 
 api_requests() { grep -c '^https://api.github.com/' "$MOCK_LOG" || true; }

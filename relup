@@ -138,6 +138,8 @@ FILES
                           what ${TOOL_NAME} installed, for single-file programs
   ${STATE_DIR}/verified/
                           what was verified at each program's last install
+  ${KEYS_DIR}/
+                          signing keys you chose to trust (OpenPGP)
 
 ENVIRONMENT
   GITHUB_TOKEN            Optional. Raises the GitHub API limit from 60 to
@@ -209,6 +211,17 @@ ask_number() {  # ask_number <prompt> <max> [default]: asks again until 1..max, 
         warn "Please enter a number from 1 to $2."
     done
 }
+ask_line() {  # ask_line <prompt>: a line of text; returns 1 on no input, q, or b in the menu (never exits)
+    local hint="q to cancel"
+    if ((IN_MENU)); then hint="b = menu, q = quit"; fi
+    printf '%s (%s): ' "$1" "$hint" >&2
+    if ! read -r ANSWER; then echo >&2; NO_INPUT=1; ANSWER=""; return 1; fi
+    case ${ANSWER,,} in
+        q|quit) if ((IN_MENU)); then exit 0; fi; ANSWER=""; return 1 ;;
+        b|back) if ((IN_MENU)); then BACK_TO_MENU=1; ANSWER=""; return 1; fi ;;
+    esac
+    return 0
+}
 confirm() {  # honours -y
     if [[ $ASSUME_YES -eq 1 ]]; then return 0; fi
     _confirm "$1" "${2:-n}"
@@ -230,6 +243,7 @@ check_deps() {
 cleanup() {
     if [[ -n $TMP_DIR ]]; then rm -rf "$TMP_DIR"; fi
     TMP_DIR=""
+    if declare -F gpg_cleanup >/dev/null; then gpg_cleanup; fi
     return 0
 }
 trap cleanup EXIT
@@ -350,7 +364,7 @@ parse_conf() {  # parse_conf <file> "<ALLOWED KEYS>"
 # provides <s>_releases. Only names listed here are accepted from a program's config.
 INSTALL_METHODS="rpm binary"
 RELEASE_SOURCES="github"
-APP_KEYS="NAME SOURCE REPO TAG_PREFIX ASSET_REGEX INSTALL PKG VERIFY_CHECKSUM VERIFY_SIGNATURE BIN_NAME DEST_DIR"
+APP_KEYS="NAME SOURCE REPO TAG_PREFIX ASSET_REGEX INSTALL PKG VERIFY_CHECKSUM VERIFY_SIGNATURE SIGNING_KEY BIN_NAME DEST_DIR"
 
 list_app_ids() {
     local f id
@@ -371,7 +385,7 @@ load_app() {
         return 1
     fi
     NAME="$id"; SOURCE="github"; REPO=""; TAG_PREFIX=""; ASSET_REGEX=""
-    INSTALL="rpm"; PKG="$id"; VERIFY_CHECKSUM="auto"; VERIFY_SIGNATURE="auto"; BIN_NAME="$id"; DEST_DIR=""; APP_ID="$id"
+    INSTALL="rpm"; PKG="$id"; VERIFY_CHECKSUM="auto"; VERIFY_SIGNATURE="auto"; SIGNING_KEY=""; BIN_NAME="$id"; DEST_DIR=""; APP_ID="$id"
     parse_conf "$file" "$APP_KEYS"
 
     local bad=""
@@ -382,6 +396,8 @@ load_app() {
     [[ " $RELEASE_SOURCES " == *" $SOURCE "* ]]           || bad="SOURCE '${SOURCE}' is not supported (use: ${RELEASE_SOURCES})"
     [[ $VERIFY_CHECKSUM =~ ^(auto|required|skip)$ ]]      || bad="VERIFY_CHECKSUM must be auto, required or skip"
     [[ $VERIFY_SIGNATURE =~ ^(auto|required|skip)$ ]]     || bad="VERIFY_SIGNATURE must be auto, required or skip"
+    SIGNING_KEY=${SIGNING_KEY^^}; SIGNING_KEY=${SIGNING_KEY// /}
+    [[ -z $SIGNING_KEY || $SIGNING_KEY =~ ^[0-9A-F]{40}$ ]] || bad="SIGNING_KEY must be a key fingerprint (40 hexadecimal digits)"
     if [[ $INSTALL == binary ]]; then
         [[ $BIN_NAME =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]  || bad="BIN_NAME is missing or has invalid characters"
         [[ -z $DEST_DIR || $DEST_DIR == /* ]]             || bad="DEST_DIR must be an absolute path"
@@ -925,7 +941,311 @@ verify_download() {  # applies the program's VERIFY_CHECKSUM policy
     esac
 }
 
-# ---------- release protection (immutable releases; GPG signatures come next) ----------
+# ---------- OpenPGP signatures ----------
+# A project that signs its releases with an OpenPGP (GPG) key kept off GitHub stays protected
+# even if its GitHub account is taken over: an attacker can publish a release but can't sign it.
+# The hard part is knowing the right key. relup reads the key's fingerprint from the signature,
+# fetches that key from a keyserver, shows it, and asks you to compare the fingerprint with the
+# one on the project's own website. Once you trust it, the fingerprint is pinned in the program's
+# config (SIGNING_KEY) and the key is kept in relup's own folder; your personal gpg keyring is never
+# read or changed. From then on a release signed by any other key is never installed.
+# gpg and gpgv come with every Fedora install; nothing else is needed.
+KEYS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/${TOOL_NAME}/keys"
+keyserver_urls() {  # keyserver_urls <id>: a full fingerprint (40 hex digits) or a long key id (16)
+    local kind=fingerprint
+    if ((${#1} == 16)); then kind=keyid; fi
+    printf 'https://keys.openpgp.org/vks/v1/by-%s/%s\n' "$kind" "$1"
+    printf 'https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x%s\n' "$1"
+}
+KEY_MAX_BYTES=1048576
+
+have_gpg() { command -v gpg >/dev/null && command -v gpgv >/dev/null; }
+key_file() { printf '%s/%s.gpg' "$KEYS_DIR" "$1"; }
+fmt_fpr() {  # BF5A669F2272... -> "BF5A 669F 2272 CF43 24C1  FDA8 CFB4 C216 6397 D0D2"
+    local f=$1
+    printf '%s %s %s %s %s  %s %s %s %s %s' "${f:0:4}" "${f:4:4}" "${f:8:4}" "${f:12:4}" "${f:16:4}" \
+        "${f:20:4}" "${f:24:4}" "${f:28:4}" "${f:32:4}" "${f:36:4}"
+}
+
+# gpg always runs with a fresh, empty home folder of its own (never ~/.gnupg) and never starts
+# its background agent: relup only reads keys and signatures, it never needs a secret key.
+# gpg_init must run in the main shell (not inside $(...)), so cleanup knows the folder to remove.
+GPG_HOME=""
+gpg_init() {
+    if [[ -z $GPG_HOME || ! -d $GPG_HOME ]]; then
+        GPG_HOME=$(mktemp -d "${TMPDIR:-/tmp}/${TOOL_NAME}-gpg.XXXXXX") || return 1
+    fi
+}
+_gpg() {
+    [[ -n $GPG_HOME && -d $GPG_HOME ]] || return 1
+    gpg --batch --no-tty --quiet --no-autostart --no-options --homedir "$GPG_HOME" "$@"
+}
+gpg_cleanup() { if [[ -n $GPG_HOME ]]; then rm -rf "$GPG_HOME"; fi; GPG_HOME=""; }
+
+# Which file carries a signature for the chosen release file (LATEST_JSON / LATEST_NAME), best
+# first. Prints "mode<TAB>signature-url<TAB>signed-file-url", or nothing. Modes:
+#   file   <file>.asc / .sig: a signature of the release file itself (KeePassXC, Mullvad)
+#   sums   a signature of a checksum file in the same release (Brave's <file>.sha256.asc)
+#   clear  a checksum list with the signature inside it ("clearsigned", e.g. SHA256SUMS.asc)
+find_signature() {
+    jq -r --arg n "$LATEST_NAME" '
+        def sigext: test("\\.(asc|sig|gpg|sign)$");
+        def base: sub("\\.(asc|sig|gpg|sign)$"; "");
+        def sums: test("(?i)sha256|sha512|checksum|sums|\\.sha");
+        [ .assets[]? | select(.size < 2097152) ] as $small
+        | [ .assets[]?.name ] as $names
+        | [ $small[] | select(.name | sigext) ] as $sigs
+        | ( [ $sigs[] | select((.name | base) == $n) | ["file", .url, ""] ]
+          + [ $sigs[] | (.name | base) as $b | select($b != $n and ($b | startswith($n)) and ($b | sums))
+              | . as $s | $small[] | select(.name == $b) | ["sums", $s.url, .url] ]
+          + [ $sigs[] | (.name | base) as $b | select(($b | startswith($n) | not) and ($b | sums))
+              | . as $s | $small[] | select(.name == $b) | ["sums", $s.url, .url] ]
+          + [ $sigs[] | (.name | base) as $b | select(($b | sums) and (($names | index($b)) == null))
+              | ["clear", .url, ""] ] )
+        | first // empty | @tsv' <<< "$LATEST_JSON" 2>/dev/null || true
+}
+
+signature_issuer() {  # signature_issuer <signature-file> -> the signing key's fingerprint (or long key id)
+    local out id
+    out=$(_gpg --list-packets "$1" 2>/dev/null) || true
+    id=$(grep -oE 'issuer fpr v4 [0-9A-Fa-f]{40}' <<< "$out" | head -n1 | awk '{print toupper($4)}') || true
+    if [[ -z $id ]]; then
+        id=$(grep -oE 'keyid [0-9A-Fa-f]{16}' <<< "$out" | head -n1 | awk '{print toupper($2)}') || true
+    fi
+    [[ -n $id ]] && printf '%s' "$id"
+}
+
+# Looks in a downloaded key file (it may hold several keys) for the key that has <id> as its
+# primary key or one of its subkeys, and has a name (user id). Prints "fingerprint<TAB>name" of
+# that key's primary key.
+key_details() {  # key_details <key-file> <id>
+    local cols
+    cols=$(_gpg --with-colons --fingerprint --show-keys "$1" 2>/dev/null) || return 1
+    awk -F: -v id="$2" '
+        function finish() { if (primary ~ /^[0-9A-F]{40}$/ && hit && uid != "" && found == "") found = primary "\t" uid }
+        $1 == "pub" { finish(); primary = ""; uid = ""; hit = 0; want = "primary"; next }
+        $1 == "sub" { want = "sub"; next }
+        $1 == "fpr" { f = toupper($10)
+                      if (want == "primary") primary = f
+                      if (f == id || substr(f, length(f) - 15) == id) hit = 1
+                      want = ""; next }
+        $1 == "uid" && uid == "" { uid = $10 }
+        END { finish(); if (found == "") exit 1; printf "%s", found }' <<< "$cols"
+}
+
+store_key() {  # store_key <downloaded-key-file> <fingerprint>: keeps only that key, in relup's key folder
+    local src=$1 fpr=$2 dest
+    dest=$(key_file "$fpr")
+    mkdir -p -m 700 "$KEYS_DIR" 2>/dev/null || return 1
+    _gpg --import "$src" >/dev/null 2>&1 || true
+    _gpg --export "$fpr" > "${dest}.new" 2>/dev/null && [[ -s ${dest}.new ]] || { rm -f "${dest}.new"; return 1; }
+    mv -f "${dest}.new" "$dest"
+}
+
+# Downloads <id>'s key into <out> from the keyservers (or from <url> when given) and prints
+# "fingerprint<TAB>name" once key_details accepts it.
+fetch_key() {  # fetch_key <id> <out> [url]
+    local id=$1 out=$2 url urls=()
+    if [[ -n ${3:-} ]]; then urls=("$3"); else mapfile -t urls < <(keyserver_urls "$id"); fi
+    for url in "${urls[@]}"; do
+        rm -f "$out"
+        curl -fsSL --max-filesize "$KEY_MAX_BYTES" "$url" -o "$out" 2>/dev/null || continue
+        key_details "$out" "$id" && return 0
+    done
+    rm -f "$out"
+    return 1
+}
+
+# The pinned key, from relup's key folder; fetched again by its fingerprint when missing (a new
+# computer) or with refresh (a key whose expiry date was extended, or that gained a subkey).
+# Whatever a keyserver sends is only kept if its fingerprint is the pinned one.
+ensure_key() {  # ensure_key [refresh] -> prints the key file
+    local f tmp got
+    f=$(key_file "$SIGNING_KEY")
+    if [[ -s $f && ${1:-} != refresh ]]; then printf '%s' "$f"; return 0; fi
+    mkdir -p -m 700 "$KEYS_DIR" 2>/dev/null || true
+    tmp="${f}.new"
+    if got=$(fetch_key "$SIGNING_KEY" "$tmp") && [[ ${got%%$'\t'*} == "$SIGNING_KEY" ]]; then
+        store_key "$tmp" "$SIGNING_KEY" || true
+    fi
+    rm -f "$tmp"
+    [[ -s $f ]] && printf '%s' "$f"
+}
+
+# Runs gpgv with only the pinned key. Returns 0 = good signature by that key, 2 = made by a key
+# that isn't the pinned one (or a subkey relup doesn't have yet), 3 = the key has expired or was
+# revoked, 1 = bad signature or unreadable. With <out>, writes the signed text (clearsigned files).
+gpgv_check() {  # gpgv_check <key-file> <signature> [signed-file] [out]
+    local key=$1 sig=$2 data=${3:-} out=${4:-} status primary args=()
+    [[ -n $out ]] && args+=(--output "$out")
+    args+=("$sig")
+    [[ -n $data ]] && args+=("$data")
+    status=$(GNUPGHOME=$GPG_HOME gpgv --status-fd 1 --keyring "$key" "${args[@]}" 2>/dev/null) || true
+    if grep -q '^\[GNUPG:\] NO_PUBKEY' <<< "$status"; then return 2; fi
+    if grep -qE '^\[GNUPG:\] (REVKEYSIG|EXPKEYSIG|KEYREVOKED|KEYEXPIRED)' <<< "$status"; then return 3; fi
+    grep -q '^\[GNUPG:\] GOODSIG' <<< "$status" || return 1
+    primary=$(awk '$2 == "VALIDSIG" { print toupper($NF) }' <<< "$status" | head -n1)
+    [[ $primary == "$SIGNING_KEY" ]] || return 2
+    return 0
+}
+
+# Shows the key behind <signature> and asks whether to trust it. On yes, keeps the key and sets
+# SIGNING_KEY (the caller saves it in the config).
+trust_signing_key() {  # trust_signing_key <signature-file>
+    local sig=$1 id details fpr uid tmp url=""
+    id=$(signature_issuer "$sig") || id=""
+    if [[ -z $id ]]; then
+        warn "The signature file can't be read by this version of gpg (it may use a newer format)."
+        return 1
+    fi
+    mkdir -p -m 700 "$KEYS_DIR" 2>/dev/null || { warn "Cannot create ${KEYS_DIR}"; return 1; }
+    tmp="${KEYS_DIR}/.download-${id}"
+    progress "Looking up the signing key ${id} on the keyservers..."
+    details=$(fetch_key "$id" "$tmp") || details=""
+    progress_done
+    if [[ -z $details ]]; then
+        warn "The signing key (${id}) isn't on the public keyservers, or has no name attached there."
+        info "  Projects usually publish their key on their website. Paste its address to use it,"
+        info "  or press Enter to skip checking the signature."
+        ask_line "Key URL" || return 1
+        url=$ANSWER
+        [[ -n $url ]] || return 1
+        if [[ ! $url =~ ^https:// ]]; then warn "Only https:// addresses are accepted."; return 1; fi
+        details=$(fetch_key "$id" "$tmp" "$url") || {
+            warn "That address didn't give a key matching the signature (${id})."
+            return 1
+        }
+    fi
+    fpr=${details%%$'\t'*}
+    uid=${details#*$'\t'}; uid=${uid//[[:cntrl:]]/}; uid=${uid:0:80}
+    info
+    info "${C_BLD}${NAME}'s releases are signed with this OpenPGP key:${C_RST}"
+    info "  ${uid}"
+    info "  ${C_BLD}$(fmt_fpr "$fpr")${C_RST}"
+    info "  Compare this fingerprint with the one on the project's own website (not on GitHub)."
+    info "  If you trust it, ${TOOL_NAME} will only install releases signed with this key from now on."
+    if ! confirm_strict "Trust this key for ${NAME}?" n; then rm -f "$tmp"; return 1; fi
+    if ! store_key "$tmp" "$fpr"; then rm -f "$tmp"; warn "Could not save the key."; return 1; fi
+    rm -f "$tmp"
+    SIGNING_KEY=$fpr
+    ok "Trusted key $(fmt_fpr "$fpr") for ${NAME}."
+}
+
+# Fetches the signature (and the signed checksum file) for the downloaded <file>, and checks it.
+# Returns 0 = good, 1 = don't install, 4 = there is no signature to check. Sets SIG_VERIFIED.
+SIG_VERIFIED=0
+verify_gpg() {  # verify_gpg <downloaded-file>
+    local file=$1 found mode sig_url data_url dir sig data="" signed="" key rc=0 want algo got conf
+    SIG_VERIFIED=0
+    found=$(find_signature)
+    if [[ -z $found ]]; then
+        [[ -z $SIGNING_KEY ]] && return 4
+        warn "${NAME}'s releases have been signed with the key $(fmt_fpr "$SIGNING_KEY"), but ${LATEST_TAG} has no signature."
+        warn "The project may have stopped signing, or someone else may have published this release. Check the project's website before going on."
+        if [[ $VERIFY_SIGNATURE == required ]]; then err "VERIFY_SIGNATURE=required — ${LATEST_NAME} was not installed."; return 1; fi
+        confirm_strict "Install it anyway?" n   # -y never answers this
+        return
+    fi
+    IFS=$'\t' read -r mode sig_url data_url <<< "$found"
+    if have_gpg && ! gpg_init; then err "Cannot create a temporary folder for gpg — not installed."; return 1; fi
+    if ! have_gpg; then
+        if [[ -n $SIGNING_KEY || $VERIFY_SIGNATURE == required ]]; then
+            err "${LATEST_NAME} is signed, but gpg/gpgv isn't installed, so the signature can't be checked — not installed. (Fedora: sudo dnf install gnupg2)"
+            return 1
+        fi
+        warn "${LATEST_NAME} is signed, but gpg/gpgv isn't installed, so the signature was not checked."
+        return 4
+    fi
+    dir="${TMP_DIR}/signature"; mkdir -p "$dir"
+    sig="${dir}/${sig_url##*/}"
+    if ! curl -fsSL --max-filesize 2097152 "$sig_url" -o "$sig" 2>/dev/null \
+       || { [[ -n $data_url ]] && ! curl -fsSL --max-filesize 2097152 "$data_url" -o "${dir}/signed-${data_url##*/}" 2>/dev/null; }; then
+        err "Could not download the signature for ${LATEST_NAME} — not installed."
+        return 1
+    fi
+    [[ -n $data_url ]] && data="${dir}/signed-${data_url##*/}"
+
+    if [[ -z $SIGNING_KEY ]]; then
+        if ! trust_signing_key "$sig"; then
+            if [[ $VERIFY_SIGNATURE == required ]]; then
+                err "No signing key is trusted for ${NAME} and VERIFY_SIGNATURE=required — not installed."
+                return 1
+            fi
+            warn "The signature was not checked. ${TOOL_NAME} will ask again next time; to stop that, set VERIFY_SIGNATURE='skip' in ${NAME}'s config."
+            return 4
+        fi
+        conf="${APPS_DIR}/${APP_ID}.conf"
+        if [[ -f $conf ]]; then set_conf_value "$conf" SIGNING_KEY "$SIGNING_KEY"; fi
+    fi
+
+    key=$(ensure_key) || { err "The trusted key $(fmt_fpr "$SIGNING_KEY") couldn't be found (put it at $(key_file "$SIGNING_KEY")) — not installed."; return 1; }
+    case $mode in
+        file)  gpgv_check "$key" "$sig" "$file" || rc=$? ;;
+        sums)  gpgv_check "$key" "$sig" "$data" || rc=$?; signed=$data ;;
+        clear) signed="${dir}/verified-text"; gpgv_check "$key" "$sig" "" "$signed" || rc=$? ;;
+    esac
+    if ((rc == 2 || rc == 3)); then   # the key may have a new subkey or a later expiry date: fetch it again, once
+        if key=$(ensure_key refresh); then
+            rc=0
+            case $mode in
+                file)  gpgv_check "$key" "$sig" "$file" || rc=$? ;;
+                sums)  gpgv_check "$key" "$sig" "$data" || rc=$? ;;
+                clear) gpgv_check "$key" "$sig" "" "$signed" || rc=$? ;;
+            esac
+        fi
+    fi
+    case $rc in
+        0) ;;
+        2) err "SIGNED WITH A DIFFERENT KEY: ${LATEST_NAME} is not signed by the key you trust for ${NAME} ($(fmt_fpr "$SIGNING_KEY")) — not installed."
+           err "  If the project announced a new key on its website, remove SIGNING_KEY from the config (${TOOL_NAME} edit ${APP_ID}) and ${TOOL_NAME} will ask about the new key."
+           return 1 ;;
+        3) err "The key you trust for ${NAME} has expired or was revoked — ${LATEST_NAME} was not installed. Check the project's website."
+           return 1 ;;
+        *) err "SIGNATURE CHECK FAILED for ${LATEST_NAME} — the file was not installed."
+           return 1 ;;
+    esac
+    if [[ -n $signed ]]; then   # a signed checksum list: the file must be in it, with the right hash
+        want=$(extract_hash "$signed" "$LATEST_NAME" 0)
+        if [[ -z $want && $mode == sums && ${data_url##*/} == "$LATEST_NAME"* ]]; then want=$(extract_hash "$signed" "$LATEST_NAME" 1); fi
+        case ${#want} in 64) algo=sha256 ;; 128) algo=sha512 ;; *) algo="" ;; esac
+        if [[ -z $algo ]]; then
+            err "${LATEST_NAME} isn't listed in the signed checksum file — not installed."
+            return 1
+        fi
+        got=$(hash_of "$algo" "$file")
+        if [[ ${got,,} != "${want,,}" ]]; then
+            err "SIGNATURE CHECK FAILED: ${LATEST_NAME} doesn't match the signed checksum — not installed."
+            return 1
+        fi
+    fi
+    SIG_VERIFIED=1
+    ok "Signature OK (OpenPGP key $(fmt_fpr "$SIGNING_KEY")${signed:+, on the checksum file})"
+}
+
+describe_signature() {  # what verify_gpg would do for the chosen release (nothing is downloaded)
+    local found mode on="" tail=""
+    if [[ $VERIFY_SIGNATURE == skip ]]; then printf 'not checked (VERIFY_SIGNATURE=skip)'; return 0; fi
+    found=$(find_signature)
+    if [[ -z $found ]]; then
+        if [[ -n $SIGNING_KEY ]]; then
+            if [[ $VERIFY_SIGNATURE == required ]]; then tail="the install would be refused"; else tail="you would be asked before installing"; fi
+            printf 'none, although releases used to be signed (key %s); %s' "$(fmt_fpr "$SIGNING_KEY")" "$tail"
+        else
+            printf 'none published'
+        fi
+        return 0
+    fi
+    mode=${found%%$'\t'*}
+    [[ $mode != file ]] && on=" (on the checksum file)"
+    if ! have_gpg; then tail="; gpg isn't installed, so it can't be checked"; fi
+    if [[ -n $SIGNING_KEY ]]; then
+        printf 'OpenPGP%s, must be signed by key %s%s' "$on" "$(fmt_fpr "$SIGNING_KEY")" "$tail"
+    else
+        printf "OpenPGP%s; you'll be shown the key and asked to trust it%s" "$on" "$tail"
+    fi
+}
+
+# ---------- release protection: immutable releases, then the overall policy ----------
 # A GitHub "immutable" release can't have its files changed or replaced after it is published,
 # not even by the project's owner. relup already checks every download against the SHA-256 that
 # GitHub lists for that exact file, so for an immutable release a matching checksum means the file
@@ -948,7 +1268,7 @@ read_verify_state() {  # sets VS_IMMUTABLE (yes|no, or empty when nothing is rec
     [[ -f $f ]] || return 0
     parse_conf "$f" "IMMUTABLE VERIFIED_BY TAG CHECKED_ON"
     [[ $IMMUTABLE =~ ^(yes|no)$ ]] && VS_IMMUTABLE=$IMMUTABLE
-    [[ $VERIFIED_BY =~ ^(immutable|checksum|none)$ ]] && VS_BY=$VERIFIED_BY
+    [[ $VERIFIED_BY =~ ^(signature|immutable|checksum|none)$ ]] && VS_BY=$VERIFIED_BY
     return 0
 }
 
@@ -959,6 +1279,7 @@ record_verified() {  # after a successful install: what the release offered and 
         by=checksum
         if ((LATEST_IMMUTABLE)); then by=immutable; fi
     fi
+    if ((SIG_VERIFIED)); then by=signature; fi
     if ((LATEST_IMMUTABLE)); then imm=yes; fi
     mkdir -p "${f%/*}" 2>/dev/null || return 0
     printf "# Written by %s; what was verified at the last install of this program.\nIMMUTABLE='%s'\nVERIFIED_BY='%s'\nTAG='%s'\nCHECKED_ON='%s'\n" \
@@ -975,8 +1296,16 @@ immutability_lost() {  # needs parse_latest and read_verify_state first
 }
 
 # Runs after verify_download. Returns 0 = go ahead, 1 = don't install.
-verify_release() {  # applies the program's VERIFY_SIGNATURE policy
+verify_release() {  # verify_release <downloaded-file>; applies the program's VERIFY_SIGNATURE policy
+    local rc=0
+    SIG_VERIFIED=0
     [[ $VERIFY_SIGNATURE != skip ]] || return 0
+    verify_gpg "$1" || rc=$?
+    case $rc in
+        0) return 0 ;;            # signed by the trusted key: nothing else to ask
+        4) ;;                     # no signature to check: look at the release itself
+        *) return 1 ;;
+    esac
     read_verify_state
     if ((LATEST_IMMUTABLE)); then
         if ((SUM_VERIFIED)); then
@@ -1000,7 +1329,7 @@ verify_release() {  # applies the program's VERIFY_SIGNATURE policy
         return
     fi
     if [[ $VERIFY_SIGNATURE == required ]]; then
-        err "${LATEST_TAG} is not an immutable release and VERIFY_SIGNATURE=required — ${LATEST_NAME} was not installed."
+        err "${LATEST_TAG} is neither signed by a trusted key nor an immutable release, and VERIFY_SIGNATURE=required — ${LATEST_NAME} was not installed."
         return 1
     fi
     return 0
@@ -1091,6 +1420,7 @@ describe_plan() {  # describe_plan <installed-version>
     info "  File:      ${LATEST_NAME}${size}"
     info "  From:      ${LATEST_URL}"
     info "  Checksum:  $(describe_checksum)"
+    info "  Signature: $(describe_signature)"
     info "  Release:   $(describe_release)"
     info "  Would run: $("install_command_${INSTALL}" "$LATEST_NAME" "$1")"
 }
@@ -1104,7 +1434,7 @@ _download_and_install() {  # _download_and_install <id> <installed-version>; ret
     fi
     download_file "$LATEST_URL" "$dest" "$LATEST_SIZE" || { err "Download failed."; return 1; }
     verify_download "$dest" || return 1
-    verify_release || return 1
+    verify_release "$dest" || return 1
 
     # The file knows its real package name; keep the config in agreement with it.
     if declare -F "package_name_${INSTALL}" >/dev/null; then
@@ -1271,9 +1601,11 @@ regex_escape() { printf '%s' "$1" | sed -E 's/[][\\.^$*+?(){}|]/\\&/g'; }
 
 # Turns a concrete file name into a pattern that survives version bumps:
 #   LocalSend-1.19.0-linux-x86-64.rpm -> ^LocalSend-[0-9][0-9.]*-linux-x86-64\.rpm$
+# A build number right after the version (KeePassXC-2.8.0-1-x86_64.AppImage, tool-1.2.3-1.x86_64.rpm)
+# is made optional: projects add, drop or bump it from one release to the next.
 build_asset_regex() {  # build_asset_regex <asset-name> <version>
     local name=$1 ver=$2 out="" head tail
-    local before_re='[0-9.]$' after_re='^([0-9]|\.[0-9])'
+    local before_re='[0-9.]$' after_re='^([0-9]|\.[0-9])' build_re='^(-[0-9]+)([^0-9.]|\.[^0-9]|$)'
     if [[ -n $ver ]]; then
         while [[ $name == *"$ver"* ]]; do
             head=${name%%"$ver"*}
@@ -1282,6 +1614,10 @@ build_asset_regex() {  # build_asset_regex <asset-name> <version>
                 out+="$(regex_escape "${head}${ver}")"      # part of a longer number: keep it literal
             else
                 out+="$(regex_escape "$head")"'[0-9][0-9.]*'
+                if [[ $tail =~ $build_re ]]; then
+                    out+='(-[0-9]+)?'
+                    tail=${tail#"${BASH_REMATCH[1]}"}
+                fi
             fi
             name=$tail
         done
@@ -1581,7 +1917,7 @@ add_program() {  # add_program [url|owner/repo]
     [[ -n $name ]] || name=$(pretty_name "${W_REPO#*/}")
     id=$(slugify "$name")
     [[ -n $id ]] || { err "Could not derive a name for this program."; return 1; }
-    INSTALL=$W_KIND; PKG=$id; BIN_NAME=$id; DEST_DIR=""; APP_ID=$id
+    INSTALL=$W_KIND; PKG=$id; BIN_NAME=$id; DEST_DIR=""; APP_ID=$id; NAME=$name
     if [[ $W_KIND == rpm ]]; then
         info
         info "Reading package details..."
@@ -1604,12 +1940,15 @@ add_program() {  # add_program [url|owner/repo]
     esac
     if [[ $W_KIND == rpm && $DETECT_SURE -eq 0 ]]; then status+="; name is a guess and will be double-checked on install"; fi
     # What the newest matching release offers beyond a checksum (read from the list already fetched)
-    local sig="" latest_json
-    VERIFY_SIGNATURE="auto"
+    local sig="" signature="" latest_json sig_found=""
+    VERIFY_SIGNATURE="auto"; SIGNING_KEY=""; W_SIGNING_KEY=""
     latest_json=$(jq -c --arg p "$prefix" --arg re "$regex" "${MATCHING_RELEASES_JQ}"' as $m
         | if ($m | length) == 0 then empty else $m[0] + {known: [ $m[] | {version, digest: .asset.digest, immutable} ]} end' \
         <<< "$W_RELEASES" 2>/dev/null || true)
-    if [[ -n $latest_json ]]; then parse_latest "$latest_json"; sig=$(describe_release); fi
+    if [[ -n $latest_json ]]; then
+        parse_latest "$latest_json"
+        sig=$(describe_release); signature=$(describe_signature); sig_found=$(find_signature)
+    fi
 
     info
     info "${C_BLD}Ready to track:${C_RST}"
@@ -1617,6 +1956,7 @@ add_program() {  # add_program [url|owner/repo]
     info "  Repository:  ${W_REPO}"
     info "  File:        ${W_ASSET}"
     info "${target}   [${status}]"
+    if [[ -n $signature ]]; then info "  Signature:   ${signature}"; fi
     if [[ -n $sig ]]; then info "  Release:     ${sig}"; fi
     if [[ $W_KIND == binary ]]; then
         case ":${PATH}:" in *":${DEST_DIR:-$BIN_DIR}:"*) ;; *) warn "  Note: ${DEST_DIR:-$BIN_DIR} is not in your PATH." ;; esac
@@ -1634,6 +1974,8 @@ add_program() {  # add_program [url|owner/repo]
     if [[ -f $file ]]; then
         confirm_strict "Replace the existing ${id}.conf?" n || { info "Cancelled."; return 1; }
     fi
+    # Releases are signed: show the key and ask whether to trust it, once, now.
+    if [[ -n $sig_found ]] && have_gpg; then wizard_trust_key "${sig_found#*$'\t'}" || true; fi
 
     {
         cat <<CONF
@@ -1671,10 +2013,17 @@ CONF
         cat <<CONF
 # Checksum policy: auto (verify when published, otherwise ask), required, or skip
 VERIFY_CHECKSUM='auto'
-# Release policy: auto (ask before installing when a project that published immutable releases
-# suddenly doesn't), required (install only immutable releases), or skip
+# Signature policy: auto (check OpenPGP signatures with the trusted key; ask before installing
+# when a project stops signing or stops publishing immutable releases), required (install only
+# releases that are signed by the trusted key or immutable), or skip
 VERIFY_SIGNATURE='auto'
 CONF
+        if [[ -n $W_SIGNING_KEY ]]; then
+            cat <<CONF
+# Fingerprint of the OpenPGP key this program's releases must be signed with (you confirmed it)
+SIGNING_KEY='${W_SIGNING_KEY}'
+CONF
+        fi
     } > "$file"
     ok "Saved ${file}"
     STATUS_FRESH=0
@@ -1684,6 +2033,22 @@ CONF
     case ${ST_STATE[$id]} in
         "not installed"|"update available") update_app "$id" || true ;;
     esac
+}
+
+W_SIGNING_KEY=""
+wizard_trust_key() {  # wizard_trust_key <signature-url<TAB>...>: sets W_SIGNING_KEY when the key is trusted
+    local url=${1%%$'\t'*} dir sig
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/${TOOL_NAME}-sig.XXXXXX") || return 1
+    gpg_init || { rm -rf "$dir"; return 1; }
+    sig="${dir}/${url##*/}"
+    if curl -fsSL --max-filesize 2097152 "$url" -o "$sig" 2>/dev/null && trust_signing_key "$sig"; then
+        W_SIGNING_KEY=$SIGNING_KEY
+    else
+        info "No key trusted for now; ${TOOL_NAME} will ask again when it installs ${NAME}."
+    fi
+    rm -rf "$dir"
+    gpg_cleanup
+    [[ -n $W_SIGNING_KEY ]]
 }
 
 first_run() {

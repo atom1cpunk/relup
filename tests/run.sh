@@ -22,7 +22,13 @@ done
 export ORIG_PATH=$PATH
 TEST_TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/relup-tests.XXXXXX")
 export TEST_TMP_ROOT
-trap 'chmod -R u+w "$TEST_TMP_ROOT" 2>/dev/null; rm -rf "$TEST_TMP_ROOT"' EXIT
+cleanup_tests() {   # stop the gpg agents the test keys started, then remove everything
+    local h
+    for h in "$TEST_TMP_ROOT"/keys/*; do [[ -d $h ]] && gpgconf --homedir "$h" --kill all 2>/dev/null; done
+    chmod -R u+w "$TEST_TMP_ROOT" 2>/dev/null
+    rm -rf "$TEST_TMP_ROOT"
+}
+trap cleanup_tests EXIT
 
 if [[ -t 1 ]]; then G=$'\e[32m' R=$'\e[31m' Z=$'\e[0m'; else G="" R="" Z=""; fi
 pass=0 failed=()

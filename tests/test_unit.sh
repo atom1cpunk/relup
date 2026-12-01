@@ -85,13 +85,24 @@ test_build_asset_regex() {
     load_relup
     local re
     re=$(build_asset_regex brave-browser-1.85.118-1.x86_64.rpm 1.85.118)
-    assert_eq "$re" '^brave-browser-[0-9][0-9.]*-1\.x86_64\.rpm$' "brave regex"
+    assert_eq "$re" '^brave-browser-[0-9][0-9.]*(-[0-9]+)?\.x86_64\.rpm$' "brave regex"
     jq -en --arg re "$re" '"brave-browser-1.86.2-1.x86_64.rpm" | test($re)' >/dev/null || fail "regex misses the next version"
+    jq -en --arg re "$re" '"brave-browser-1.86.2-2.x86_64.rpm" | test($re)' >/dev/null || fail "regex misses a rebuild"
     jq -en --arg re "$re" '"brave-browser-1.86.2-1.aarch64.rpm" | test($re) | not' >/dev/null || fail "regex matches another arch"
     # the version appears inside a longer number: kept literally
     assert_eq "$(build_asset_regex app-1.2.3.AppImage 1.2)" '^app-1\.2\.3\.AppImage$' "longer number"
     assert_eq "$(build_asset_regex tool-linux-amd64 "")" '^tool-linux-amd64$' "no version"
     assert_eq "$(build_asset_regex 'a+b(1.0).rpm' 1.0)" '^a\+b\([0-9][0-9.]*\)\.rpm$' "special characters"
+    # KeePassXC: some releases have a "-1" build number after the version, some don't
+    re=$(build_asset_regex KeePassXC-2.8.0-1-x86_64.AppImage 2.8.0)
+    assert_eq "$re" '^KeePassXC-[0-9][0-9.]*(-[0-9]+)?-x86_64\.AppImage$' "optional build number"
+    local f
+    for f in KeePassXC-2.8.1-x86_64.AppImage KeePassXC-2.7.11-1-x86_64.AppImage; do
+        jq -en --arg re "$re" --arg f "$f" '$f | test($re)' >/dev/null || fail "regex misses $f"
+    done
+    jq -en --arg re "$re" '"KeePassXC-2.8.1-aarch64.AppImage" | test($re) | not' >/dev/null || fail "regex matches another arch"
+    # a dash and a number that is part of the name, not a build number, stays literal
+    assert_eq "$(build_asset_regex tool-1.0-2.5.tar 1.0)" '^tool-[0-9][0-9.]*-2\.5\.tar$' "not a build number"
 }
 
 test_parse_repo_input() {

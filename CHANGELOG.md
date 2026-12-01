@@ -4,11 +4,15 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+- The add wizard copied a build number after the version into the file pattern (`KeePassXC-2.8.0-1-x86_64.AppImage` became `…-1-x86_64…`), so a later release without it (or with `-2`) was never found and the program stayed "up to date" for good. That part is now optional (`(-[0-9]+)?`). Found in the first live test of signature checks. Configs made before this keep their old pattern; run the wizard again or edit `ASSET_REGEX`.
+
 ### Added
+- **OpenPGP (GPG) signatures.** When a release is signed, relup shows the signing key (name and fingerprint, fetched from keys.openpgp.org or keyserver.ubuntu.com, or from an address you give) and asks once whether to trust it; `-y` never answers this. The fingerprint is then pinned in the program's config (`SIGNING_KEY`), and every install is checked with `gpgv` against that key only. A bad signature or a signature by any other key blocks the install; a release with no signature any more asks first. Signatures of the file, of a checksum file, and clearsigned checksum lists are understood. Your own gpg keyring is never used; trusted keys are kept in `~/.local/share/relup/keys/`. Needs only `gpg`/`gpgv`, which every Fedora has.
 - **Immutable releases.** relup notices GitHub's immutable releases, whose files can't be changed after publishing. With the checksum check, that means the installed file is exactly what was published. No extra tools or API requests are needed.
 - **A warning when a project stops publishing immutable releases.** If earlier releases were immutable and the new one isn't, relup warns and asks before installing; `-y` never answers this. Once accepted, it isn't asked again until immutable releases return.
-- **`VERIFY_SIGNATURE`** per program: `auto` (default; also used for configs without the key), `required` (install only immutable releases) or `skip`. New configs written by the add wizard include it. It will also cover GPG signatures.
-- The add wizard and `update --dry-run` show a "Release" line, and `relup list` has a VERIFIED column (what was checked at relup's last install of each program, recorded in `~/.local/state/relup/verified/`).
+- **`VERIFY_SIGNATURE`** per program: `auto` (default; also used for configs without the key), `required` (install only releases signed by the trusted key, or immutable ones) or `skip`. New configs written by the add wizard include it.
+- The add wizard and `update --dry-run` show "Signature" and "Release" lines, and `relup list` has a VERIFIED column (what was checked at relup's last install of each program, recorded in `~/.local/state/relup/verified/`).
 
 ## [0.3.1] - 2026-11-30
 

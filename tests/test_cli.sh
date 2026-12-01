@@ -127,7 +127,7 @@ test_add_rpm_program() {
     assert_file_contains "$f" "NAME='Tool'"
     assert_file_contains "$f" "REPO='acme/tool'"
     assert_file_contains "$f" "TAG_PREFIX='v'"
-    assert_file_contains "$f" "ASSET_REGEX='^tool-[0-9][0-9.]*-1\.x86_64\.rpm\$'"
+    assert_file_contains "$f" "ASSET_REGEX='^tool-[0-9][0-9.]*(-[0-9]+)?\.x86_64\.rpm\$'"
     assert_file_contains "$f" "INSTALL='rpm'"
     assert_file_contains "$f" "PKG='tool-bin'"
     grep -q $'\t0-524287\t' "$MOCK_LOG" || fail "package name not read from the start of the file:\n$(cat "$MOCK_LOG")"

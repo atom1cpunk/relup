@@ -16,7 +16,8 @@ If you download `.rpm` packages, AppImages or single executables from GitHub rel
 - **Gentle on GitHub's rate limit.** Answers are cached with their ETag, and you can reuse your `gh` login. See [rate limits and caching](#github-rate-limits-and-caching).
 - **Update one or all.** Interactive menu or plain commands. The menu stays at the top of a cleared screen, and after each job you choose between returning to it or quitting.
 - **Dates.** Shows each release's date and when each program was installed or last upgraded.
-- **Checksum verification** before anything is installed (see [Checksums](#checksums)), and a warning when a project that publishes **immutable releases** suddenly stops (see [Immutable releases](#immutable-releases)).
+- **Checksum verification** before anything is installed (see [Checksums](#checksums)).
+- **Signature checks.** For projects that sign their releases with OpenPGP (GPG), `relup` shows you the signing key once, and after you confirm its fingerprint it installs only releases signed with that key (see [Signatures](#signatures-openpgp)). It also warns when a project that publishes **immutable releases** suddenly stops (see [Immutable releases](#immutable-releases)).
 - **Works with shared repositories** that publish several products (for example `desktop-v…` and `web-v…` tags in the same repo).
 - **Plain-text config**: one small file per program, easy to read and edit.
 - **No code in config files.** They are parsed as data and never executed.
@@ -27,6 +28,7 @@ If you download `.rpm` packages, AppImages or single executables from GitHub rel
 - `curl`, `jq` and `sha256sum`
 - For `.rpm` programs: `rpm` and `dnf`, with `sudo` access
 - For single-file programs: nothing extra; `sudo` is only used if the install folder isn't writable by you
+- For signature checks: `gpg` and `gpgv` (package `gnupg2`, installed on every Fedora system)
 
 On Fedora: `sudo dnf install curl jq` (the rest is normally already present).
 
@@ -82,13 +84,13 @@ While `relup` asks GitHub about your programs (checking or updating), a status l
 | `relup config` | Edit `relup`'s own settings |
 | `relup --help`, `relup --version` | Help and version |
 
-Add `-y` / `--yes` to answer yes to ordinary confirmation prompts. Uninstalling, replacing a config, installing a download that has no published checksum, and installing a release that is no longer immutable on GitHub always ask, even with `-y`. For a program you trust that publishes no checksum, set `VERIFY_CHECKSUM='skip'` in its config to update it unattended.
+Add `-y` / `--yes` to answer yes to ordinary confirmation prompts. Uninstalling, replacing a config, installing a download that has no published checksum, trusting a signing key, and installing a release that is no longer signed or no longer immutable always ask, even with `-y`. For a program you trust that publishes no checksum, set `VERIFY_CHECKSUM='skip'` in its config to update it unattended.
 
 When there is no input to answer a question (for example `relup -y update --all` run from cron), the answer counts as **no**. `relup` skips that program, carries on with the others, and exits with an error status so the skipped program doesn't go unnoticed.
 
 ### Listing tracked programs
 
-`relup list` (or option 4 in the menu) shows every program you track, where it comes from, the installed version and date, and what was verified when `relup` last installed it (`immutable`: an immutable release whose checksum matched; `checksum`; `none`; or `-` when nothing is recorded yet). It works offline. Options 6 and 7 show the same list and then ask which program to edit or uninstall:
+`relup list` (or option 4 in the menu) shows every program you track, where it comes from, the installed version and date, and what was verified when `relup` last installed it (`signature`: signed by the key you trust; `immutable`: an immutable release whose checksum matched; `checksum`; `none`; or `-` when nothing is recorded yet). It works offline. Options 6 and 7 show the same list and then ask which program to edit or uninstall:
 
 <p align="center">
   <img src="docs/list-installed.png" alt="The list of tracked programs with id, name, GitHub repository, installed version and install date, followed by the question which program to pick" width="720">
@@ -119,6 +121,7 @@ Relup: 0.2.1 -> 0.3.0  (released 2026-11-27)
   File:      relup (48 KB)
   From:      https://github.com/atom1cpunk/relup/releases/download/v0.3.0/relup
   Checksum:  sha256 digest published by GitHub
+  Signature: none published
   Release:   not immutable
   Would run: install -m 755 <downloaded relup> /home/you/.local/bin/relup
 ```
@@ -169,7 +172,7 @@ Files live in `~/.config/relup/` (or `$XDG_CONFIG_HOME/relup/`):
     └── ente-auth.conf   one file per tracked program
 ```
 
-More folders hold data that `relup` can recreate: `~/.cache/relup/` (saved GitHub answers), `~/.local/state/relup/installed/` (what was installed, for single-file programs) and `~/.local/state/relup/verified/` (what was verified at each program's last install). Both honour `XDG_CACHE_HOME` and `XDG_STATE_HOME`.
+More folders hold data that `relup` can recreate: `~/.cache/relup/` (saved GitHub answers), `~/.local/state/relup/installed/` (what was installed, for single-file programs) and `~/.local/state/relup/verified/` (what was verified at each program's last install). The signing keys you chose to trust are kept in `~/.local/share/relup/keys/` (honours `XDG_DATA_HOME`); if that folder is lost, `relup` fetches each key again by the fingerprint in the program's config. Both honour `XDG_CACHE_HOME` and `XDG_STATE_HOME`.
 
 ### Program config
 
@@ -199,7 +202,8 @@ VERIFY_SIGNATURE='auto'
 | `BIN_NAME` | `binary` only. Name of the installed command (default: the program's id) |
 | `DEST_DIR` | `binary` only, optional. Absolute path of the folder to install into, instead of `BIN_DIR` from the settings |
 | `VERIFY_CHECKSUM` | `auto`, `required` or `skip` (see [Checksums](#checksums)) |
-| `VERIFY_SIGNATURE` | `auto`, `required` or `skip` (see [Immutable releases](#immutable-releases)). Configs from older versions don't have it and use `auto`. |
+| `VERIFY_SIGNATURE` | `auto`, `required` or `skip` (see [Signatures](#signatures-openpgp)). Configs from older versions don't have it and use `auto`. |
+| `SIGNING_KEY` | Fingerprint of the OpenPGP key this program's releases must be signed with. Written by `relup` when you trust a key; remove it to be asked about a new key. |
 
 `PKG` applies to `rpm` programs only. A `binary` program has `BIN_NAME` instead; see [single-file programs](#single-file-programs) for an example.
 
@@ -234,7 +238,34 @@ Before installing, `relup` tries to verify the download, in this order:
 
 If the checksum does not match, the file is **not** installed. If the release publishes no checksum, `relup` warns and asks before installing (`VERIFY_CHECKSUM='auto'`, and `-y` does not answer for you), refuses (`required`), or skips the check (`skip`). Checksum files larger than 2 MB are ignored.
 
-Note that the checksum comes from the same release as the download. It catches corrupted or swapped files, but it cannot detect a release that was compromised at the source. Signatures made with a key kept off GitHub would; they are planned.
+Note that the checksum comes from the same release as the download. It catches corrupted or swapped files, but it cannot detect a release that was compromised at the source. That is what [signatures](#signatures-openpgp) are for.
+
+## Signatures (OpenPGP)
+
+Some projects sign their releases with an OpenPGP (GPG) key they keep off GitHub, for example KeePassXC, Mullvad and Cryptomator. A signature protects you even if the project's GitHub account is taken over: whoever takes it over can publish a release, but can't sign it.
+
+The hard part is knowing which key is the right one, so `relup` asks you once:
+
+```
+KeePassXC's releases are signed with this OpenPGP key:
+  KeePassXC Release <release@keepassxc.org>
+  BF5A 669F 2272 CF43 24C1  FDA8 CFB4 C216 6397 D0D2
+  Compare this fingerprint with the one on the project's own website (not on GitHub).
+  If you trust it, relup will only install releases signed with this key from now on.
+Trust this key for KeePassXC? [y/N]
+```
+
+This happens in the add wizard, or at the first install of a program you already track. `relup` reads the key's fingerprint from the signature and fetches the key from the public keyservers (keys.openpgp.org, then keyserver.ubuntu.com). If the key isn't there, it asks for the address of the key on the project's website, and uses it only if it is the key that made the signature. `-y` never answers this question.
+
+Once you trust a key, its fingerprint is saved in the program's config (`SIGNING_KEY`), and every install checks the signature with `gpgv` against that key only:
+
+- signed by that key: installed (`Signature OK`);
+- a bad signature, or a signature by any other key: **not installed**. If the project really changed its key (it will say so on its website), remove `SIGNING_KEY` from the config with `relup edit <id>` and `relup` asks about the new key;
+- no signature at all any more: `relup` warns and asks before installing, even with `-y`.
+
+`relup` understands a signature of the file itself (`<file>.asc`, `<file>.sig`), a signature of a checksum file (`<file>.sha256.asc`, `SHA256SUMS.asc`/`.sig`), and a checksum list with the signature inside it ("clearsigned"). With a signed checksum file, the file's checksum must be in that list and match.
+
+Your own `gpg` keyring is never read or changed: `relup` works in a temporary folder of its own and keeps the keys you trust in `~/.local/share/relup/keys/`. If you decline a key, the program is installed with the checksum check only, and `relup` asks again next time; set `VERIFY_SIGNATURE='skip'` to stop that.
 
 ## Immutable releases
 
@@ -244,9 +275,9 @@ The add wizard, `relup update --dry-run` and `relup list` show whether a program
 
 If a program's earlier releases were immutable and the new one is not, `relup` warns and asks before installing, even with `-y`. The project may have changed how it publishes, or someone else may have published the release. Once you accept, you aren't asked again until the project publishes immutable releases again.
 
-`VERIFY_SIGNATURE` in a program's config sets the policy: `auto` (as above), `required` (install only immutable releases, and never ask), or `skip` (don't look).
+`VERIFY_SIGNATURE` in a program's config sets the policy for signatures and immutable releases together: `auto` (as described), `required` (install only releases signed by the trusted key, or immutable ones, and never ask), or `skip` (check neither).
 
-This does not help if the project's GitHub account itself is taken over and a new release is published. GPG signatures, made with a key kept off GitHub, would; they are planned next. (GitHub also signs an *attestation* for immutable releases. Checking that signature needs the `gh` command-line tool or crypto tools most systems don't have, and it relies on GitHub just the same, so `relup` doesn't use it.)
+This does not help if the project's GitHub account itself is taken over and a new release is published; a [signature](#signatures-openpgp) would. (GitHub also signs an *attestation* for immutable releases. Checking that signature needs the `gh` command-line tool or crypto tools most systems don't have, and it relies on GitHub just the same, so `relup` doesn't use it.)
 
 ## GitHub rate limits and caching
 
@@ -277,7 +308,7 @@ The tests need only `bash`, `jq` and coreutils. They use the real `jq` but repla
 ## Roadmap
 
 Planned:
-- More signature checks: GPG (including signed checksum files), then minisign and similar
+- More signature formats: minisign and similar
 - A tidier main menu with a short status line (programs tracked, last check)
 - Better detection of programs installed outside `relup` (elsewhere in `PATH`, an `.rpm` under another name)
 - A first-run settings wizard, and restoring the default settings
