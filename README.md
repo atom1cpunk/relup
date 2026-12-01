@@ -262,11 +262,12 @@ The tests need only `bash`, `jq` and coreutils. They use the real `jq` but repla
 ## Roadmap
 
 Planned:
+- Signature verification (GPG, minisign and similar) for projects that sign their releases
 - A tidier main menu with a short status line (programs tracked, last check)
-- Better detection of programs installed outside `relup` (elsewhere in `PATH`, an `.rpm` under another name, Flatpak)
+- Better detection of programs installed outside `relup` (elsewhere in `PATH`, an `.rpm` under another name)
 - A first-run settings wizard, and restoring the default settings
 - Installing an older release on purpose
-- More install types (archives such as `.tar.gz` and AppImages packed in a `.zip`, `.deb`, Flatpak)
+- More install types (archives such as `.tar.gz` and AppImages packed in a `.zip`, `.deb`)
 - Logging
 - Pin / skip a version, and keep the previous version for rollback
 - Checking several programs in parallel
