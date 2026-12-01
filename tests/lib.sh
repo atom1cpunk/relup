@@ -75,21 +75,23 @@ mk_asset() {
         '{name: $n, browser_download_url: $u, size: $s} + (if $d == "" then {} else {digest: $d} end)'
 }
 
-# mk_release <tag> [--draft] [--pre] [--date YYYY-MM-DD] [asset-json...]  -> GitHub release JSON
+# mk_release <tag> [--draft] [--pre] [--immutable] [--date YYYY-MM-DD] [asset-json...]  -> GitHub release JSON
 mk_release() {
-    local tag=$1 draft=false pre=false date=2026-11-20
+    local tag=$1 draft=false pre=false imm=false date=2026-11-20
     shift
     while (($#)); do
         case $1 in
             --draft) draft=true ;;
             --pre)   pre=true ;;
+            --immutable) imm=true ;;
             --date)  date=$2; shift ;;
             *) break ;;
         esac
         shift
     done
-    printf '%s\n' "$@" | jq -sc --arg t "$tag" --argjson d "$draft" --argjson p "$pre" --arg dt "${date}T10:00:00Z" \
-        '{tag_name: $t, draft: $d, prerelease: $p, published_at: $dt, assets: [.[] | select(. != null)]}'
+    printf '%s\n' "$@" | jq -sc --arg t "$tag" --argjson d "$draft" --argjson p "$pre" --argjson i "$imm" \
+        --arg dt "${date}T10:00:00Z" \
+        '{tag_name: $t, draft: $d, prerelease: $p, immutable: $i, published_at: $dt, assets: [.[] | select(. != null)]}'
 }
 
 # set_releases <owner/repo> [--page N] [release-json...]

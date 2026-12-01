@@ -117,11 +117,13 @@ COMMANDS
   help                    Show this help
 
 OPTIONS
-  -n, --dry-run           With 'update': show the file, size, checksum and the
-                          command that would run, without downloading or installing
+  -n, --dry-run           With 'update': show the file, size, checksum, whether the
+                          release is immutable, and the command that would run,
+                          without downloading or installing
   -y, --yes               Answer yes to ordinary confirmation prompts
-                          (uninstalling, replacing a config and installing an
-                          unverified download always ask)
+                          (uninstalling, replacing a config, installing an
+                          unverified download, and a release that is no longer
+                          immutable on GitHub always ask)
   -h, --help              Show this help
   -V, --version           Show the version
 
@@ -134,6 +136,8 @@ FILES
                           saved GitHub answers (safe to delete)
   ${STATE_DIR}/installed/
                           what ${TOOL_NAME} installed, for single-file programs
+  ${STATE_DIR}/verified/
+                          what was verified at each program's last install
 
 ENVIRONMENT
   GITHUB_TOKEN            Optional. Raises the GitHub API limit from 60 to
@@ -346,7 +350,7 @@ parse_conf() {  # parse_conf <file> "<ALLOWED KEYS>"
 # provides <s>_releases. Only names listed here are accepted from a program's config.
 INSTALL_METHODS="rpm binary"
 RELEASE_SOURCES="github"
-APP_KEYS="NAME SOURCE REPO TAG_PREFIX ASSET_REGEX INSTALL PKG VERIFY_CHECKSUM BIN_NAME DEST_DIR"
+APP_KEYS="NAME SOURCE REPO TAG_PREFIX ASSET_REGEX INSTALL PKG VERIFY_CHECKSUM VERIFY_SIGNATURE BIN_NAME DEST_DIR"
 
 list_app_ids() {
     local f id
@@ -367,7 +371,7 @@ load_app() {
         return 1
     fi
     NAME="$id"; SOURCE="github"; REPO=""; TAG_PREFIX=""; ASSET_REGEX=""
-    INSTALL="rpm"; PKG="$id"; VERIFY_CHECKSUM="auto"; BIN_NAME="$id"; DEST_DIR=""; APP_ID="$id"
+    INSTALL="rpm"; PKG="$id"; VERIFY_CHECKSUM="auto"; VERIFY_SIGNATURE="auto"; BIN_NAME="$id"; DEST_DIR=""; APP_ID="$id"
     parse_conf "$file" "$APP_KEYS"
 
     local bad=""
@@ -377,6 +381,7 @@ load_app() {
     [[ " $INSTALL_METHODS " == *" $INSTALL "* ]]          || bad="INSTALL '${INSTALL}' is not supported (use: ${INSTALL_METHODS})"
     [[ " $RELEASE_SOURCES " == *" $SOURCE "* ]]           || bad="SOURCE '${SOURCE}' is not supported (use: ${RELEASE_SOURCES})"
     [[ $VERIFY_CHECKSUM =~ ^(auto|required|skip)$ ]]      || bad="VERIFY_CHECKSUM must be auto, required or skip"
+    [[ $VERIFY_SIGNATURE =~ ^(auto|required|skip)$ ]]     || bad="VERIFY_SIGNATURE must be auto, required or skip"
     if [[ $INSTALL == binary ]]; then
         [[ $BIN_NAME =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]  || bad="BIN_NAME is missing or has invalid characters"
         [[ -z $DEST_DIR || $DEST_DIR == /* ]]             || bad="DEST_DIR must be an absolute path"
@@ -459,7 +464,8 @@ gh_api() {  # gh_api <path> -> prints the JSON body
     return $rc
 }
 
-# Prints normalized releases: [{tag, draft, prerelease, date, assets:[{name,url,size,digest}]}]
+# Prints normalized releases: [{tag, draft, prerelease, immutable, date, assets:[{name,url,size,digest}]}]
+# "immutable" releases can't have their files changed after publishing (see verify_release).
 # Other sources could be added by providing <source>_releases with the same output. None is planned
 # until relup's features and design have settled (see CLAUDE.md).
 github_releases() {  # github_releases <owner/repo> [page]
@@ -470,6 +476,7 @@ github_releases() {  # github_releases <owner/repo> [page]
                 tag: .tag_name,
                 draft: (.draft // false),
                 prerelease: (.prerelease // false),
+                immutable: (.immutable == true),
                 date: (.published_at // ""),
                 assets: [ .assets[] | {
                     name: .name,
@@ -492,12 +499,14 @@ MATCHING_RELEASES_JQ='[ .[]
     | select($a != null)
     | { tag: $rel.tag,
         version: ($rel.tag | ltrimstr($p) | ltrimstr("v")),
+        immutable: ($rel.immutable == true),
         date: $rel.date,
         asset: $a,
         assets: $rel.assets } ]'
 
-# Prints the latest matching release as JSON, plus .known: the version and published digest of the
-# matching file in every matching release on that page (for identify_by_checksum).
+# Prints the latest matching release as JSON, plus .known: the version, published digest and
+# immutable flag of the matching file in every matching release on that page (for
+# identify_by_checksum, and to notice when a project stops publishing immutable releases).
 find_latest() {
     local releases result page count
     # Busy repos can bury a product's newest release past page 1, so look at up to 3 pages,
@@ -506,7 +515,7 @@ find_latest() {
         releases=$(get_releases "$REPO" "$page") || return 1
         result=$(jq -c --arg p "$TAG_PREFIX" --arg re "$ASSET_REGEX" "${MATCHING_RELEASES_JQ}"' as $m
             | if ($m | length) == 0 then empty
-              else $m[0] + {known: [ $m[] | {version, digest: .asset.digest} ]} end' <<< "$releases") || {
+              else $m[0] + {known: [ $m[] | {version, digest: .asset.digest, immutable} ]} end' <<< "$releases") || {
             err "${NAME}: could not evaluate ASSET_REGEX (is it a valid regex?)"
             return 1
         }
@@ -520,14 +529,21 @@ find_latest() {
 
 LATEST_JSON=""; LATEST_VER=""; LATEST_TAG=""; LATEST_NAME=""; LATEST_URL=""; LATEST_DIGEST=""
 LATEST_DATE=""; LATEST_SIZE=0
+LATEST_IMMUTABLE=0       # 1 = an immutable release: its files can't be changed after publishing
+LATEST_WAS_IMMUTABLE=0   # 1 = an older matching release was immutable (this one may have lost it)
 parse_latest() {
     local f=() d
     LATEST_JSON=$1
-    mapfile -t f < <(jq -r '.version, .tag, .asset.name, .asset.url, .asset.digest, .date, .asset.size' <<< "$1")
+    mapfile -t f < <(jq -r '.version, .tag, .asset.name, .asset.url, .asset.digest, .date, .asset.size,
+                            (.immutable == true),
+                            ([ .known[]? | select(.immutable == true) ] | length > 0)' <<< "$1")
     LATEST_VER=${f[0]}; LATEST_TAG=${f[1]}; LATEST_NAME=${f[2]##*/}; LATEST_URL=${f[3]}
     LATEST_DIGEST=${f[4]:-}; d=${f[5]:-}; LATEST_DATE=${d:0:10}; LATEST_SIZE=${f[6]:-0}
     # Bash runs code hidden in a non-number used in (( )), so data from GitHub must be digits.
     [[ $LATEST_SIZE =~ ^[0-9]{1,15}$ ]] || LATEST_SIZE=0
+    LATEST_IMMUTABLE=0; LATEST_WAS_IMMUTABLE=0
+    if [[ ${f[7]:-} == true ]]; then LATEST_IMMUTABLE=1; fi
+    if [[ ${f[8]:-} == true ]]; then LATEST_WAS_IMMUTABLE=1; fi
 }
 
 # ---------- install methods ----------
@@ -791,16 +807,17 @@ print_table() {
 
 print_tracked() {  # offline: no GitHub calls
     local id i=0 inst on
-    printf '%s%-3s %-20s %-22s %-28s %-13s %s%s\n' "$C_BLD" "#" "ID" "NAME" "REPO" "INSTALLED" "INSTALLED ON" "$C_RST"
+    printf '%s%-3s %-18s %-18s %-24s %-13s %-13s %s%s\n' "$C_BLD" "#" "ID" "NAME" "REPO" "INSTALLED" "INSTALLED ON" "VERIFIED" "$C_RST"
     for id in $(list_app_ids); do
         i=$((i + 1))
         if load_app "$id" 2>/dev/null; then
             inst=$(get_installed_version 2>/dev/null) || inst="?"
             on="-"
             if [[ $inst == none ]]; then inst="not installed"; elif [[ $inst != "?" ]]; then on=$(get_installed_date); fi
-            printf '%-3s %-20.20s %-22.22s %-28.28s %-13.13s %s\n' "$i" "$id" "$NAME" "$REPO" "$inst" "$on"
+            read_verify_state   # what was checked at relup's last install of it; "-" when nothing is recorded
+            printf '%-3s %-18.18s %-18.18s %-24.24s %-13.13s %-13s %s\n' "$i" "$id" "$NAME" "$REPO" "$inst" "$on" "${VS_BY:--}"
         else
-            printf '%-3s %-20.20s %s(config has errors, try: %s edit %s)%s\n' "$i" "$id" "$C_RED" "$TOOL_NAME" "$id" "$C_RST"
+            printf '%-3s %-18.18s %s(config has errors, try: %s edit %s)%s\n' "$i" "$id" "$C_RED" "$TOOL_NAME" "$id" "$C_RST"
         fi
     done
 }
@@ -885,15 +902,17 @@ verify_checksum() {  # verify_checksum <downloaded-file>
     return 1
 }
 
+SUM_VERIFIED=0   # set by verify_download: 1 = the checksum was checked and matched
 verify_download() {  # applies the program's VERIFY_CHECKSUM policy
     local file=$1 rc=0
+    SUM_VERIFIED=0
     if [[ $VERIFY_CHECKSUM == skip ]]; then
         warn "Checksum verification is turned off for ${NAME}."
         return 0
     fi
     verify_checksum "$file" || rc=$?
     case $rc in
-        0) return 0 ;;
+        0) SUM_VERIFIED=1; return 0 ;;
         1) err "CHECKSUM MISMATCH for ${LATEST_NAME} — the file was not installed."; return 1 ;;
         *)
             if [[ $VERIFY_CHECKSUM == required ]]; then
@@ -904,6 +923,110 @@ verify_download() {  # applies the program's VERIFY_CHECKSUM policy
             confirm_strict "Install it anyway?" n   # -y does not skip this; set VERIFY_CHECKSUM='skip' per program instead
             ;;
     esac
+}
+
+# ---------- release protection (immutable releases; GPG signatures come next) ----------
+# A GitHub "immutable" release can't have its files changed or replaced after it is published,
+# not even by the project's owner. relup already checks every download against the SHA-256 that
+# GitHub lists for that exact file, so for an immutable release a matching checksum means the file
+# is exactly what was published. This needs no extra tools and no extra API request: the flag
+# comes with the release list. (GitHub also signs an attestation for these releases, but checking
+# that signature needs the gh CLI or crypto tools a normal system doesn't have, and it trusts
+# GitHub just the same, so relup doesn't.) It doesn't help when the project's account itself is
+# taken over and a new release is published; a GPG signature with a key kept off GitHub would.
+#
+# What was verified at each install is recorded (for every install method), so a project that
+# used to publish immutable releases and suddenly doesn't can be noticed and asked about.
+verify_state_file() { printf '%s/verified/%s' "$STATE_DIR" "$APP_ID"; }
+
+VS_IMMUTABLE=""; VS_BY=""
+read_verify_state() {  # sets VS_IMMUTABLE (yes|no, or empty when nothing is recorded) and VS_BY
+    # shellcheck disable=SC2034  # TAG and CHECKED_ON are read for completeness; parse_conf fills all four
+    local f IMMUTABLE="" VERIFIED_BY="" TAG="" CHECKED_ON=""
+    VS_IMMUTABLE=""; VS_BY=""
+    f=$(verify_state_file)
+    [[ -f $f ]] || return 0
+    parse_conf "$f" "IMMUTABLE VERIFIED_BY TAG CHECKED_ON"
+    [[ $IMMUTABLE =~ ^(yes|no)$ ]] && VS_IMMUTABLE=$IMMUTABLE
+    [[ $VERIFIED_BY =~ ^(immutable|checksum|none)$ ]] && VS_BY=$VERIFIED_BY
+    return 0
+}
+
+record_verified() {  # after a successful install: what the release offered and what was checked
+    local f by=none imm=no
+    f=$(verify_state_file)
+    if ((SUM_VERIFIED)); then
+        by=checksum
+        if ((LATEST_IMMUTABLE)); then by=immutable; fi
+    fi
+    if ((LATEST_IMMUTABLE)); then imm=yes; fi
+    mkdir -p "${f%/*}" 2>/dev/null || return 0
+    printf "# Written by %s; what was verified at the last install of this program.\nIMMUTABLE='%s'\nVERIFIED_BY='%s'\nTAG='%s'\nCHECKED_ON='%s'\n" \
+        "$TOOL_NAME" "$imm" "$by" "$(clean_value "$LATEST_TAG")" "$(date +%F)" > "$f" 2>/dev/null || true
+}
+
+# True when this release isn't immutable although the project used to publish immutable ones: the
+# last install was, or (nothing recorded yet) an older matching release is. Once you accept such
+# a release, that is recorded and you aren't asked again until immutable releases return.
+immutability_lost() {  # needs parse_latest and read_verify_state first
+    ((LATEST_IMMUTABLE == 0)) || return 1
+    [[ $VS_IMMUTABLE == yes ]] && return 0
+    [[ -z $VS_IMMUTABLE ]] && ((LATEST_WAS_IMMUTABLE))
+}
+
+# Runs after verify_download. Returns 0 = go ahead, 1 = don't install.
+verify_release() {  # applies the program's VERIFY_SIGNATURE policy
+    [[ $VERIFY_SIGNATURE != skip ]] || return 0
+    read_verify_state
+    if ((LATEST_IMMUTABLE)); then
+        if ((SUM_VERIFIED)); then
+            ok "Immutable release: ${LATEST_TAG} can't have been changed since it was published, and the file matches GitHub's checksum."
+            return 0
+        fi
+        if [[ $VERIFY_SIGNATURE == required ]]; then
+            err "VERIFY_SIGNATURE=required also needs the checksum check, which didn't run (VERIFY_CHECKSUM) — ${LATEST_NAME} was not installed."
+            return 1
+        fi
+        return 0
+    fi
+    if immutability_lost; then
+        warn "Earlier releases of ${NAME} were immutable on GitHub (they can't be changed after publishing), but ${LATEST_TAG} is not."
+        warn "The project may have changed how it publishes releases, or someone else may have published this one. Check the project's release page before going on."
+        if [[ $VERIFY_SIGNATURE == required ]]; then
+            err "VERIFY_SIGNATURE=required — ${LATEST_NAME} was not installed."
+            return 1
+        fi
+        confirm_strict "Install it anyway?" n   # -y never answers this
+        return
+    fi
+    if [[ $VERIFY_SIGNATURE == required ]]; then
+        err "${LATEST_TAG} is not an immutable release and VERIFY_SIGNATURE=required — ${LATEST_NAME} was not installed."
+        return 1
+    fi
+    return 0
+}
+
+describe_release() {  # what verify_release would say about the chosen release
+    if ((LATEST_IMMUTABLE)); then
+        printf "immutable on GitHub (its files can't be changed after publishing)"
+        return 0
+    fi
+    if [[ $VERIFY_SIGNATURE == skip ]]; then
+        printf 'not immutable (VERIFY_SIGNATURE=skip: not checked)'
+        return 0
+    fi
+    read_verify_state
+    if immutability_lost; then
+        if [[ $VERIFY_SIGNATURE == required ]]; then
+            printf 'not immutable, although earlier releases were; the install would be refused (VERIFY_SIGNATURE=required)'
+        else
+            printf 'not immutable, although earlier releases were; you would be asked before installing'
+        fi
+    elif [[ $VERIFY_SIGNATURE == required ]]; then
+        printf 'not immutable; the install would be refused (VERIFY_SIGNATURE=required)'
+    else
+        printf 'not immutable'
+    fi
 }
 
 # ---------- update ----------
@@ -968,6 +1091,7 @@ describe_plan() {  # describe_plan <installed-version>
     info "  File:      ${LATEST_NAME}${size}"
     info "  From:      ${LATEST_URL}"
     info "  Checksum:  $(describe_checksum)"
+    info "  Release:   $(describe_release)"
     info "  Would run: $("install_command_${INSTALL}" "$LATEST_NAME" "$1")"
 }
 
@@ -980,6 +1104,7 @@ _download_and_install() {  # _download_and_install <id> <installed-version>; ret
     fi
     download_file "$LATEST_URL" "$dest" "$LATEST_SIZE" || { err "Download failed."; return 1; }
     verify_download "$dest" || return 1
+    verify_release || return 1
 
     # The file knows its real package name; keep the config in agreement with it.
     if declare -F "package_name_${INSTALL}" >/dev/null; then
@@ -1042,6 +1167,7 @@ update_app() {
         err "Cannot create a temporary folder in ${DOWNLOAD_DIR}"; return 1; }
     _download_and_install "$id" "$installed" || rc=$?
     cleanup
+    if ((rc == 0)); then record_verified; fi
     case $rc in
         0) ok "${id} is now at ${ST_INSTALLED[$id]} (installed $(get_installed_date))."
            if [[ $INSTALL == binary && $BIN_NAME == "$TOOL_NAME" ]]; then info "Restart ${TOOL_NAME} to run the new version."; fi ;;
@@ -1477,6 +1603,13 @@ add_program() {  # add_program [url|owner/repo]
         *)       status="installed: ${installed}${how}, since $(get_installed_date)" ;;
     esac
     if [[ $W_KIND == rpm && $DETECT_SURE -eq 0 ]]; then status+="; name is a guess and will be double-checked on install"; fi
+    # What the newest matching release offers beyond a checksum (read from the list already fetched)
+    local sig="" latest_json
+    VERIFY_SIGNATURE="auto"
+    latest_json=$(jq -c --arg p "$prefix" --arg re "$regex" "${MATCHING_RELEASES_JQ}"' as $m
+        | if ($m | length) == 0 then empty else $m[0] + {known: [ $m[] | {version, digest: .asset.digest, immutable} ]} end' \
+        <<< "$W_RELEASES" 2>/dev/null || true)
+    if [[ -n $latest_json ]]; then parse_latest "$latest_json"; sig=$(describe_release); fi
 
     info
     info "${C_BLD}Ready to track:${C_RST}"
@@ -1484,6 +1617,7 @@ add_program() {  # add_program [url|owner/repo]
     info "  Repository:  ${W_REPO}"
     info "  File:        ${W_ASSET}"
     info "${target}   [${status}]"
+    if [[ -n $sig ]]; then info "  Release:     ${sig}"; fi
     if [[ $W_KIND == binary ]]; then
         case ":${PATH}:" in *":${DEST_DIR:-$BIN_DIR}:"*) ;; *) warn "  Note: ${DEST_DIR:-$BIN_DIR} is not in your PATH." ;; esac
     fi
@@ -1537,6 +1671,9 @@ CONF
         cat <<CONF
 # Checksum policy: auto (verify when published, otherwise ask), required, or skip
 VERIFY_CHECKSUM='auto'
+# Release policy: auto (ask before installing when a project that published immutable releases
+# suddenly doesn't), required (install only immutable releases), or skip
+VERIFY_SIGNATURE='auto'
 CONF
     } > "$file"
     ok "Saved ${file}"
@@ -1599,12 +1736,12 @@ remove_app() {
                 confirm_strict "This will run: $("uninstall_command_${INSTALL}"). Continue?" n || { info "Cancelled."; return 0; }
                 "uninstall_${INSTALL}" || { err "Uninstall failed; config kept."; return 1; }
             fi
-            rm -f "${APPS_DIR}/${id}.conf"
+            rm -f "${APPS_DIR}/${id}.conf" "$(verify_state_file)"
             ok "Removed ${id}."
             ;;
         2)
             confirm_strict "Delete ${APPS_DIR}/${id}.conf?" n || { info "Cancelled."; return 0; }
-            rm -f "${APPS_DIR}/${id}.conf"
+            rm -f "${APPS_DIR}/${id}.conf" "$(verify_state_file)"
             ok "No longer tracking ${id}."
             ;;
     esac

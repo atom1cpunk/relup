@@ -14,7 +14,7 @@ test_binary_install_records_state() {
     assert_file_contains "$STATE/cli" "INSTALLED_ON='$(date +%F)'"
     assert_no_sudo
     run cli list
-    assert_line "^1 +cli +cli +acme/cli +1\.2\.0 +$(date +%F)$"
+    assert_line "^1 +cli +cli +acme/cli +1\.2\.0 +$(date +%F) +checksum$"
     run cli check
     assert_line '^1 +cli +1\.2\.0 +1\.2\.0 .*up to date$'
 }
@@ -142,7 +142,7 @@ test_copy_of_latest_release_is_recognised() {
     assert_file_contains "$STATE/tool" "INSTALLED_ON='2026-11-01'"
     [[ -z $(download_requests) ]] || fail "something was downloaded"
     run cli list                                  # offline: remembered from now on
-    assert_line '^1 +tool .* 1\.1\.0 +2026-11-01$'
+    assert_line '^1 +tool .* 1\.1\.0 +2026-11-01 +-$'
     run cli -y update tool
     assert_contains "tool is already up to date"
     assert_no_sudo

@@ -4,6 +4,12 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+- **Immutable releases.** relup notices GitHub's immutable releases, whose files can't be changed after publishing. With the checksum check, that means the installed file is exactly what was published. No extra tools or API requests are needed.
+- **A warning when a project stops publishing immutable releases.** If earlier releases were immutable and the new one isn't, relup warns and asks before installing; `-y` never answers this. Once accepted, it isn't asked again until immutable releases return.
+- **`VERIFY_SIGNATURE`** per program: `auto` (default; also used for configs without the key), `required` (install only immutable releases) or `skip`. New configs written by the add wizard include it. It will also cover GPG signatures.
+- The add wizard and `update --dry-run` show a "Release" line, and `relup list` has a VERIFIED column (what was checked at relup's last install of each program, recorded in `~/.local/state/relup/verified/`).
+
 ## [0.3.1] - 2026-11-30
 
 ### Added

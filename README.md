@@ -16,7 +16,7 @@ If you download `.rpm` packages, AppImages or single executables from GitHub rel
 - **Gentle on GitHub's rate limit.** Answers are cached with their ETag, and you can reuse your `gh` login. See [rate limits and caching](#github-rate-limits-and-caching).
 - **Update one or all.** Interactive menu or plain commands. The menu stays at the top of a cleared screen, and after each job you choose between returning to it or quitting.
 - **Dates.** Shows each release's date and when each program was installed or last upgraded.
-- **Checksum verification** before anything is installed (see [Checksums](#checksums)).
+- **Checksum verification** before anything is installed (see [Checksums](#checksums)), and a warning when a project that publishes **immutable releases** suddenly stops (see [Immutable releases](#immutable-releases)).
 - **Works with shared repositories** that publish several products (for example `desktop-v…` and `web-v…` tags in the same repo).
 - **Plain-text config**: one small file per program, easy to read and edit.
 - **No code in config files.** They are parsed as data and never executed.
@@ -82,13 +82,13 @@ While `relup` asks GitHub about your programs (checking or updating), a status l
 | `relup config` | Edit `relup`'s own settings |
 | `relup --help`, `relup --version` | Help and version |
 
-Add `-y` / `--yes` to answer yes to ordinary confirmation prompts. Uninstalling, replacing a config and installing a download that has no published checksum always ask, even with `-y`. For a program you trust that publishes no checksum, set `VERIFY_CHECKSUM='skip'` in its config to update it unattended.
+Add `-y` / `--yes` to answer yes to ordinary confirmation prompts. Uninstalling, replacing a config, installing a download that has no published checksum, and installing a release that is no longer immutable on GitHub always ask, even with `-y`. For a program you trust that publishes no checksum, set `VERIFY_CHECKSUM='skip'` in its config to update it unattended.
 
 When there is no input to answer a question (for example `relup -y update --all` run from cron), the answer counts as **no**. `relup` skips that program, carries on with the others, and exits with an error status so the skipped program doesn't go unnoticed.
 
 ### Listing tracked programs
 
-`relup list` (or option 4 in the menu) shows every program you track, where it comes from, and the installed version and date. It works offline. Options 6 and 7 show the same list and then ask which program to edit or uninstall:
+`relup list` (or option 4 in the menu) shows every program you track, where it comes from, the installed version and date, and what was verified when `relup` last installed it (`immutable`: an immutable release whose checksum matched; `checksum`; `none`; or `-` when nothing is recorded yet). It works offline. Options 6 and 7 show the same list and then ask which program to edit or uninstall:
 
 <p align="center">
   <img src="docs/list-installed.png" alt="The list of tracked programs with id, name, GitHub repository, installed version and install date, followed by the question which program to pick" width="720">
@@ -119,6 +119,7 @@ Relup: 0.2.1 -> 0.3.0  (released 2026-11-27)
   File:      relup (48 KB)
   From:      https://github.com/atom1cpunk/relup/releases/download/v0.3.0/relup
   Checksum:  sha256 digest published by GitHub
+  Release:   not immutable
   Would run: install -m 755 <downloaded relup> /home/you/.local/bin/relup
 ```
 
@@ -168,7 +169,7 @@ Files live in `~/.config/relup/` (or `$XDG_CONFIG_HOME/relup/`):
     └── ente-auth.conf   one file per tracked program
 ```
 
-Two more folders hold data that `relup` can recreate: `~/.cache/relup/` (saved GitHub answers) and `~/.local/state/relup/installed/` (what was installed, for single-file programs). Both honour `XDG_CACHE_HOME` and `XDG_STATE_HOME`.
+More folders hold data that `relup` can recreate: `~/.cache/relup/` (saved GitHub answers), `~/.local/state/relup/installed/` (what was installed, for single-file programs) and `~/.local/state/relup/verified/` (what was verified at each program's last install). Both honour `XDG_CACHE_HOME` and `XDG_STATE_HOME`.
 
 ### Program config
 
@@ -183,6 +184,7 @@ ASSET_REGEX='(x86_64|amd64).*\.rpm$'
 INSTALL='rpm'
 PKG='enteauth'
 VERIFY_CHECKSUM='auto'
+VERIFY_SIGNATURE='auto'
 ```
 
 | Key | Meaning |
@@ -196,7 +198,8 @@ VERIFY_CHECKSUM='auto'
 | `PKG` | Package name as known to `rpm` (check with `rpm -q <name>`). It can differ from the release file's name (e.g. `LocalSend-….rpm` contains the package `localsend_app`); `relup` reads the real name from the downloaded file and corrects the config automatically, telling you when it does. |
 | `BIN_NAME` | `binary` only. Name of the installed command (default: the program's id) |
 | `DEST_DIR` | `binary` only, optional. Absolute path of the folder to install into, instead of `BIN_DIR` from the settings |
-| `VERIFY_CHECKSUM` | `auto`, `required` or `skip` (see below) |
+| `VERIFY_CHECKSUM` | `auto`, `required` or `skip` (see [Checksums](#checksums)) |
+| `VERIFY_SIGNATURE` | `auto`, `required` or `skip` (see [Immutable releases](#immutable-releases)). Configs from older versions don't have it and use `auto`. |
 
 `PKG` applies to `rpm` programs only. A `binary` program has `BIN_NAME` instead; see [single-file programs](#single-file-programs) for an example.
 
@@ -231,7 +234,19 @@ Before installing, `relup` tries to verify the download, in this order:
 
 If the checksum does not match, the file is **not** installed. If the release publishes no checksum, `relup` warns and asks before installing (`VERIFY_CHECKSUM='auto'`, and `-y` does not answer for you), refuses (`required`), or skips the check (`skip`). Checksum files larger than 2 MB are ignored.
 
-Note that the checksum comes from the same release as the download. It catches corrupted or swapped files, but it cannot detect a release that was compromised at the source. `relup` does not verify GPG signatures.
+Note that the checksum comes from the same release as the download. It catches corrupted or swapped files, but it cannot detect a release that was compromised at the source. Signatures made with a key kept off GitHub would; they are planned.
+
+## Immutable releases
+
+Some projects turn on GitHub's **immutable releases**. The files of such a release can't be changed or replaced after it is published, not even by the project's owner. Because `relup` checks every download against the checksum GitHub lists for that exact file, a matching checksum on an immutable release means you got exactly what was published. No extra tools are needed, and since the flag comes with the release list `relup` already downloads, it costs no extra API requests.
+
+The add wizard, `relup update --dry-run` and `relup list` show whether a program's releases are immutable.
+
+If a program's earlier releases were immutable and the new one is not, `relup` warns and asks before installing, even with `-y`. The project may have changed how it publishes, or someone else may have published the release. Once you accept, you aren't asked again until the project publishes immutable releases again.
+
+`VERIFY_SIGNATURE` in a program's config sets the policy: `auto` (as above), `required` (install only immutable releases, and never ask), or `skip` (don't look).
+
+This does not help if the project's GitHub account itself is taken over and a new release is published. GPG signatures, made with a key kept off GitHub, would; they are planned next. (GitHub also signs an *attestation* for immutable releases. Checking that signature needs the `gh` command-line tool or crypto tools most systems don't have, and it relies on GitHub just the same, so `relup` doesn't use it.)
 
 ## GitHub rate limits and caching
 
@@ -262,7 +277,7 @@ The tests need only `bash`, `jq` and coreutils. They use the real `jq` but repla
 ## Roadmap
 
 Planned:
-- Signature verification (GPG, minisign and similar) for projects that sign their releases
+- More signature checks: GPG (including signed checksum files), then minisign and similar
 - A tidier main menu with a short status line (programs tracked, last check)
 - Better detection of programs installed outside `relup` (elsewhere in `PATH`, an `.rpm` under another name)
 - A first-run settings wizard, and restoring the default settings
