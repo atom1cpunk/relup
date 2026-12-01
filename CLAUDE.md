@@ -8,6 +8,7 @@ A single-file Bash tool (`relup`) that keeps programs installed by hand up to da
 
 - Current code version: **0.3.1** (`TOOL_VERSION` in the script), released 2026-11-30. Tagged releases: `v0.2.0`, `v0.2.1`, `v0.3.0`, `v0.3.1`. The next version is 0.4.0 (see the roadmap).
 - Target system: Fedora (bash 4.4+, `curl`, `jq`, `sha256sum`, `rpm`, `dnf`). The `gh` CLI is installed and logged in.
+- **Work in progress (as of 2026-12-01): branch `f9-signatures`, local only (not pushed, not merged).** It holds F9 (immutable releases `74387cb`, OpenPGP signatures + the optional build number in file patterns `a323be4`), both live-tested. 0.4.0 work continues on this branch (next: F2), or on a new branch from it. Waiting for the user: whether to push it now so CI runs. Until 0.4.0 is released, run `./relup` from the repo: the installed 0.3.1 (`~/.local/bin/relup`) warns "ignoring unknown setting" for `VERIFY_SIGNATURE`/`SIGNING_KEY` (the user's `keepassxc.conf` has both) and checks no signatures.
 - The tool was renamed from `ghup` to `relup` before the first commit. The name may change again, so never hard-code it: use `TOOL_NAME` / `TOOL_VERSION`.
 
 ## Files
@@ -51,7 +52,7 @@ A single-file Bash tool (`relup`) that keeps programs installed by hand up to da
 
 ## Working conventions
 
-- Run `bash -n relup`, `shellcheck relup` and `tests/run.sh` after changes, and add a test for each fix or new behaviour. `shellcheck relup` currently reports 4 known, harmless notes (SC2088, SC2174, SC2034, SC2018/2019).
+- Run `bash -n relup`, `shellcheck relup` and `tests/run.sh` after changes, and add a test for each fix or new behaviour. `shellcheck relup` currently reports only known, harmless kinds of notes: SC2088, SC2034, SC2018/SC2019 once each, and SC2174 once per `mkdir -p -m` (4 now). The hook and CI exclude exactly these codes.
 - Never commit tokens. Never move or delete a published tag, and don't overwrite assets on an existing release.
 - Update `README.md` and `CHANGELOG.md` whenever behaviour changes.
 - Release steps: bump `TOOL_VERSION`, update the README status line and the CHANGELOG, commit and push, then `gh release create vX.Y.Z relup --target main --title "relup X.Y.Z" --notes-file <notes>`.
