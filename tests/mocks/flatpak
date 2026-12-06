@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Fake flatpak for the relup tests: so a test never sees the Flatpaks really installed.
+# Supports what relup uses: flatpak list --app --columns=application,name,version
+# The installed apps are the lines of $MOCK_FLATPAK ("app-id<TAB>name<TAB>version"), if it exists.
+set -u
+[[ ${1:-} == list ]] || { echo "mock flatpak: unsupported call: $*" >&2; exit 2; }
+if [[ -f ${MOCK_FLATPAK:-} ]]; then cat "$MOCK_FLATPAK"; fi
+exit 0

@@ -2028,6 +2028,143 @@ detect_rpm_pkg() {  # detect_rpm_pkg <file> <url> -> sets DETECTED_PKG; DETECT_S
     if command -v rpm >/dev/null && rpm -q "$DETECTED_PKG" >/dev/null 2>&1; then DETECT_SURE=1; fi
 }
 
+# ---------- finding a copy that is already installed (F3) ----------
+# Where to look for a program installed by other means. The tests point these at fake folders
+# (colon-separated, like PATH); normally your PATH, ~/Applications and /opt are searched.
+FIND_PATH=${RELUP_FIND_PATH:-$PATH}
+FIND_DIRS=${RELUP_FIND_DIRS:-"${HOME}/Applications:/opt"}
+
+# A file name reduced to the program's name: "Zen-x86_64.AppImage", "localsend-1.19.0" -> zen, localsend
+# shellcheck disable=SC2016  # awk program
+COPY_NAME_AWK='{ n = tolower($0); sub(/\.appimage$/, "", n)
+    sub(/[-_.](linux|gnu|musl|amd64|x86[_-]64|x64|arm64|aarch64)([-_.].*)?$/, "", n)
+    sub(/[-_.]v?[0-9].*$/, "", n); gsub(/[^a-z0-9]/, "", n)
+    if (n == want) print $0 }'
+
+# find_copies <id>: "path<TAB>real-path" of each file in FIND_PATH, and each file or folder directly
+# in FIND_DIRS, whose name looks like the program's. One line per real file. Nothing is run.
+find_copies() {
+    local want d f real seen=$'\n' dirs=() kind
+    want=$(norm_name "$1")
+    ((${#want} >= 3)) || return 0
+    IFS=: read -r -a dirs <<< "$FIND_PATH"
+    for kind in path dirs; do
+        if [[ $kind == dirs ]]; then IFS=: read -r -a dirs <<< "$FIND_DIRS"; fi
+        for d in "${dirs[@]}"; do
+            [[ -n $d && -d $d ]] || continue
+            while IFS= read -r f; do
+                [[ -n $f ]] || continue
+                f="${d%/}/$f"
+                if [[ $kind == path ]]; then [[ -f $f && -x $f ]] || continue; fi
+                real=$(readlink -f -- "$f" 2>/dev/null) || real=$f
+                [[ $seen != *$'\n'"$real"$'\n'* ]] || continue
+                seen+="$real"$'\n'
+                printf '%s\t%s\n' "$f" "$real"
+            done < <( (shopt -s nullglob dotglob; set -- "$d"/*; if (($#)); then printf '%s\n' "${@##*/}"; fi) \
+                      | awk -v want="$want" "$COPY_NAME_AWK")
+        done
+    done
+}
+
+# find_flatpaks <id> <name>: "app-id<TAB>name<TAB>version" of installed Flatpak apps that look like
+# the program (by the last part of the app id, or by the app's name). Only ever read.
+find_flatpaks() {
+    command -v flatpak >/dev/null || return 0
+    local want wname
+    want=$(norm_name "$1"); wname=$(norm_name "$2")
+    flatpak list --app --columns=application,name,version 2>/dev/null | awk -F'\t' -v want="$want" -v wname="$wname" '
+        function near(x, y) { return x == y || (length(x) >= 4 && length(y) >= 4 && (index(x, y) == 1 || index(y, x) == 1)) }
+        NF >= 2 { a = tolower($1); sub(/.*\./, "", a); gsub(/[^a-z0-9]/, "", a)
+                  n = tolower($2); gsub(/[^a-z0-9]/, "", n)
+                  if (a == want || near(n, want) || near(n, wname)) print }'
+}
+
+# similar_rpm_packages <pkg>: "name<TAB>version" of installed packages with a similar name
+# (brave-origin for brave-origin-nightly), at most 5. They are different packages: only mentioned.
+similar_rpm_packages() {
+    command -v rpm >/dev/null || return 0
+    local pkg=${1,,} stem first
+    stem=$pkg
+    while [[ $stem =~ ^(.+)[-_](nightly|beta|dev|devel|bin|stable|git|app|release|preview|canary|insiders|snapshot|unstable)$ ]]; do
+        stem=${BASH_REMATCH[1]}
+    done
+    first=${stem%%[-_]*}
+    rpm -qa --qf '%{NAME}\t%{VERSION}\n' 2>/dev/null | sort -u | awk -F'\t' -v pkg="$pkg" -v stem="$stem" -v first="$first" '
+        { n = tolower($1) }
+        n == pkg || n ~ /-(debuginfo|debugsource|devel|doc|docs|libs|keyring|repo)$/ { next }
+        n == stem || index(n, stem "-") == 1 || index(n, stem "_") == 1 ||
+        (length(first) >= 4 && (n == first || index(n, first "-") == 1)) { print }' | head -n 5
+}
+
+home_path() { if [[ $1 == "$HOME"/* ]]; then printf '~/%s' "${1#"$HOME"/}"; else printf '%s' "$1"; fi; }
+
+# After get_installed_version said "none": look for the program elsewhere before offering to
+# install a second copy. Fills W_NOTES (shown in the summary) and W_LOOKED (where it looked). For a
+# single file found in PATH or ~/Applications, asks whether to track that file (sets DEST_DIR and
+# BIN_NAME; returns 0 with W_TRACK_FOUND=1). Returns 1 when the user backs out.
+W_NOTES=(); W_LOOKED=""; W_TRACK_FOUND=0
+wizard_find_existing() {  # wizard_find_existing <id> <name> <json with .known[]>
+    local id=$1 name=$2 known=$3 row path real owner v vtxt dirs fp candidates=() others=()
+    W_NOTES=(); W_TRACK_FOUND=0
+    if [[ $INSTALL == rpm ]]; then
+        W_LOOKED="package ${PKG}"
+        while IFS=$'\t' read -r path v; do
+            [[ -n $path ]] || continue
+            W_NOTES+=("A similar package is installed: ${path} ${v}. It is not ${PKG}, so installing would add a second copy.")
+        done < <(similar_rpm_packages "$PKG")
+    else
+        W_LOOKED=$(home_path "$(binary_dest)")
+    fi
+    dirs=""
+    IFS=: read -r -a fp <<< "$FIND_DIRS"
+    for v in "${fp[@]}"; do [[ -n $v ]] && dirs+=", $(home_path "$v")"; done
+    W_LOOKED+=", your PATH${dirs}"
+    while IFS=$'\t' read -r path real; do
+        [[ -n $path ]] || continue
+        owner=""
+        if command -v rpm >/dev/null; then owner=$(rpm -qf --qf '%{NAME}' -- "$real" 2>/dev/null) || owner=""; fi
+        if [[ -n $owner ]]; then
+            W_NOTES+=("$(home_path "$path") belongs to the package ${owner} (installed with dnf).")
+        elif [[ -d $real ]]; then
+            W_NOTES+=("Found the folder $(home_path "$path"); ${TOOL_NAME} doesn't manage it.")
+        elif [[ $INSTALL == binary && ${real##*/} =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
+            candidates+=("${path}"$'\t'"${real}")
+        else
+            others+=("$path")
+        fi
+    done < <(find_copies "$id")
+    if command -v flatpak >/dev/null; then
+        W_LOOKED+=", Flatpak apps"
+        while IFS=$'\t' read -r path real v; do
+            [[ -n $path ]] || continue
+            W_NOTES+=("A Flatpak of ${real:-$path} is installed (${path}${v:+ ${v}}). Installing from GitHub adds a second copy; the Flatpak keeps its own data in ~/.var/app/${path}/.")
+        done < <(find_flatpaks "$id" "$name")
+    fi
+    if ((${#candidates[@]})); then
+        IFS=$'\t' read -r path real <<< "${candidates[0]}"
+        for row in "${candidates[@]:1}"; do others+=("${row%%$'\t'*}"); done
+        if v=$(identify_by_checksum "$real" "$known"); then vtxt="version ${v}, recognised from its checksum"; else vtxt="version unknown"; fi
+        info
+        if [[ $real != "$path" ]]; then
+            info "${name} seems to be installed already: $(home_path "$path") -> $(home_path "$real") (${vtxt})."
+        else
+            info "${name} seems to be installed already: $(home_path "$path") (${vtxt})."
+        fi
+        info "  1) Track that file: ${TOOL_NAME} updates it where it is"
+        info "  2) Install ${TOOL_NAME}'s own copy as $(home_path "$(binary_dest)") (the other one stays)"
+        ask_number "Choice" 2 1 || return 1
+        if [[ $ANSWER == 1 ]]; then
+            DEST_DIR=${real%/*}; BIN_NAME=${real##*/}; W_TRACK_FOUND=1
+        else
+            others+=("$path")
+        fi
+    fi
+    for path in "${others[@]}"; do
+        W_NOTES+=("Another copy is at $(home_path "$path"); installing adds a second one (whichever comes first in your PATH runs).")
+    done
+    return 0
+}
+
 default_name_from_asset() {  # LocalSend-1.19.0-linux-x86-64.rpm -> LocalSend ; tool-linux-amd64 -> Tool
     local base=$1
     base=${base%.rpm}; base=${base%.[Aa]pp[Ii]mage}
@@ -2093,10 +2230,19 @@ add_program() {  # add_program [url|owner/repo]
     else
         target="  Installs to: $(binary_dest)"
     fi
+    local known_json
+    known_json=$(jq -c --arg p "$prefix" --arg re "$regex" --argjson pre true "${MATCHING_RELEASES_JQ}"' | {known: [ .[] | {version, digest: .asset.digest} ]}' \
+                    <<< "$W_RELEASES" 2>/dev/null) || known_json='{"known":[]}'
     installed=$(get_installed_version) || installed="none"
-    if [[ $W_KIND == binary && $installed == unknown ]] && v=$(identify_by_checksum "$(binary_dest)" \
-            "$(jq -c --arg p "$prefix" --arg re "$regex" --argjson pre true "${MATCHING_RELEASES_JQ}"' | {known: [ .[] | {version, digest: .asset.digest} ]}' \
-               <<< "$W_RELEASES" 2>/dev/null)"); then
+    W_NOTES=(); W_LOOKED=""; W_TRACK_FOUND=0
+    if [[ $installed == none ]]; then
+        wizard_find_existing "$id" "$name" "$known_json" || return 1
+        if ((W_TRACK_FOUND)); then
+            target="  Installs to: $(binary_dest)   (the copy that was already there)"
+            installed=$(get_installed_version) || installed="none"
+        fi
+    fi
+    if [[ $W_KIND == binary && $installed == unknown ]] && v=$(identify_by_checksum "$(binary_dest)" "$known_json"); then
         installed=$v; how=" (recognised from its checksum)"
     fi
     case $installed in
@@ -2131,6 +2277,9 @@ add_program() {  # add_program [url|owner/repo]
     info "  File:        ${shown_file}"
     if [[ -n $choice ]]; then info "  Version:     ${choice}"; fi
     info "${target}   [${status}]"
+    if [[ $installed == none && -n $W_LOOKED ]]; then info "  Looked in:   ${W_LOOKED}"; fi
+    local note
+    for note in "${W_NOTES[@]}"; do warn "  Note: ${note}"; done
     if [[ -n $signature ]]; then info "  Signature:   ${signature}"; fi
     if [[ -n $sig ]]; then info "  Release:     ${sig}"; fi
     if [[ $W_KIND == binary ]]; then
@@ -2182,8 +2331,12 @@ INSTALL='binary'
 # Name of the installed command. It goes into BIN_DIR from settings.conf unless DEST_DIR is set.
 BIN_NAME='$(clean_value "$BIN_NAME")'
 # Optional: install somewhere else (absolute path; sudo is used if the folder isn't writable)
-#DEST_DIR='/usr/local/bin'
 CONF
+            if [[ -n $DEST_DIR ]]; then
+                printf "DEST_DIR='%s'\n" "$(clean_value "$DEST_DIR")"
+            else
+                printf "#DEST_DIR='/usr/local/bin'\n"
+            fi
         fi
         cat <<CONF
 # Checksum policy: auto (verify when published, otherwise ask), required, or skip

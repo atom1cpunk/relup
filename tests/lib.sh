@@ -13,10 +13,14 @@ setup_env() {
     export XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/state" XDG_DATA_HOME="$T/data"
     export TMPDIR="$T/tmp"
     export MOCK_GH="$T/gh" MOCK_RPMDB="$T/rpmdb" MOCK_LOG="$T/curl.log" MOCK_SUDO_LOG="$T/sudo.log"
+    export MOCK_FLATPAK="$T/flatpaks"
     unset GITHUB_TOKEN VISUAL EDITOR MOCK_DNF_NOOP MOCK_SUDO_UNLOCK
     CONF_DIR="$XDG_CONFIG_HOME/relup"; APPS="$CONF_DIR/apps.d"; BIN="$HOME/.local/bin"
+    # where relup looks for copies installed by other means (F3): never the real PATH, /opt or ~/Applications
+    SYSBIN="$T/sysbin"; OPT="$T/opt"
+    export RELUP_FIND_PATH="$BIN:$SYSBIN" RELUP_FIND_DIRS="$HOME/Applications:$OPT"
     DL="$T/dl"; STATE="$XDG_STATE_HOME/relup/installed"
-    mkdir -p "$HOME" "$TMPDIR" "$MOCK_GH/api" "$MOCK_GH/web" "$MOCK_RPMDB" "$DL" "$APPS" "$BIN"
+    mkdir -p "$SYSBIN" "$OPT" "$HOME" "$TMPDIR" "$MOCK_GH/api" "$MOCK_GH/web" "$MOCK_RPMDB" "$DL" "$APPS" "$BIN"
     : > "$MOCK_LOG"; : > "$MOCK_SUDO_LOG"
     export PATH="$TESTS_DIR/mocks:$BIN:${ORIG_PATH:?}"
     cd "$T" || exit 1

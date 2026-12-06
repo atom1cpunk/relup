@@ -5,6 +5,7 @@
 # A fake .rpm file is a text file starting with the line FAKERPM, then NAME=... and VERSION=...
 # (see fake_rpm in tests/lib.sh). Supports what relup uses:
 #   rpm -q [--qf FMT] PKG...    rpm -qa --qf FMT    rpm -qp [--nosignature --nodigest] --qf FMT FILE
+#   rpm -qf [--qf FMT] FILE: the owner comes from $MOCK_RPMDB/.owners ("<path><TAB><package>" lines)
 set -u
 db=${MOCK_RPMDB:?}
 mode="" qf="" args=()
@@ -13,10 +14,11 @@ while (($#)); do
         -q)  mode=q ;;
         -qa) mode=qa ;;
         -qp) mode=qp ;;
+        -qf) mode=qf ;;
         -a)  mode=qa ;;
         -p)  mode=qp ;;
         --qf|--queryformat) qf=$2; shift ;;
-        --nosignature|--nodigest) ;;
+        --nosignature|--nodigest|--) ;;
         -*) echo "mock rpm: unsupported option $1" >&2; exit 2 ;;
         *) args+=("$1") ;;
     esac
@@ -52,6 +54,12 @@ case $mode in
             echo "error: ${f}: not an rpm package" >&2; exit 1
         fi
         fmt "$(sed -n 's/^NAME=//p' "$f")" "$(sed -n 's/^VERSION=//p' "$f")" 0 ;;
+    qf)
+        f=${args[0]:-}
+        p=$(awk -F'\t' -v f="$f" '$1 == f { print $2; exit }' "$db/.owners" 2>/dev/null)
+        if [[ -z $p ]]; then echo "file $f is not owned by any package"; exit 1; fi
+        read -r v t < "$db/$p" 2>/dev/null || v=1.0
+        fmt "$p" "$v" 0 ;;
     *) echo "mock rpm: unsupported call" >&2; exit 2 ;;
 esac
 exit $rc
