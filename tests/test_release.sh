@@ -186,3 +186,33 @@ test_releases_keep_only_a_real_immutable_flag() {
 test_relup_never_runs_gh_for_verification() {
     ! grep -nE '(^|[^_a-z])gh (release|attestation)' "$RELUP" || fail "relup runs gh to verify downloads"
 }
+
+# F2: an older release picked on purpose is judged on its own flag, not the newest release's.
+older_mixed() {  # older_mixed <newest-mode> <older-mode>: acme/tool v2.0.0 and v1.0.0 rpms
+    local r=acme/tool new=() old=()
+    [[ $1 == immutable ]] && new=(--immutable)
+    [[ $2 == immutable ]] && old=(--immutable)
+    set_releases $r \
+        "$(mk_release v2.0.0 "${new[@]}" "$(mk_asset $r v2.0.0 tool-2.0.0.rpm "$(fake_rpm tool 2.0.0)")")" \
+        "$(mk_release v1.0.0 "${old[@]}" --date 2026-01-01 "$(mk_asset $r v1.0.0 tool-1.0.0.rpm "$(fake_rpm tool 1.0.0)")")"
+}
+
+test_older_release_is_not_blamed_for_newer_immutable_ones() {
+    older_mixed immutable plain
+    run cli add acme/tool <<< $'2\ny\ny'           # older release, track, sure
+    assert_status 0
+    assert_not_contains "Earlier releases of"
+    assert_not_contains "Immutable release:"
+    assert_eq "$(rpm_version tool)" 1.0.0 "installed version"
+    assert_file_contains "$(verified_state tool)" "IMMUTABLE='no'"
+    assert_file_contains "$(verified_state tool)" "TAG='v1.0.0'"
+}
+
+test_older_immutable_release_is_reported() {
+    older_mixed plain immutable
+    run cli add acme/tool <<< $'2\ny\ny'
+    assert_status 0
+    assert_contains "Immutable release: v1.0.0 can't have been changed since it was published"
+    assert_eq "$(rpm_version tool)" 1.0.0 "installed version"
+    assert_file_contains "$(verified_state tool)" "VERIFIED_BY='immutable'"
+}

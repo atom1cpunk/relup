@@ -225,3 +225,36 @@ test_find_signature_prefers_the_file_signature() {
     LATEST_JSON=$(jq -c '.assets |= map(select(.name != "SHA256SUMS.asc"))' <<< "$LATEST_JSON")
     assert_eq "$(find_signature)" "" "nothing usable"
 }
+
+# F2: an older release picked on purpose is checked against its own signature file.
+older_signed() {  # older_signed <older-sig: file|tampered>: v2.0.0 and v1.0.0, both with <file>.asc by acme
+    local r=acme/tool c2 c1 s1
+    c2=$(fake_rpm tool 2.0.0); c1=$(fake_rpm tool 1.0.0)
+    s1=$c1; [[ $1 == tampered ]] && s1="something else"
+    set_releases $r \
+        "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.rpm "$c2")" \
+            "$(mk_asset $r v2.0.0 tool-2.0.0.rpm.asc "$(sign_text acme "$c2")")")" \
+        "$(mk_release v1.0.0 --date 2026-01-01 "$(mk_asset $r v1.0.0 tool-1.0.0.rpm "$c1")" \
+            "$(mk_asset $r v1.0.0 tool-1.0.0.rpm.asc "$(sign_text acme "$s1")")")"
+}
+
+test_older_release_signature_is_checked() {
+    skip_without_gpg
+    publish_key acme; older_signed file
+    run cli add acme/tool <<< $'2\ny\ny\ny'        # older release, track, trust the key, sure
+    assert_status 0
+    assert_contains "Signature OK (OpenPGP key $(spaced "$KEY_FPR"))"
+    assert_eq "$(rpm_version tool)" 1.0.0 "installed version"
+    grep -q 'v1.0.0/tool-1.0.0.rpm.asc' "$MOCK_LOG" || fail "the older release's signature wasn't fetched"
+    no_gpg_leftovers
+}
+
+test_older_release_with_a_bad_signature_is_blocked() {
+    skip_without_gpg
+    publish_key acme; older_signed tampered
+    run cli add acme/tool <<< $'2\ny\ny\ny'
+    assert_contains "SIGNATURE CHECK FAILED for tool-1.0.0.rpm — the file was not installed."
+    assert_eq "$(rpm_version tool)" none "installed version"
+    assert_no_sudo
+    no_gpg_leftovers
+}

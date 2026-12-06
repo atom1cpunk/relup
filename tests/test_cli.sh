@@ -233,19 +233,82 @@ test_add_recognises_existing_copy() {        # the Caligula case from the live t
 }
 
 # The live test of 0.3.1: picking an older release (Zen 1.24b) silently led to an offer to install
-# the newest. Until installing an older release is supported, the wizard must say so plainly.
-test_add_older_release_is_explained() {
+# the newest. Since 0.4.0 the older release can be installed on purpose, after one question (F2).
+older_tool() {  # acme/tool v2.0.0 and v1.0.0, AppImages; <older-digest> for v1.0.0 (default: right)
     local r=acme/tool
     set_releases $r \
         "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")" \
-        "$(mk_release v1.0.0 --date 2026-01-01 "$(mk_asset $r v1.0.0 tool-1.0.0.AppImage "$(fake_elf 1)")")"
-    run cli add acme/tool <<< $'2\ny\nn'                 # pick the older release, track it, don't install
+        "$(mk_release v1.0.0 --date 2026-01-01 "$(mk_asset $r v1.0.0 tool-1.0.0.AppImage "$(fake_elf 1)" "${1:-auto}")")"
+}
+
+test_add_older_release_installs_it_on_purpose() {
+    older_tool
+    run cli add acme/tool <<< $'2\ny\ny'               # pick the older release, track it, yes I'm sure
     assert_status 0
-    assert_contains "relup always installs the newest release, whichever you pick."
-    assert_contains "Note: you picked v1.0.0, but relup tracks the newest release, so it will install v2.0.0."
-    assert_contains "Tool: not installed -> 2.0.0"
-    run cli add acme/tool <<< $'1\ny\ny\nn'              # the newest: no note (y = replace the config)
+    assert_contains "Updates always bring the newest release; pick an older one only to install that version."
+    assert_contains "Note: you picked v1.0.0; the newest release is v2.0.0. After saving, you'll be asked whether to install v1.0.0 or v2.0.0."
+    assert_contains "Tool: not installed -> 1.0.0"
+    assert_contains "You are installing version 1.0.0. The latest version is 2.0.0."
+    assert_contains "relup will offer 2.0.0 again at the next update."
+    assert_contains "Are you sure? [Y/n]"
+    assert_contains "Checksum OK"
+    assert_contains "tool is now at 1.0.0"
+    assert_contains "The latest version, 2.0.0, is available; 'relup update tool' installs it."
+    assert_not_contains "Proceed?"
+    assert_eq "$(cat "$BIN/tool")" "$(fake_elf 1)" "installed file"
+    assert_file_contains "$STATE/tool" "VERSION='1.0.0'"
+    assert_file_contains "$XDG_STATE_HOME/relup/verified/tool" "TAG='v1.0.0'"
+    run cli check
+    assert_status 10                                     # the newest is offered again
+    assert_line '^1 +tool .* 1\.0\.0 +2\.0\.0 .*update available'
+    run cli -y update tool
+    assert_status 0
+    assert_eq "$(cat "$BIN/tool")" "$(fake_elf 2)" "updated file"
+}
+
+test_add_older_release_declined_offers_the_latest() {
+    older_tool
+    run cli add acme/tool <<< $'2\ny\nn\ny'            # not sure: install the latest instead
+    assert_status 0
+    assert_contains "Install the latest version, 2.0.0, instead? [y/N]"
+    assert_contains "tool is now at 2.0.0"
+    assert_not_contains "Proceed?"
+    assert_eq "$(cat "$BIN/tool")" "$(fake_elf 2)" "installed file"
+    rm "$BIN/tool" "$STATE/tool"; : > "$MOCK_LOG"
+    run cli add acme/tool <<< $'2\ny\ny\nn\nn'        # (y = replace the config) no and no
+    assert_status 0
+    assert_contains "Nothing installed. Tool is tracked; 'relup update tool' installs 2.0.0 whenever you like."
+    assert_missing "$BIN/tool"
+    [[ -z $(download_requests) ]] || fail "something was downloaded:\n$(download_requests)"
+}
+
+test_add_older_release_checks_its_own_file() {
+    older_tool "sha256:$(printf '0%.0s' {1..64})"        # v1.0.0's published digest is wrong
+    run cli add acme/tool <<< $'2\ny\ny'
+    assert_contains "CHECKSUM MISMATCH"
+    assert_contains "tool: not updated."
+    assert_missing "$BIN/tool"
+}
+
+test_add_older_release_never_downgrades() {
+    older_tool
+    mkdir -p "$STATE"; printf %s "$(fake_elf 1.5)" > "$BIN/tool"
+    printf "VERSION='1.5.0'\nFILE='%s'\n" "$BIN/tool" > "$STATE/tool"   # relup installed 1.5.0
+    run cli add acme/tool <<< $'2\ny\nn'               # older than what is installed: the usual offer
+    assert_status 0
+    assert_contains "Tool 1.5.0 is installed, which is the same as or newer than 1.0.0 (the release you picked); relup never installs an older version over a newer one."
+    assert_not_contains "Are you sure?"
+    assert_contains "Tool: 1.5.0 -> 2.0.0"
+    assert_eq "$(cat "$BIN/tool")" "$(fake_elf 1.5)" "file left alone"
+}
+
+test_add_newest_release_asks_nothing_extra() {
+    older_tool
+    run cli add acme/tool <<< $'1\ny\nn'
+    assert_status 0
     assert_not_contains "Note: you picked"
+    assert_not_contains "Are you sure?"
+    assert_contains "Tool: not installed -> 2.0.0"
 }
 
 # A config under another name that already covers the same file would be a near-duplicate (0.3.1).
@@ -294,7 +357,7 @@ test_add_uses_tag_from_url() {
     assert_status 0
     assert_contains "Using release v1.0.0 from the URL."
     assert_contains "File:        tool-1.0.0.AppImage"
-    assert_contains "Note: you picked v1.0.0, but relup tracks the newest release, so it will install v2.0.0."
+    assert_contains "Note: you picked v1.0.0; the newest release is v2.0.0."
 }
 
 test_add_browse_user_repos() {

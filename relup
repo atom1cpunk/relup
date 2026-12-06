@@ -1491,7 +1491,15 @@ update_app() {
             info "Skipped ${id}."; return 0
         fi
     fi
+    install_parsed "$id" "$installed"
+}
 
+# Downloads, verifies and installs the release chosen by parse_latest (the newest, or an older one
+# picked on purpose), then reports and updates the status table.
+install_parsed() {  # install_parsed <id> <installed-version>
+    local id=$1 installed=$2 rc=0 newest
+    newest=${ST_LATEST[$id]:-}
+    if [[ -z $newest || $newest == "?" ]]; then newest=$LATEST_VER; fi
     mkdir -p "$DOWNLOAD_DIR"
     TMP_DIR=$(mktemp -d -p "$DOWNLOAD_DIR" "${TOOL_NAME}.XXXXXX") || {
         err "Cannot create a temporary folder in ${DOWNLOAD_DIR}"; return 1; }
@@ -1505,11 +1513,63 @@ update_app() {
         *) err "${id}: not updated."; return 1 ;;
     esac
     ST_ON[$id]=$(get_installed_date)
-    if version_ge "${ST_INSTALLED[$id]}" "$LATEST_VER"; then
+    if version_ge "${ST_INSTALLED[$id]}" "$newest"; then
         ST_STATE[$id]="up to date"
     else
         ST_STATE[$id]="update available"
     fi
+}
+
+# The add wizard's pick is older than the newest release: offer to install it on purpose (F2).
+# It gets the same checks as any install, made against that release's own files. Returns 1 when
+# it doesn't apply (the pick isn't a matching release, or what is installed is already as new),
+# so the caller carries on as usual; 0 when it was handled, whatever the answer.
+offer_older_release() {  # offer_older_release <id> <tag>; needs refresh_status <id> and W_RELEASES
+    local id=$1 tag=$2 json installed newest from saved
+    newest=${ST_LATEST[$id]:-}
+    [[ ${ST_STATE[$id]:-error} != error && -n $newest ]] || return 1
+    load_app "$id" || return 1
+    # .known lists only this release and older ones: newer immutable releases say nothing about
+    # whether this older one should have been immutable.
+    json=$(jq -c --arg p "$TAG_PREFIX" --arg re "$ASSET_REGEX" --arg t "$tag" "${MATCHING_RELEASES_JQ}"' as $m
+        | ($m | map(.tag) | index($t)) as $i
+        | if $i == null or $i == 0 then empty
+          else $m[$i] + {known: [ $m[$i:][] | {version, digest: .asset.digest, immutable} ]} end' \
+        <<< "$W_RELEASES" 2>/dev/null) || json=""
+    [[ -n $json ]] || return 1
+    parse_latest "$json"
+    installed=${ST_INSTALLED[$id]}
+    if [[ $installed != none && $installed != unknown ]] && version_ge "$installed" "$LATEST_VER"; then
+        info "${NAME} ${installed} is installed, which is the same as or newer than ${LATEST_VER} (the release you picked); ${TOOL_NAME} never installs an older version over a newer one."
+        return 1
+    fi
+    from=$installed
+    if [[ $installed == none ]]; then from="not installed"; fi
+    if [[ $installed == unknown ]]; then from="a copy ${TOOL_NAME} didn't install (version unknown)"; fi
+    info
+    info "${C_BLD}${NAME}${C_RST}: ${from} -> ${LATEST_VER}${LATEST_DATE:+  (released ${LATEST_DATE})}"
+    if [[ $DRY_RUN -eq 1 ]]; then describe_plan "$installed"; return 0; fi
+    warn "You are installing version ${LATEST_VER}. The latest version is ${newest}."
+    info "${TOOL_NAME} will offer ${newest} again at the next update."
+    if [[ $installed == unknown ]]; then info "This replaces $("describe_target_${INSTALL}")."; fi
+    if confirm_strict "Are you sure?" y; then
+        install_parsed "$id" "$installed" || return 0
+        if [[ ${ST_STATE[$id]} == "update available" ]]; then
+            info "The latest version, ${newest}, is available; '${TOOL_NAME} update ${id}' installs it."
+        fi
+        return 0
+    fi
+    if ((BACK_TO_MENU || NO_INPUT)); then return 0; fi
+    if confirm_strict "Install the latest version, ${newest}, instead?" n; then
+        saved=$SKIP_UPDATE_CONFIRM
+        SKIP_UPDATE_CONFIRM=1   # just answered
+        update_app "$id" || true
+        SKIP_UPDATE_CONFIRM=$saved
+        return 0
+    fi
+    if ((BACK_TO_MENU || NO_INPUT)); then return 0; fi
+    info "Nothing installed. ${NAME} is tracked; '${TOOL_NAME} update ${id}' installs ${newest} whenever you like."
+    return 0
 }
 
 update_all() {
@@ -1695,8 +1755,8 @@ wizard_pick_release() {  # sets W_RELEASE (json) and W_TAGNAME
     ((${#rows[@]})) || { err "No published releases with downloadable files in ${W_REPO}."; return 1; }
     info
     info "Recent releases (1 = latest). Pick a release of the program you want to track."
-    info "It is only used to recognise the program's files (some repos publish several"
-    info "products): ${TOOL_NAME} always installs the newest release, whichever you pick."
+    info "It is used to recognise the program's files (some repos publish several products)."
+    info "Updates always bring the newest release; pick an older one only to install that version."
     for row in "${rows[@]:0:shown}"; do
         i=$((i + 1))
         IFS=$'\t' read -r t d c <<< "$row"
@@ -1908,8 +1968,7 @@ add_program() {  # add_program [url|owner/repo]
                  <<< "$W_RELEASES" 2>/dev/null || true)
     if [[ -n $newest && $newest != "$W_TAGNAME" ]]; then
         info
-        warn "Note: you picked ${W_TAGNAME}, but ${TOOL_NAME} tracks the newest release, so it will install ${newest}."
-        warn "      Installing an older release on purpose isn't supported yet (planned)."
+        warn "Note: you picked ${W_TAGNAME}; the newest release is ${newest}. After saving, you'll be asked whether to install ${W_TAGNAME} or ${newest}."
     fi
 
     # Everything below is worked out automatically; nothing here needs typing.
@@ -2030,6 +2089,7 @@ CONF
 
     refresh_status "$id"
     info "Installed: ${ST_INSTALLED[$id]}   Latest: ${ST_LATEST[$id]} (released ${ST_RELEASED[$id]})   -> ${ST_STATE[$id]}"
+    if [[ -n $newest && $newest != "$W_TAGNAME" ]] && offer_older_release "$id" "$W_TAGNAME"; then return 0; fi
     case ${ST_STATE[$id]} in
         "not installed"|"update available") update_app "$id" || true ;;
     esac

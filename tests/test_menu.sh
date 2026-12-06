@@ -69,6 +69,24 @@ test_menu_add_back_and_quit() {
     assert_eq "$(ls "$APPS")" "tool.conf" "no new config"
 }
 
+test_menu_older_release_back_and_quit() {     # F2's question has the usual ways out
+    local r=acme/tool
+    set_releases $r \
+        "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")" \
+        "$(mk_release v1.0.0 --date 2026-01-01 "$(mk_asset $r v1.0.0 tool-1.0.0.AppImage "$(fake_elf 1)")")"
+    run cli <<< $'y\nacme/tool\n2\ny\nb\nq'         # first run: add; back at "Are you sure?"
+    assert_status 0
+    assert_contains "Are you sure? [Y/n, b = menu, q = quit]"
+    assert_not_contains "Install the latest version"
+    assert_not_contains "Press Enter"                  # straight back to the menu (shown once: no first-run menu before)
+    assert_eq "$(menu_count)" 1 "menus shown"
+    assert_missing "$BIN/tool"
+    run cli <<< $'5\nacme/tool\n2\ny\ny\nn\nq'      # (y = replace the config) no, then quit
+    assert_status 0
+    assert_contains "Install the latest version, 2.0.0, instead? [y/N, b = menu, q = quit]"
+    assert_missing "$BIN/tool"
+}
+
 test_menu_first_run_back() {
     run cli <<< $'b\nq'
     assert_contains "Add your first program now? [Y/n, b = menu, q = quit]"

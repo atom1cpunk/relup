@@ -4,6 +4,9 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+- **Installing an older release on purpose.** If you pick an older release in the add wizard, relup now asks after saving: "You are installing version 1.0.0. The latest version is 2.0.0. Are you sure?" Yes installs that release, checked against its own checksum, signature and immutable flag; the next update offers the newest again (there is no pinning yet). No offers the newest instead (in the menu, `b` and `q` work as usual). An installed version that is already as new or newer is never replaced by the older one. Before, the wizard could only say that the newest release would be installed instead.
+
 ### Fixed
 - The add wizard copied a build number after the version into the file pattern (`KeePassXC-2.8.0-1-x86_64.AppImage` became `…-1-x86_64…`), so a later release without it (or with `-2`) was never found and the program stayed "up to date" for good. That part is now optional (`(-[0-9]+)?`). Found in the first live test of signature checks. Configs made before this keep their old pattern; run the wizard again or edit `ASSET_REGEX`.
 
