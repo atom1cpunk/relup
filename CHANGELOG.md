@@ -5,9 +5,12 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 ## [Unreleased]
 
 ### Added
-- **Installing an older release on purpose.** If you pick an older release in the add wizard, relup now asks after saving: "You are installing version 1.0.0. The latest version is 2.0.0. Are you sure?" Yes installs that release, checked against its own checksum, signature and immutable flag; the next update offers the newest again (there is no pinning yet). No offers the newest instead (in the menu, `b` and `q` work as usual). An installed version that is already as new or newer is never replaced by the older one. Before, the wizard could only say that the newest release would be installed instead.
+- **Choose which version to install.** The add wizard asks: 1) Latest (the default), Pre-releases (alpha, beta, rc; only listed when there are some newer than the latest final release) or Previous versions. Each list has `0` to go back. The chosen release is checked against its own checksum, signature and immutable flag, and relup never installs an older version over a newer one. After a previous version, the next update offers the latest again.
+- **Pre-releases.** New per-program setting `PRERELEASES` (`no` by default, also for configs without it): `yes` makes updates bring the newest release, pre-release or final. When you choose a pre-release in the wizard, relup asks whether to keep getting them, and you can change it later with `relup edit`. File patterns made by the wizard now also match pre-release file names (`tool-2.1.0-beta.1.AppImage`).
+- **Repositories with several products.** Instead of picking a release to recognise the program's files, the wizard starts from the newest release and asks which product only when the tags show more than one (`auth-v…`, `photos-v…`).
 
 ### Fixed
+- A final release now counts as newer than its own pre-release (`2.1.0` > `2.1.0-beta.1`). `sort -V` ranked them the other way round, so a pre-release would have stayed "up to date" for good.
 - The add wizard copied a build number after the version into the file pattern (`KeePassXC-2.8.0-1-x86_64.AppImage` became `…-1-x86_64…`), so a later release without it (or with `-2`) was never found and the program stayed "up to date" for good. That part is now optional (`(-[0-9]+)?`). Found in the first live test of signature checks. Configs made before this keep their old pattern; run the wizard again or edit `ASSET_REGEX`.
 
 ### Added

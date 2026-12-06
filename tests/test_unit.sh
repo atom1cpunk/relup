@@ -23,6 +23,17 @@ test_version_compare() {
     assert_false version_ge 1.1 1.10
     assert_false version_ge 1.0 1.0.1
     assert_eq "$(version_canon v1.20.0-3)" "1.20" "version_canon"
+    # a final release is newer than its own pre-releases; sort -V alone says the opposite (F12)
+    assert_true  version_ge 2.1.0 2.1.0-beta.1
+    assert_false version_ge 2.1.0-beta.1 2.1.0
+    assert_true  version_ge 2.1 2.1.0-rc1
+    assert_true  version_ge 2.1.0 2.1.0~alpha                 # rpm writes pre-releases with ~
+    assert_true  version_ge 2.1.0-beta.1 2.0.0
+    assert_true  version_ge 2.1.0-rc1 2.1.0-beta.2
+    assert_true  version_ge 2.1.0-beta.2 2.1.0-beta.1
+    assert_false version_ge 2.1.0-alpha 2.1.0-beta
+    assert_true  version_ge 1.25b 1.24b                        # Zen's stable "b" versions
+    assert_true  version_ge 1.2.3-2 1.2.3-1                    # packaging releases are not pre-releases
 }
 
 test_parse_conf_reads_data_and_never_runs_it() {
@@ -75,6 +86,10 @@ test_load_app_validation() {
     check_bad "SOURCE 'get' is not supported" REPO=acme/tool ASSET_REGEX=x SOURCE=get          # get_releases exists, but isn't a source
     check_bad "INSTALL 'command_rpm' is not supported" REPO=acme/tool ASSET_REGEX=x INSTALL=command_rpm
     check_bad "VERIFY_CHECKSUM must be" REPO=acme/tool ASSET_REGEX=x VERIFY_CHECKSUM=maybe
+    check_bad "PRERELEASES must be yes or no" REPO=acme/tool ASSET_REGEX=x PRERELEASES=maybe
+    app_conf good "${conf[@]}" PRERELEASES=Yes
+    assert_true load_app good
+    assert_eq "$PRERELEASES" yes "PRERELEASES"
     check_bad "PKG is missing" REPO=acme/tool ASSET_REGEX=x 'PKG=-rf'
     check_bad "DEST_DIR must be an absolute path" REPO=acme/tool ASSET_REGEX=x INSTALL=binary DEST_DIR=bin
     check_bad "BIN_NAME is missing" REPO=acme/tool ASSET_REGEX=x INSTALL=binary 'BIN_NAME=../x'
@@ -85,24 +100,32 @@ test_build_asset_regex() {
     load_relup
     local re
     re=$(build_asset_regex brave-browser-1.85.118-1.x86_64.rpm 1.85.118)
-    assert_eq "$re" '^brave-browser-[0-9][0-9.]*(-[0-9]+)?\.x86_64\.rpm$' "brave regex"
+    assert_eq "$re" '^brave-browser-[0-9][0-9.]*([-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)[0-9.]*)?(-[0-9]+)?\.x86_64\.rpm$' "brave regex"
     jq -en --arg re "$re" '"brave-browser-1.86.2-1.x86_64.rpm" | test($re)' >/dev/null || fail "regex misses the next version"
     jq -en --arg re "$re" '"brave-browser-1.86.2-2.x86_64.rpm" | test($re)' >/dev/null || fail "regex misses a rebuild"
     jq -en --arg re "$re" '"brave-browser-1.86.2-1.aarch64.rpm" | test($re) | not' >/dev/null || fail "regex matches another arch"
     # the version appears inside a longer number: kept literally
     assert_eq "$(build_asset_regex app-1.2.3.AppImage 1.2)" '^app-1\.2\.3\.AppImage$' "longer number"
     assert_eq "$(build_asset_regex tool-linux-amd64 "")" '^tool-linux-amd64$' "no version"
-    assert_eq "$(build_asset_regex 'a+b(1.0).rpm' 1.0)" '^a\+b\([0-9][0-9.]*\)\.rpm$' "special characters"
+    assert_eq "$(build_asset_regex 'a+b(1.0).rpm' 1.0)" '^a\+b\([0-9][0-9.]*([-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)[0-9.]*)?\)\.rpm$' "special characters"
     # KeePassXC: some releases have a "-1" build number after the version, some don't
     re=$(build_asset_regex KeePassXC-2.8.0-1-x86_64.AppImage 2.8.0)
-    assert_eq "$re" '^KeePassXC-[0-9][0-9.]*(-[0-9]+)?-x86_64\.AppImage$' "optional build number"
+    assert_eq "$re" '^KeePassXC-[0-9][0-9.]*([-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)[0-9.]*)?(-[0-9]+)?-x86_64\.AppImage$' "optional build number"
     local f
     for f in KeePassXC-2.8.1-x86_64.AppImage KeePassXC-2.7.11-1-x86_64.AppImage; do
         jq -en --arg re "$re" --arg f "$f" '$f | test($re)' >/dev/null || fail "regex misses $f"
     done
     jq -en --arg re "$re" '"KeePassXC-2.8.1-aarch64.AppImage" | test($re) | not' >/dev/null || fail "regex matches another arch"
     # a dash and a number that is part of the name, not a build number, stays literal
-    assert_eq "$(build_asset_regex tool-1.0-2.5.tar 1.0)" '^tool-[0-9][0-9.]*-2\.5\.tar$' "not a build number"
+    # pre-releases: the same pattern finds them and the final releases (F12)
+    for f in tool-2.1.0-beta.1.AppImage tool-2.1.0rc2.AppImage tool-2.1.0.AppImage tool-1.25b.AppImage; do
+        jq -en --arg re "$(build_asset_regex tool-2.0.0.AppImage 2.0.0)" --arg f "$f" '$f | test($re)' >/dev/null || fail "regex misses $f"
+    done
+    re=$(build_asset_regex tool-0.2.0-alpha.AppImage 0.2.0-alpha)       # made from a pre-release
+    jq -en --arg re "$re" '"tool-0.3.0.AppImage" | test($re)' >/dev/null || fail "regex from a pre-release misses a final release"
+    re=$(build_asset_regex tool-2.1.0-x86_64.AppImage 2.1.0-beta.1)    # tag has the marker, file doesn't
+    jq -en --arg re "$re" '"tool-2.2.0-x86_64.AppImage" | test($re)' >/dev/null || fail "regex misses the next version: $re"
+    assert_eq "$(build_asset_regex tool-1.0-2.5.tar 1.0)" '^tool-[0-9][0-9.]*([-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)[0-9.]*)?-2\.5\.tar$' "not a build number"
 }
 
 test_parse_repo_input() {

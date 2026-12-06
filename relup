@@ -364,7 +364,7 @@ parse_conf() {  # parse_conf <file> "<ALLOWED KEYS>"
 # provides <s>_releases. Only names listed here are accepted from a program's config.
 INSTALL_METHODS="rpm binary"
 RELEASE_SOURCES="github"
-APP_KEYS="NAME SOURCE REPO TAG_PREFIX ASSET_REGEX INSTALL PKG VERIFY_CHECKSUM VERIFY_SIGNATURE SIGNING_KEY BIN_NAME DEST_DIR"
+APP_KEYS="NAME SOURCE REPO TAG_PREFIX ASSET_REGEX INSTALL PKG VERIFY_CHECKSUM VERIFY_SIGNATURE SIGNING_KEY PRERELEASES BIN_NAME DEST_DIR"
 
 list_app_ids() {
     local f id
@@ -385,7 +385,7 @@ load_app() {
         return 1
     fi
     NAME="$id"; SOURCE="github"; REPO=""; TAG_PREFIX=""; ASSET_REGEX=""
-    INSTALL="rpm"; PKG="$id"; VERIFY_CHECKSUM="auto"; VERIFY_SIGNATURE="auto"; SIGNING_KEY=""; BIN_NAME="$id"; DEST_DIR=""; APP_ID="$id"
+    INSTALL="rpm"; PKG="$id"; VERIFY_CHECKSUM="auto"; VERIFY_SIGNATURE="auto"; SIGNING_KEY=""; PRERELEASES="no"; BIN_NAME="$id"; DEST_DIR=""; APP_ID="$id"
     parse_conf "$file" "$APP_KEYS"
 
     local bad=""
@@ -396,6 +396,8 @@ load_app() {
     [[ " $RELEASE_SOURCES " == *" $SOURCE "* ]]           || bad="SOURCE '${SOURCE}' is not supported (use: ${RELEASE_SOURCES})"
     [[ $VERIFY_CHECKSUM =~ ^(auto|required|skip)$ ]]      || bad="VERIFY_CHECKSUM must be auto, required or skip"
     [[ $VERIFY_SIGNATURE =~ ^(auto|required|skip)$ ]]     || bad="VERIFY_SIGNATURE must be auto, required or skip"
+    PRERELEASES=${PRERELEASES,,}
+    [[ $PRERELEASES =~ ^(yes|no)$ ]]                      || bad="PRERELEASES must be yes or no"
     SIGNING_KEY=${SIGNING_KEY^^}; SIGNING_KEY=${SIGNING_KEY// /}
     [[ -z $SIGNING_KEY || $SIGNING_KEY =~ ^[0-9A-F]{40}$ ]] || bad="SIGNING_KEY must be a key fingerprint (40 hexadecimal digits)"
     if [[ $INSTALL == binary ]]; then
@@ -503,24 +505,30 @@ github_releases() {  # github_releases <owner/repo> [page]
 
 get_releases() { "${SOURCE}_releases" "$@"; }
 
-# jq program: the published releases (newest first) whose tag starts with $p and that have a file
-# matching $re, each with that file as .asset. Used for picking the latest release and for
-# recognising a file relup didn't install by its checksum.
-# shellcheck disable=SC2016  # $p, $re, $rel and $a are jq variables, not shell ones
+# jq program: the published releases (newest first) whose tag starts with $p, whose version starts
+# with a digit, and that have a file matching $re, each with that file as .asset. Pre-releases are
+# included only when $pre is true. Used for picking the latest release and for recognising a file
+# relup didn't install by its checksum.
+# shellcheck disable=SC2016  # $p, $re, $pre, $rel and $a are jq variables, not shell ones
 MATCHING_RELEASES_JQ='[ .[]
-    | select(.draft == false and .prerelease == false)
+    | select(.draft == false and ($pre or .prerelease == false))
     | select(.tag | startswith($p))
+    | select(.tag | ltrimstr($p) | ltrimstr("v") | test("^[0-9]"))
     | . as $rel
     | ([ $rel.assets[] | select(.name | test($re)) ] | first) as $a
     | select($a != null)
     | { tag: $rel.tag,
         version: ($rel.tag | ltrimstr($p) | ltrimstr("v")),
+        prerelease: ($rel.prerelease == true),
         immutable: ($rel.immutable == true),
         date: $rel.date,
         asset: $a,
         assets: $rel.assets } ]'
 
-# Prints the latest matching release as JSON, plus .known: the version, published digest and
+prereleases_wanted() { [[ ${PRERELEASES:-no} == yes ]] && printf true || printf false; }
+
+# Prints the latest matching release as JSON (a pre-release too when the program's PRERELEASES is
+# yes), plus .known: the version, published digest and
 # immutable flag of the matching file in every matching release on that page (for
 # identify_by_checksum, and to notice when a project stops publishing immutable releases).
 find_latest() {
@@ -529,7 +537,7 @@ find_latest() {
     # stopping as soon as a match is found or a page comes back short (no more releases).
     for page in 1 2 3; do
         releases=$(get_releases "$REPO" "$page") || return 1
-        result=$(jq -c --arg p "$TAG_PREFIX" --arg re "$ASSET_REGEX" "${MATCHING_RELEASES_JQ}"' as $m
+        result=$(jq -c --arg p "$TAG_PREFIX" --arg re "$ASSET_REGEX" --argjson pre "$(prereleases_wanted)" "${MATCHING_RELEASES_JQ}"' as $m
             | if ($m | length) == 0 then empty
               else $m[0] + {known: [ $m[] | {version, digest: .asset.digest, immutable} ]} end' <<< "$releases") || {
             err "${NAME}: could not evaluate ASSET_REGEX (is it a valid regex?)"
@@ -757,11 +765,21 @@ version_canon() {
     printf '%s' "$v"
 }
 
+# A pre-release marker after the numbers: 2.1.0-beta.1, 2.1.0rc1, 1.24b, 2.1.0~alpha (rpm), 3.0.dev2
+PRE_SUFFIX_RE='^[-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)([^a-z]|$)'
+
 version_ge() {  # true when <a> is the same as, or newer than, <b>
-    local a b
+    local a b ca cb pa=0 pb=0
     a=$(version_norm "$1"); b=$(version_norm "$2")
     [[ $a =~ ^[0-9] && $b =~ ^[0-9] ]] || return 1      # "none", "?" and the like never count as a version
     [[ $a == "$b" || $(version_canon "$a") == "$(version_canon "$b")" ]] && return 0
+    # A final release is newer than its own pre-releases: 2.1.0 > 2.1.0-beta.1. sort -V alone says
+    # the opposite, which would leave a beta "up to date" for good.
+    [[ $a =~ ^([0-9]+(\.[0-9]+)*)(.*)$ ]]; ca=${BASH_REMATCH[1]}; [[ ${BASH_REMATCH[3],,} =~ $PRE_SUFFIX_RE ]] && pa=1
+    [[ $b =~ ^([0-9]+(\.[0-9]+)*)(.*)$ ]]; cb=${BASH_REMATCH[1]}; [[ ${BASH_REMATCH[3],,} =~ $PRE_SUFFIX_RE ]] && pb=1
+    if [[ $(version_canon "$ca") == "$(version_canon "$cb")" && $pa != "$pb" ]]; then
+        if ((pb)); then return 0; else return 1; fi
+    fi
     [[ $(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n1) == "$a" ]]
 }
 
@@ -1520,55 +1538,41 @@ install_parsed() {  # install_parsed <id> <installed-version>
     fi
 }
 
-# The add wizard's pick is older than the newest release: offer to install it on purpose (F2).
-# It gets the same checks as any install, made against that release's own files. Returns 1 when
-# it doesn't apply (the pick isn't a matching release, or what is installed is already as new),
-# so the caller carries on as usual; 0 when it was handled, whatever the answer.
-offer_older_release() {  # offer_older_release <id> <tag>; needs refresh_status <id> and W_RELEASES
-    local id=$1 tag=$2 json installed newest from saved
-    newest=${ST_LATEST[$id]:-}
-    [[ ${ST_STATE[$id]:-error} != error && -n $newest ]] || return 1
+# The add wizard's version choice is not what updates would bring (an older release, or a
+# pre-release): install that one. It gets the same checks as any install, made against that
+# release's own files. Returns 1 when it doesn't apply (it is the newest after all, or what is
+# installed is already as new), so the caller carries on as usual; 0 when it was handled.
+install_chosen_release() {  # install_chosen_release <id> <release-json>; needs refresh_status <id>
+    local id=$1 json=$2 installed newest_tag from question="Proceed?"
+    [[ ${ST_STATE[$id]:-error} != error && -n $json ]] || return 1
     load_app "$id" || return 1
-    # .known lists only this release and older ones: newer immutable releases say nothing about
-    # whether this older one should have been immutable.
-    json=$(jq -c --arg p "$TAG_PREFIX" --arg re "$ASSET_REGEX" --arg t "$tag" "${MATCHING_RELEASES_JQ}"' as $m
-        | ($m | map(.tag) | index($t)) as $i
-        | if $i == null or $i == 0 then empty
-          else $m[$i] + {known: [ $m[$i:][] | {version, digest: .asset.digest, immutable} ]} end' \
-        <<< "$W_RELEASES" 2>/dev/null) || json=""
-    [[ -n $json ]] || return 1
+    newest_tag=$(jq -r '.tag // empty' <<< "${ST_JSON[$id]}" 2>/dev/null) || newest_tag=""
     parse_latest "$json"
+    [[ $LATEST_TAG != "$newest_tag" ]] || return 1
     installed=${ST_INSTALLED[$id]}
     if [[ $installed != none && $installed != unknown ]] && version_ge "$installed" "$LATEST_VER"; then
-        info "${NAME} ${installed} is installed, which is the same as or newer than ${LATEST_VER} (the release you picked); ${TOOL_NAME} never installs an older version over a newer one."
+        info "${NAME} ${installed} is installed, which is the same as or newer than ${LATEST_VER} (the version you chose); ${TOOL_NAME} never installs an older version over a newer one."
         return 1
     fi
     from=$installed
     if [[ $installed == none ]]; then from="not installed"; fi
-    if [[ $installed == unknown ]]; then from="a copy ${TOOL_NAME} didn't install (version unknown)"; fi
+    if [[ $installed == unknown ]]; then
+        from="a copy ${TOOL_NAME} didn't install (version unknown)"
+        question="Replace $("describe_target_${INSTALL}") with ${LATEST_VER}?"
+    fi
     info
     info "${C_BLD}${NAME}${C_RST}: ${from} -> ${LATEST_VER}${LATEST_DATE:+  (released ${LATEST_DATE})}"
     if [[ $DRY_RUN -eq 1 ]]; then describe_plan "$installed"; return 0; fi
-    warn "You are installing version ${LATEST_VER}. The latest version is ${newest}."
-    info "${TOOL_NAME} will offer ${newest} again at the next update."
-    if [[ $installed == unknown ]]; then info "This replaces $("describe_target_${INSTALL}")."; fi
-    if confirm_strict "Are you sure?" y; then
-        install_parsed "$id" "$installed" || return 0
-        if [[ ${ST_STATE[$id]} == "update available" ]]; then
-            info "The latest version, ${newest}, is available; '${TOOL_NAME} update ${id}' installs it."
-        fi
+    if ! confirm "$question" n; then
+        if ((NO_INPUT)); then err "${id}: not installed (no answer to '${question}')."; return 0; fi
+        if ((BACK_TO_MENU)); then return 0; fi
+        info "Skipped ${id}. '${TOOL_NAME} update ${id}' installs ${ST_LATEST[$id]} whenever you like."
         return 0
     fi
-    if ((BACK_TO_MENU || NO_INPUT)); then return 0; fi
-    if confirm_strict "Install the latest version, ${newest}, instead?" n; then
-        saved=$SKIP_UPDATE_CONFIRM
-        SKIP_UPDATE_CONFIRM=1   # just answered
-        update_app "$id" || true
-        SKIP_UPDATE_CONFIRM=$saved
-        return 0
+    install_parsed "$id" "$installed" || return 0
+    if [[ ${ST_STATE[$id]} == "update available" ]]; then
+        info "The latest version, ${ST_LATEST[$id]}, is available; '${TOOL_NAME} update ${id}' installs it."
     fi
-    if ((BACK_TO_MENU || NO_INPUT)); then return 0; fi
-    info "Nothing installed. ${NAME} is tracked; '${TOOL_NAME} update ${id}' installs ${newest} whenever you like."
     return 0
 }
 
@@ -1663,9 +1667,15 @@ regex_escape() { printf '%s' "$1" | sed -E 's/[][\\.^$*+?(){}|]/\\&/g'; }
 #   LocalSend-1.19.0-linux-x86-64.rpm -> ^LocalSend-[0-9][0-9.]*-linux-x86-64\.rpm$
 # A build number right after the version (KeePassXC-2.8.0-1-x86_64.AppImage, tool-1.2.3-1.x86_64.rpm)
 # is made optional: projects add, drop or bump it from one release to the next.
+# The version part of a file name may carry a pre-release marker (tool-2.1.0-beta.1.AppImage), so
+# the same pattern finds the program's pre-releases and final releases.
+PRE_FILE_RE='([-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)[0-9.]*)?'
+
 build_asset_regex() {  # build_asset_regex <asset-name> <version>
     local name=$1 ver=$2 out="" head tail
     local before_re='[0-9.]$' after_re='^([0-9]|\.[0-9])' build_re='^(-[0-9]+)([^0-9.]|\.[^0-9]|$)'
+    # a pre-release tag (v2.1.0-beta.1) whose file names carry only the numbers (tool-2.1.0)
+    if [[ -n $ver && $name != *"$ver"* && $ver =~ ^([0-9]+(\.[0-9]+)*) ]]; then ver=${BASH_REMATCH[1]}; fi
     if [[ -n $ver ]]; then
         while [[ $name == *"$ver"* ]]; do
             head=${name%%"$ver"*}
@@ -1673,7 +1683,7 @@ build_asset_regex() {  # build_asset_regex <asset-name> <version>
             if [[ $head =~ $before_re || $tail =~ $after_re ]]; then
                 out+="$(regex_escape "${head}${ver}")"      # part of a longer number: keep it literal
             else
-                out+="$(regex_escape "$head")"'[0-9][0-9.]*'
+                out+="$(regex_escape "$head")"'[0-9][0-9.]*'"$PRE_FILE_RE"
                 if [[ $tail =~ $build_re ]]; then
                     out+='(-[0-9]+)?'
                     tail=${tail#"${BASH_REMATCH[1]}"}
@@ -1732,8 +1742,8 @@ wizard_pick_user_repo() {  # sets W_REPO
     done
 }
 
-wizard_pick_release() {  # sets W_RELEASE (json) and W_TAGNAME
-    local releases rows=() row t d c i=0 shown=15
+wizard_pick_product() {  # sets W_RELEASES, W_RELEASE (the release the files are taken from) and W_TAGNAME
+    local releases rows=() row t d k i=0
     progress "Looking up releases of ${W_REPO}..."
     releases=$(get_releases "$W_REPO") || return 1
     W_RELEASES=$releases
@@ -1743,29 +1753,132 @@ wizard_pick_release() {  # sets W_RELEASE (json) and W_TAGNAME
         W_RELEASE=$(jq -c --arg t "$W_TAG" '[.[] | select(.tag == $t)] | first // empty' <<< "$releases")
         if [[ -n $W_RELEASE ]]; then
             W_TAGNAME=$W_TAG
-            info "Using release ${W_TAG} from the URL."
+            info "Using release ${W_TAG} from the URL to recognise the program's files."
             return 0
         fi
-        warn "Release '${W_TAG}' is not among the 100 most recent; pick one from the list instead."
+        warn "Release '${W_TAG}' is not among the 100 most recent; using the newest instead."
     fi
-    mapfile -t rows < <(jq -r '.[] | select(.draft | not) | select(.prerelease | not)
-                               | select((.assets | length) > 0)
-                               | [.tag, (if .date == "" then "-" else .date[0:10] end), (.assets | length | tostring)]
-                               | join("\t")' <<< "$releases")
+    # Some repositories publish several products, told apart by the text before the version in the
+    # tag (auth-v4.4.27, photos-v1.2.0). One row per product: its newest final release (or newest
+    # pre-release when it has no final one), newest product first. A leading "v" alone isn't a product.
+    mapfile -t rows < <(jq -r '[ .[] | select(.draft | not) | select((.assets | length) > 0)
+                                 | select(.tag | test("[0-9]"))
+                                 | .key = (.tag | capture("^(?<p>[^0-9]*)").p | sub("[vV]$"; "")) ]
+                               | group_by(.key)
+                               | map((map(select(.prerelease | not)) | first) // first)
+                               | sort_by(.date) | reverse | .[]
+                               | [.tag, (if .date == "" then "-" else .date[0:10] end), .key] | @tsv' <<< "$releases")
     ((${#rows[@]})) || { err "No published releases with downloadable files in ${W_REPO}."; return 1; }
-    info
-    info "Recent releases (1 = latest). Pick a release of the program you want to track."
-    info "It is used to recognise the program's files (some repos publish several products)."
-    info "Updates always bring the newest release; pick an older one only to install that version."
-    for row in "${rows[@]:0:shown}"; do
-        i=$((i + 1))
-        IFS=$'\t' read -r t d c <<< "$row"
-        printf '  %2d) %-34s %s  (%s %s)\n' "$i" "$t" "$d" "$c" "$([[ $c == 1 ]] && echo file || echo files)"
-    done
-    ask_number "Release number" "$i" 1 || return 1
-    IFS=$'\t' read -r t d c <<< "${rows[ANSWER-1]}"
+    if ((${#rows[@]} > 1)); then
+        info
+        info "${W_REPO} publishes several products (told apart by their release tags). Which one do you want?"
+        for row in "${rows[@]:0:15}"; do
+            i=$((i + 1))
+            IFS=$'\t' read -r t d k <<< "$row"
+            k=${t%%[0-9]*}
+            printf '  %2d) %-20s newest: %s  (%s)\n' "$i" "${k:-(no prefix)}" "$t" "$d"
+        done
+        ask_number "Product" "$i" 1 || return 1
+        row=${rows[ANSWER-1]}
+    else
+        row=${rows[0]}
+    fi
+    IFS=$'\t' read -r t d k <<< "$row"
     W_TAGNAME=$t
     W_RELEASE=$(jq -c --arg t "$t" '[.[] | select(.tag == $t)] | first // empty' <<< "$releases")
+}
+
+# The release with tag <tag> among this program's releases (pre-releases included), as find_latest
+# prints it. Its .known holds only that release and older ones: newer releases say nothing about
+# whether this one should have been immutable.
+release_json() {  # release_json <tag-prefix> <regex> <tag>
+    jq -c --arg p "$1" --arg re "$2" --arg t "$3" --argjson pre true "${MATCHING_RELEASES_JQ}"' as $m
+        | ($m | map(.tag) | index($t)) as $i
+        | if $i == null then empty
+          else $m[$i] + {known: [ $m[$i:][] | {version, digest: .asset.digest, immutable} ]} end' \
+        <<< "$W_RELEASES" 2>/dev/null || true
+}
+
+# wizard_pick_from_list <title> <rows>: rows are "tag<TAB>date" lines. Sets W_CHOICE_TAG.
+# Returns 0 = picked, 2 = back to the version choice (0), 1 = cancelled.
+wizard_pick_from_list() {
+    local title=$1 rows=() row t d i=0 back=${3:-1}
+    mapfile -t rows <<< "$2"
+    info
+    info "${title}:"
+    for row in "${rows[@]:0:20}"; do
+        i=$((i + 1))
+        IFS=$'\t' read -r t d <<< "$row"
+        printf '  %2d) %-34s %s\n' "$i" "$t" "$d"
+    done
+    if ((back)); then info "   0) Back to: latest / pre-releases / previous versions"; fi
+    while true; do
+        ask_choice "Release number" 1 || return 1
+        if ((back)) && [[ $ANSWER == 0 ]]; then return 2; fi
+        if [[ $ANSWER =~ ^[0-9]+$ ]] && ((ANSWER >= 1 && ANSWER <= i)); then break; fi
+        warn "Please enter a number from $((1 - back)) to ${i}."
+    done
+    IFS=$'\t' read -r t d <<< "${rows[ANSWER-1]}"
+    W_CHOICE_TAG=$t
+}
+
+# Which version to install: the latest (default), a pre-release (only offered when there are some
+# newer than the latest final release) or a previous version. Sets W_CHOICE (latest|pre|older),
+# W_CHOICE_TAG, W_CHOICE_JSON, W_LATEST_TAG (newest final release, may be empty) and W_PRERELEASES.
+W_CHOICE="latest"; W_CHOICE_TAG=""; W_CHOICE_JSON=""; W_LATEST_TAG=""; W_PRERELEASES="no"
+wizard_pick_version() {  # wizard_pick_version <tag-prefix> <regex>
+    local prefix=$1 regex=$2 finals pres olds n_pre=0 n_old=0 latest_date opts=() rc
+    local rows_jq='.[] | [.tag, (if .date == "" then "-" else .date[0:10] end)] | @tsv'
+    W_CHOICE="latest"; W_CHOICE_TAG=""; W_CHOICE_JSON=""; W_LATEST_TAG=""; W_PRERELEASES="no"
+    finals=$(jq -r --arg p "$prefix" --arg re "$regex" --argjson pre false "${MATCHING_RELEASES_JQ} | ${rows_jq}" \
+                 <<< "$W_RELEASES" 2>/dev/null) || finals=""
+    # pre-releases published after the newest final release (older ones are of no use any more)
+    pres=$(jq -r --arg p "$prefix" --arg re "$regex" --argjson pre true "${MATCHING_RELEASES_JQ}"'
+               | ((map(.prerelease) | index(false)) // length) as $i | .[:$i] | '"${rows_jq}" \
+               <<< "$W_RELEASES" 2>/dev/null) || pres=""
+    if [[ -n $finals ]]; then
+        IFS=$'\t' read -r W_LATEST_TAG latest_date <<< "${finals%%$'\n'*}"
+        if [[ $finals == *$'\n'* ]]; then olds=${finals#*$'\n'}; n_old=$(grep -c . <<< "$olds"); fi
+    fi
+    if [[ -n $pres ]]; then n_pre=$(grep -c . <<< "$pres"); fi
+
+    if [[ -z $W_LATEST_TAG ]]; then
+        if ((n_pre == 0)); then return 0; fi     # the pattern matched nothing; the caller has warned
+        info
+        info "There are no final releases yet, only pre-releases, so updates will bring pre-releases (PRERELEASES='yes')."
+        wizard_pick_from_list "Pre-releases" "$pres" 0 || return 1
+        W_CHOICE=pre; W_PRERELEASES=yes
+    elif ((n_pre == 0 && n_old == 0)); then
+        W_CHOICE_TAG=$W_LATEST_TAG
+    else
+        while true; do
+            opts=(latest)
+            info
+            info "Which version do you want to install?"
+            printf '   1) Latest: %s  (%s)\n' "$W_LATEST_TAG" "$latest_date"
+            if ((n_pre)); then opts+=(pre); printf '   %d) Pre-releases (%d)\n' "${#opts[@]}" "$n_pre"; fi
+            if ((n_old)); then opts+=(older); printf '   %d) Previous versions (%d)\n' "${#opts[@]}" "$n_old"; fi
+            ask_number "Choice" "${#opts[@]}" 1 || return 1
+            W_CHOICE=${opts[ANSWER-1]}
+            rc=0
+            case $W_CHOICE in
+                latest) W_CHOICE_TAG=$W_LATEST_TAG; break ;;
+                pre)    wizard_pick_from_list "Pre-releases" "$pres" || rc=$? ;;
+                older)  wizard_pick_from_list "Previous versions" "$olds" || rc=$? ;;
+            esac
+            case $rc in 0) break ;; 2) continue ;; *) return 1 ;; esac
+        done
+        if [[ $W_CHOICE == pre ]]; then
+            info
+            info "Updates can bring pre-releases too, or only final releases (you can change this later: PRERELEASES in the program's config)."
+            if confirm_strict "Keep getting pre-releases for updates?" n; then
+                W_PRERELEASES=yes
+            elif ((BACK_TO_MENU)); then
+                return 1
+            fi
+        fi
+    fi
+    W_CHOICE_JSON=$(release_json "$prefix" "$regex" "$W_CHOICE_TAG")
 }
 
 W_RELEASES="[]"
@@ -1939,7 +2052,7 @@ tracking_configs() {  # tracking_configs <owner/repo> <tag-prefix> <file-name>
 }
 
 add_program() {  # add_program [url|owner/repo]
-    local input=${1:-} prefix version regex name id file pkg="" installed status target v how="" newest
+    local input=${1:-} prefix version regex name id file pkg="" installed status target v how="" choice=""
     info "${C_BLD}Add a program${C_RST}   (source: GitHub)"
     if [[ -z $input ]]; then
         info "Enter a GitHub URL, owner/repo, or just a username to browse their repos."
@@ -1953,7 +2066,7 @@ add_program() {  # add_program [url|owner/repo]
     if [[ -z $W_REPO ]]; then wizard_pick_user_repo "$W_USER" || return 1; fi
     info "Repository: ${W_REPO}"
 
-    wizard_pick_release || return 1
+    wizard_pick_product || return 1
     prefix=${W_TAGNAME%%[0-9]*}
     version=${W_TAGNAME#"$prefix"}
     if [[ -z $version ]]; then err "Tag '${W_TAGNAME}' has no version number in it; cannot track it automatically."; return 1; fi
@@ -1963,13 +2076,7 @@ add_program() {  # add_program [url|owner/repo]
     if ! jq -en --arg re "$regex" --arg n "$W_ASSET" '$n | test($re)' >/dev/null 2>&1; then
         warn "Generated pattern doesn't match the chosen file; you may need to edit it afterwards."
     fi
-    # Picking an older release is usually deliberate, so say plainly that it isn't what gets installed.
-    newest=$(jq -r --arg p "$prefix" --arg re "$regex" "${MATCHING_RELEASES_JQ}"' | first | .tag // empty' \
-                 <<< "$W_RELEASES" 2>/dev/null || true)
-    if [[ -n $newest && $newest != "$W_TAGNAME" ]]; then
-        info
-        warn "Note: you picked ${W_TAGNAME}; the newest release is ${newest}. After saving, you'll be asked whether to install ${W_TAGNAME} or ${newest}."
-    fi
+    wizard_pick_version "$prefix" "$regex" || return 1
 
     # Everything below is worked out automatically; nothing here needs typing.
     name=$(default_name_from_asset "$W_ASSET")
@@ -1988,7 +2095,7 @@ add_program() {  # add_program [url|owner/repo]
     fi
     installed=$(get_installed_version) || installed="none"
     if [[ $W_KIND == binary && $installed == unknown ]] && v=$(identify_by_checksum "$(binary_dest)" \
-            "$(jq -c --arg p "$prefix" --arg re "$regex" "${MATCHING_RELEASES_JQ}"' | {known: [ .[] | {version, digest: .asset.digest} ]}' \
+            "$(jq -c --arg p "$prefix" --arg re "$regex" --argjson pre true "${MATCHING_RELEASES_JQ}"' | {known: [ .[] | {version, digest: .asset.digest} ]}' \
                <<< "$W_RELEASES" 2>/dev/null)"); then
         installed=$v; how=" (recognised from its checksum)"
     fi
@@ -1998,22 +2105,31 @@ add_program() {  # add_program [url|owner/repo]
         *)       status="installed: ${installed}${how}, since $(get_installed_date)" ;;
     esac
     if [[ $W_KIND == rpm && $DETECT_SURE -eq 0 ]]; then status+="; name is a guess and will be double-checked on install"; fi
-    # What the newest matching release offers beyond a checksum (read from the list already fetched)
-    local sig="" signature="" latest_json sig_found=""
+    # What the chosen release offers beyond a checksum (read from the list already fetched)
+    local sig="" signature="" sig_found=""
     VERIFY_SIGNATURE="auto"; SIGNING_KEY=""; W_SIGNING_KEY=""
-    latest_json=$(jq -c --arg p "$prefix" --arg re "$regex" "${MATCHING_RELEASES_JQ}"' as $m
-        | if ($m | length) == 0 then empty else $m[0] + {known: [ $m[] | {version, digest: .asset.digest, immutable} ]} end' \
-        <<< "$W_RELEASES" 2>/dev/null || true)
-    if [[ -n $latest_json ]]; then
-        parse_latest "$latest_json"
+    if [[ -n $W_CHOICE_JSON ]]; then
+        parse_latest "$W_CHOICE_JSON"
         sig=$(describe_release); signature=$(describe_signature); sig_found=$(find_signature)
+        case $W_CHOICE in
+            latest) choice="${LATEST_VER} (the latest${LATEST_DATE:+, released ${LATEST_DATE}})" ;;
+            older)  choice="${LATEST_VER} (an older release; the latest is ${W_LATEST_TAG}, which the next update offers)" ;;
+            pre)    if [[ $W_PRERELEASES == yes ]]; then
+                        choice="${LATEST_VER} (pre-release; updates bring pre-releases too)"
+                    else
+                        choice="${LATEST_VER} (pre-release; updates bring final releases only)"
+                    fi ;;
+        esac
     fi
 
     info
     info "${C_BLD}Ready to track:${C_RST}"
     info "  Program:     ${name}   (id: ${id})"
     info "  Repository:  ${W_REPO}"
-    info "  File:        ${W_ASSET}"
+    local shown_file=$W_ASSET
+    if [[ -n $W_CHOICE_JSON ]]; then shown_file=$LATEST_NAME; fi   # the chosen release's own file
+    info "  File:        ${shown_file}"
+    if [[ -n $choice ]]; then info "  Version:     ${choice}"; fi
     info "${target}   [${status}]"
     if [[ -n $signature ]]; then info "  Signature:   ${signature}"; fi
     if [[ -n $sig ]]; then info "  Release:     ${sig}"; fi
@@ -2076,6 +2192,9 @@ VERIFY_CHECKSUM='auto'
 # when a project stops signing or stops publishing immutable releases), required (install only
 # releases that are signed by the trusted key or immutable), or skip
 VERIFY_SIGNATURE='auto'
+# Pre-releases (alpha, beta, rc): no = updates bring final releases only, yes = updates bring the
+# newest release, pre-release or final
+PRERELEASES='${W_PRERELEASES}'
 CONF
         if [[ -n $W_SIGNING_KEY ]]; then
             cat <<CONF
@@ -2089,7 +2208,7 @@ CONF
 
     refresh_status "$id"
     info "Installed: ${ST_INSTALLED[$id]}   Latest: ${ST_LATEST[$id]} (released ${ST_RELEASED[$id]})   -> ${ST_STATE[$id]}"
-    if [[ -n $newest && $newest != "$W_TAGNAME" ]] && offer_older_release "$id" "$W_TAGNAME"; then return 0; fi
+    if [[ $W_CHOICE != latest ]] && install_chosen_release "$id" "$W_CHOICE_JSON"; then return 0; fi
     case ${ST_STATE[$id]} in
         "not installed"|"update available") update_app "$id" || true ;;
     esac

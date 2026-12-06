@@ -170,7 +170,7 @@ test_removing_a_program_forgets_its_verification_record() {
 test_wizard_shows_immutable_release_and_writes_policy() {
     local r=acme/tool
     set_releases $r "$(mk_release v2.0.0 --immutable "$(mk_asset $r v2.0.0 tool-2.0.0.rpm "$(fake_rpm tool 2.0.0)")")"
-    run cli add acme/tool <<< $'1\ny\nn'           # release, track, don't install
+    run cli add acme/tool <<< $'y\nn'              # track, don't install
     assert_status 0
     assert_contains "Release:     immutable on GitHub (its files can't be changed after publishing)"
     assert_file_contains "$APPS/tool.conf" "VERIFY_SIGNATURE='auto'"
@@ -199,7 +199,7 @@ older_mixed() {  # older_mixed <newest-mode> <older-mode>: acme/tool v2.0.0 and 
 
 test_older_release_is_not_blamed_for_newer_immutable_ones() {
     older_mixed immutable plain
-    run cli add acme/tool <<< $'2\ny\ny'           # older release, track, sure
+    run cli add acme/tool <<< $'2\n1\ny\ny'        # previous versions, v1.0.0, track, proceed
     assert_status 0
     assert_not_contains "Earlier releases of"
     assert_not_contains "Immutable release:"
@@ -210,7 +210,7 @@ test_older_release_is_not_blamed_for_newer_immutable_ones() {
 
 test_older_immutable_release_is_reported() {
     older_mixed plain immutable
-    run cli add acme/tool <<< $'2\ny\ny'
+    run cli add acme/tool <<< $'2\n1\ny\ny'
     assert_status 0
     assert_contains "Immutable release: v1.0.0 can't have been changed since it was published"
     assert_eq "$(rpm_version tool)" 1.0.0 "installed version"

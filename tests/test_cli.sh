@@ -117,8 +117,8 @@ test_add_rpm_program() {
     set_releases $r "$(mk_release v2.0.0 \
         "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm "$(fake_rpm tool-bin 2.0.0)")" \
         "$(mk_asset $r v2.0.0 tool-2.0.0-1.aarch64.rpm "$(fake_rpm tool-bin 2.0.0)")")"
-    # release 1, this machine's architecture, track it, don't install now
-    run cli add https://github.com/acme/tool/releases <<< $'1\n1\ny\nn'
+    # this machine's architecture, track it, don't install now (one release: no version question)
+    run cli add https://github.com/acme/tool/releases <<< $'1\ny\nn'
     assert_status 0
     assert_contains "Which build do you want?"
     assert_contains "Package:     tool-bin   [not installed]"
@@ -127,7 +127,7 @@ test_add_rpm_program() {
     assert_file_contains "$f" "NAME='Tool'"
     assert_file_contains "$f" "REPO='acme/tool'"
     assert_file_contains "$f" "TAG_PREFIX='v'"
-    assert_file_contains "$f" "ASSET_REGEX='^tool-[0-9][0-9.]*(-[0-9]+)?\.x86_64\.rpm\$'"
+    assert_file_contains "$f" "ASSET_REGEX='^tool-[0-9][0-9.]*([-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)[0-9.]*)?(-[0-9]+)?\.x86_64\.rpm\$'"
     assert_file_contains "$f" "INSTALL='rpm'"
     assert_file_contains "$f" "PKG='tool-bin'"
     grep -q $'\t0-524287\t' "$MOCK_LOG" || fail "package name not read from the start of the file:\n$(cat "$MOCK_LOG")"
@@ -141,7 +141,7 @@ test_add_detects_installed_program() {
     local r=acme/tool
     set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.rpm "$(fake_rpm tool-bin 2.0.0)")")"
     rpm_installed tool-bin 2.0.0
-    run cli add acme/tool <<< $'1\ny'
+    run cli add acme/tool <<< $'y'
     assert_status 0
     assert_contains "Package:     tool-bin   [installed: 2.0.0, since"
     assert_contains "-> up to date"
@@ -155,13 +155,13 @@ test_add_chooses_single_file_over_rpm() {
         "$(mk_asset $r v1.19.0 LocalSend-1.19.0-linux-x86-64.AppImage "$(fake_elf 1.19.0)")" \
         "$(mk_asset $r v1.19.0 LocalSend-1.19.0-linux-x86-64.tar.gz "tgz")" \
         "$(mk_asset $r v1.19.0 LocalSend-1.19.0-windows-x86-64.exe "exe")")"
-    # release 1, kind 2 (single file), this machine's architecture, track it, install now
-    run cli add localsend/localsend <<< $'1\n2\n1\ny\ny'
+    # kind 2 (single file), this machine's architecture, track it, install now
+    run cli add localsend/localsend <<< $'2\n1\ny\ny'
     assert_status 0
     assert_contains "This release has two kinds of files you could install"
     local f="$APPS/localsend.conf"
     assert_file_contains "$f" "NAME='LocalSend'"
-    assert_file_contains "$f" "ASSET_REGEX='^LocalSend-[0-9][0-9.]*-linux-x86-64\.AppImage\$'"
+    assert_file_contains "$f" "ASSET_REGEX='^LocalSend-[0-9][0-9.]*([-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)[0-9.]*)?-linux-x86-64\.AppImage\$'"
     assert_file_contains "$f" "INSTALL='binary'"
     assert_file_contains "$f" "BIN_NAME='localsend'"
     assert_file_lacks "$f" "PKG="
@@ -176,8 +176,8 @@ test_add_zen_browser_finds_appimage() {
     done
     args+=("$(mk_asset $r 1.24.3b zen-x86_64.AppImage "$(fake_elf 1.24.3b)")")
     set_releases $r "$(mk_release 1.24.3b "${args[@]}")"
-    # release 1, this machine's architecture, track it, don't install now
-    run cli add https://github.com/zen-browser/desktop/releases <<< $'1\n1\ny\nn'
+    # this machine's architecture, track it, don't install now
+    run cli add https://github.com/zen-browser/desktop/releases <<< $'1\ny\nn'
     assert_status 0
     assert_not_contains "No file in that release mentions that architecture"
     assert_not_contains ".mar"
@@ -196,7 +196,7 @@ test_add_can_be_cancelled_at_every_question() {
         "$(mk_asset $r v2.0.0 tool-2.0.0-linux-x86_64.AppImage "$(fake_elf 2)")" \
         "$(mk_asset $r v2.0.0 tool-2.0.0-linux-arm64.AppImage "$(fake_elf 2)")")"
     local answers
-    for answers in 'q' $'1\nq' $'1\n2\nq'; do       # release, kind, architecture
+    for answers in 'q' $'2\nq'; do                  # kind, architecture
         run cli add acme/tool <<< "$answers"
         assert_contains "(q to cancel)"
         assert_contains "Cancelled."
@@ -209,10 +209,11 @@ test_add_can_be_cancelled_at_every_question() {
 
 test_add_asks_again_after_invalid_number() {
     local r=acme/tool
-    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")"
-    run cli add acme/tool <<< $'7\nabc\n1\ny\nn'
+    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")" \
+        "$(mk_release v1.0.0 "$(mk_asset $r v1.0.0 tool-1.0.0.AppImage "$(fake_elf 1)")")"
+    run cli add acme/tool <<< $'7\nabc\n1\ny\nn'      # the version choice: latest or previous
     assert_status 0
-    assert_contains "Please enter a number from 1 to 1."
+    assert_contains "Please enter a number from 1 to 2."
     assert_exists "$APPS/tool.conf"
 }
 
@@ -233,7 +234,8 @@ test_add_recognises_existing_copy() {        # the Caligula case from the live t
 }
 
 # The live test of 0.3.1: picking an older release (Zen 1.24b) silently led to an offer to install
-# the newest. Since 0.4.0 the older release can be installed on purpose, after one question (F2).
+# the newest. Since 0.4.0 the wizard asks which version to install: latest, a pre-release or a
+# previous version (F2, F12).
 older_tool() {  # acme/tool v2.0.0 and v1.0.0, AppImages; <older-digest> for v1.0.0 (default: right)
     local r=acme/tool
     set_releases $r \
@@ -243,19 +245,21 @@ older_tool() {  # acme/tool v2.0.0 and v1.0.0, AppImages; <older-digest> for v1.
 
 test_add_older_release_installs_it_on_purpose() {
     older_tool
-    run cli add acme/tool <<< $'2\ny\ny'               # pick the older release, track it, yes I'm sure
+    run cli add acme/tool <<< $'2\n1\ny\ny'             # previous versions, v1.0.0, track, proceed
     assert_status 0
-    assert_contains "Updates always bring the newest release; pick an older one only to install that version."
-    assert_contains "Note: you picked v1.0.0; the newest release is v2.0.0. After saving, you'll be asked whether to install v1.0.0 or v2.0.0."
+    assert_contains "Which version do you want to install?"
+    assert_contains "   1) Latest: v2.0.0  (2026-11-20)"
+    assert_contains "   2) Previous versions (1)"
+    assert_not_contains "Pre-releases"
+    assert_contains "   0) Back to: latest / pre-releases / previous versions"
+    assert_contains "Version:     1.0.0 (an older release; the latest is v2.0.0, which the next update offers)"
     assert_contains "Tool: not installed -> 1.0.0"
-    assert_contains "You are installing version 1.0.0. The latest version is 2.0.0."
-    assert_contains "relup will offer 2.0.0 again at the next update."
-    assert_contains "Are you sure? [Y/n]"
     assert_contains "Checksum OK"
     assert_contains "tool is now at 1.0.0"
     assert_contains "The latest version, 2.0.0, is available; 'relup update tool' installs it."
-    assert_not_contains "Proceed?"
+    assert_not_contains "Are you sure?"
     assert_eq "$(cat "$BIN/tool")" "$(fake_elf 1)" "installed file"
+    assert_file_contains "$APPS/tool.conf" "PRERELEASES='no'"
     assert_file_contains "$STATE/tool" "VERSION='1.0.0'"
     assert_file_contains "$XDG_STATE_HOME/relup/verified/tool" "TAG='v1.0.0'"
     run cli check
@@ -266,25 +270,23 @@ test_add_older_release_installs_it_on_purpose() {
     assert_eq "$(cat "$BIN/tool")" "$(fake_elf 2)" "updated file"
 }
 
-test_add_older_release_declined_offers_the_latest() {
+test_add_version_lists_lead_back() {
     older_tool
-    run cli add acme/tool <<< $'2\ny\nn\ny'            # not sure: install the latest instead
+    run cli add acme/tool <<< $'2\n0\n1\ny\nn'          # previous versions, back, latest, track, don't install
     assert_status 0
-    assert_contains "Install the latest version, 2.0.0, instead? [y/N]"
-    assert_contains "tool is now at 2.0.0"
-    assert_not_contains "Proceed?"
-    assert_eq "$(cat "$BIN/tool")" "$(fake_elf 2)" "installed file"
-    rm "$BIN/tool" "$STATE/tool"; : > "$MOCK_LOG"
-    run cli add acme/tool <<< $'2\ny\ny\nn\nn'        # (y = replace the config) no and no
-    assert_status 0
-    assert_contains "Nothing installed. Tool is tracked; 'relup update tool' installs 2.0.0 whenever you like."
+    assert_contains "Version:     2.0.0 (the latest, released 2026-11-20)"
+    assert_contains "Tool: not installed -> 2.0.0"
+    assert_contains "Skipped tool."
+    run cli add acme/tool <<< $'2\n5\n1\ny\ny\nn'       # out of range asks again; (y = replace) don't install
+    assert_contains "Please enter a number from 0 to 1."
+    assert_contains "Skipped tool. 'relup update tool' installs 2.0.0 whenever you like."
     assert_missing "$BIN/tool"
     [[ -z $(download_requests) ]] || fail "something was downloaded:\n$(download_requests)"
 }
 
 test_add_older_release_checks_its_own_file() {
     older_tool "sha256:$(printf '0%.0s' {1..64})"        # v1.0.0's published digest is wrong
-    run cli add acme/tool <<< $'2\ny\ny'
+    run cli add acme/tool <<< $'2\n1\ny\ny'
     assert_contains "CHECKSUM MISMATCH"
     assert_contains "tool: not updated."
     assert_missing "$BIN/tool"
@@ -294,21 +296,112 @@ test_add_older_release_never_downgrades() {
     older_tool
     mkdir -p "$STATE"; printf %s "$(fake_elf 1.5)" > "$BIN/tool"
     printf "VERSION='1.5.0'\nFILE='%s'\n" "$BIN/tool" > "$STATE/tool"   # relup installed 1.5.0
-    run cli add acme/tool <<< $'2\ny\nn'               # older than what is installed: the usual offer
+    run cli add acme/tool <<< $'2\n1\ny\nn'             # older than what is installed: the usual offer
     assert_status 0
-    assert_contains "Tool 1.5.0 is installed, which is the same as or newer than 1.0.0 (the release you picked); relup never installs an older version over a newer one."
-    assert_not_contains "Are you sure?"
+    assert_contains "Tool 1.5.0 is installed, which is the same as or newer than 1.0.0 (the version you chose); relup never installs an older version over a newer one."
     assert_contains "Tool: 1.5.0 -> 2.0.0"
     assert_eq "$(cat "$BIN/tool")" "$(fake_elf 1.5)" "file left alone"
 }
 
-test_add_newest_release_asks_nothing_extra() {
-    older_tool
-    run cli add acme/tool <<< $'1\ny\nn'
+test_add_single_release_asks_no_version() {
+    local r=acme/tool
+    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")"
+    run cli add acme/tool <<< $'y\nn'
     assert_status 0
-    assert_not_contains "Note: you picked"
-    assert_not_contains "Are you sure?"
-    assert_contains "Tool: not installed -> 2.0.0"
+    assert_not_contains "Which version"
+    assert_contains "Version:     2.0.0 (the latest"
+}
+
+# Pre-releases: v2.1.0-beta.1 (newer than the latest final), v2.0.0, v2.0.0-rc1 (older: not offered), v1.0.0
+pre_tool() {
+    local r=acme/tool v
+    set_releases $r \
+        "$(mk_release v2.1.0-beta.1 --pre --date 2026-11-25 "$(mk_asset $r v2.1.0-beta.1 tool-2.1.0-beta.1.AppImage "$(fake_elf 2.1b)")")" \
+        "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")" \
+        "$(mk_release v2.0.0-rc1 --pre --date 2026-11-01 "$(mk_asset $r v2.0.0-rc1 tool-2.0.0-rc1.AppImage "$(fake_elf rc)")")" \
+        "$(mk_release v1.0.0 --date 2026-01-01 "$(mk_asset $r v1.0.0 tool-1.0.0.AppImage "$(fake_elf 1)")")" \
+        "$@"
+}
+
+test_add_pre_release_one_off() {
+    pre_tool
+    run cli add acme/tool <<< $'2\n1\nn\ny\ny'          # pre-releases, the beta, don't keep them, track, proceed
+    assert_status 0
+    assert_contains "   2) Pre-releases (1)"
+    assert_contains "   3) Previous versions (1)"
+    assert_not_contains "rc1"
+    assert_contains "Keep getting pre-releases for updates? [y/N]"
+    assert_contains "Version:     2.1.0-beta.1 (pre-release; updates bring final releases only)"
+    assert_contains "File:        tool-2.1.0-beta.1.AppImage"
+    assert_contains "tool is now at 2.1.0-beta.1"
+    assert_not_contains "is available"
+    assert_file_contains "$APPS/tool.conf" "PRERELEASES='no'"
+    run cli check
+    assert_status 0                                      # the beta is newer than 2.0.0
+    # the final 2.1.0 comes out: it is newer than its own beta
+    local r=acme/tool
+    pre_tool "$(mk_release v2.1.0 --date 2026-12-01 "$(mk_asset $r v2.1.0 tool-2.1.0.AppImage "$(fake_elf 2.1)")")"
+    api_set "repos/acme/tool/releases?per_page=100" "$(jq -c 'sort_by(.published_at) | reverse' \
+        "$MOCK_GH/api/repos_acme_tool_releases_per_page_100.json")"
+    run cli check
+    assert_status 10
+    assert_line '^1 +tool .* 2\.1\.0-beta\.1 +2\.1\.0 .*update available'
+}
+
+test_add_pre_release_followed() {
+    pre_tool
+    run cli add acme/tool <<< $'2\n1\ny\ny\ny'          # keep getting pre-releases
+    assert_status 0
+    assert_contains "Version:     2.1.0-beta.1 (pre-release; updates bring pre-releases too)"
+    assert_contains "Tool: not installed -> 2.1.0-beta.1"
+    assert_file_contains "$APPS/tool.conf" "PRERELEASES='yes'"
+    local r=acme/tool
+    pre_tool "$(mk_release v2.2.0-beta.1 --pre --date 2026-12-02 "$(mk_asset $r v2.2.0-beta.1 tool-2.2.0-beta.1.AppImage "$(fake_elf 2.2b)")")"
+    api_set "repos/acme/tool/releases?per_page=100" "$(jq -c 'sort_by(.published_at) | reverse' \
+        "$MOCK_GH/api/repos_acme_tool_releases_per_page_100.json")"
+    run cli check
+    assert_status 10
+    assert_line '^1 +tool .* 2\.1\.0-beta\.1 +2\.2\.0-beta\.1 .*update available'
+    # changed your mind: edit the setting
+    sed -i "s/^PRERELEASES='yes'/PRERELEASES='no'/" "$APPS/tool.conf"
+    run cli check
+    assert_status 0
+}
+
+test_add_only_pre_releases() {
+    local r=acme/tool
+    set_releases $r \
+        "$(mk_release v0.2.0-alpha --pre "$(mk_asset $r v0.2.0-alpha tool-0.2.0-alpha.AppImage "$(fake_elf a2)")")" \
+        "$(mk_release v0.1.0-alpha --pre --date 2026-01-01 "$(mk_asset $r v0.1.0-alpha tool-0.1.0-alpha.AppImage "$(fake_elf a1)")")"
+    run cli add acme/tool <<< $'1\ny\nn'                # the newest alpha, track, don't install
+    assert_status 0
+    assert_contains "There are no final releases yet, only pre-releases"
+    assert_not_contains "0) Back"
+    assert_not_contains "Keep getting pre-releases"
+    assert_file_contains "$APPS/tool.conf" "PRERELEASES='yes'"
+    assert_contains "Tool: not installed -> 0.2.0-alpha"
+}
+
+test_add_picks_product_in_shared_repo() {
+    local r=ente/ente
+    set_releases $r \
+        "$(mk_release photos-v1.2.0 --date 2026-11-25 "$(mk_asset $r photos-v1.2.0 ente-photos-1.2.0.AppImage "$(fake_elf p)")")" \
+        "$(mk_release auth-v4.4.27 "$(mk_asset $r auth-v4.4.27 ente-auth-4.4.27-x86_64.AppImage "$(fake_elf a)")")" \
+        "$(mk_release auth-v4.4.26 --date 2026-11-01 "$(mk_asset $r auth-v4.4.26 ente-auth-4.4.26-x86_64.AppImage "$(fake_elf a0)")")"
+    run cli add ente/ente <<< $'2\n1\n1\ny\nn'          # product 2 (auth), x86_64, latest, track, don't install
+    assert_status 0
+    assert_contains "ente/ente publishes several products"
+    assert_line '^ +1\) photos-v +newest: photos-v1\.2\.0'
+    assert_line '^ +2\) auth-v +newest: auth-v4\.4\.27'
+    assert_contains "   2) Previous versions (1)"
+    assert_file_contains "$APPS/ente-auth.conf" "TAG_PREFIX='auth-v'"
+    # "v1.0" and "1.0" tags are one product, not two
+    r=acme/tool
+    set_releases $r \
+        "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")" \
+        "$(mk_release 1.0.0 --date 2026-01-01 "$(mk_asset $r 1.0.0 tool-1.0.0.AppImage "$(fake_elf 1)")")"
+    run cli add acme/tool <<< $'y\nn'
+    assert_not_contains "several products"
 }
 
 # A config under another name that already covers the same file would be a near-duplicate (0.3.1).
@@ -323,17 +416,17 @@ ASSET_REGEX='^tool-.*\.AppImage$'
 INSTALL='binary'
 BIN_NAME='tool'
 CONF
-    run cli add acme/tool <<< $'1\n'                     # Enter takes the default, which is now "no"
+    run cli add acme/tool <<< $'\n'                      # Enter takes the default, which is now "no"
     assert_contains "Note: this file is already tracked as 'My Tool' (my-tool.conf)."
     assert_contains "Track this program? [y/N"
     assert_contains "Cancelled."
     assert_missing "$APPS/tool.conf"
-    run cli add acme/tool <<< $'1\ny\nn'                # saying yes still saves it
+    run cli add acme/tool <<< $'y\nn'                   # saying yes still saves it
     assert_exists "$APPS/tool.conf"
     # a different file in the same repository, or another tag prefix, is not a duplicate
     set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.rpm "$(fake_rpm tool 2.0.0)")")"
     rm "$APPS/tool.conf"
-    run cli add acme/tool <<< $'1\nn'
+    run cli add acme/tool <<< $'n'
     assert_not_contains "already tracked"
     assert_contains "Track this program? [Y/n"
 }
@@ -353,11 +446,11 @@ test_add_uses_tag_from_url() {
     set_releases $r \
         "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")" \
         "$(mk_release v1.0.0 "$(mk_asset $r v1.0.0 tool-1.0.0.AppImage "$(fake_elf 1)")")"
-    run cli add https://github.com/acme/tool/releases/tag/v1.0.0 <<< $'y\nn'
+    run cli add https://github.com/acme/tool/releases/tag/v1.0.0 <<< $'\ny\nn'   # latest, track, don't install
     assert_status 0
-    assert_contains "Using release v1.0.0 from the URL."
-    assert_contains "File:        tool-1.0.0.AppImage"
-    assert_contains "Note: you picked v1.0.0; the newest release is v2.0.0."
+    assert_contains "Using release v1.0.0 from the URL to recognise the program's files."
+    assert_contains "File:        tool-2.0.0.AppImage"         # the chosen (latest) release's file
+    assert_contains "Version:     2.0.0 (the latest"
 }
 
 test_add_browse_user_repos() {
@@ -365,7 +458,7 @@ test_add_browse_user_repos() {
         '[{"name":"old","description":"archived","archived":true},{"name":"tool","description":"A \u001b[2Jtool\u009b","archived":false}]'
     local r=acme/tool
     set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")"
-    run cli add acme <<< $'1\n1\ny\nn'
+    run cli add acme <<< $'1\ny\nn'
     assert_status 0
     assert_line '^ +1\) tool +A \[2Jtool$'               # terminal control characters removed
     [[ $output != *$'\e'* ]] || fail "an escape character from a repository description reached the terminal"
@@ -377,7 +470,7 @@ test_add_replacing_config_asks_even_with_y() {
     local r=acme/tool
     set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")"
     app_conf tool REPO=acme/other 'ASSET_REGEX=x'
-    run cli -y add acme/tool <<< $'1\ny\nn'
+    run cli -y add acme/tool <<< $'y\nn'
     assert_contains "tool.conf already exists and would be replaced"
     assert_contains "Replace the existing tool.conf? [y/N]"
     assert_contains "Cancelled."

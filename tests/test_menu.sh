@@ -69,21 +69,22 @@ test_menu_add_back_and_quit() {
     assert_eq "$(ls "$APPS")" "tool.conf" "no new config"
 }
 
-test_menu_older_release_back_and_quit() {     # F2's question has the usual ways out
+test_menu_version_lists_back_and_quit() {      # the version lists have the usual ways out, plus 0
     local r=acme/tool
     set_releases $r \
         "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")" \
         "$(mk_release v1.0.0 --date 2026-01-01 "$(mk_asset $r v1.0.0 tool-1.0.0.AppImage "$(fake_elf 1)")")"
-    run cli <<< $'y\nacme/tool\n2\ny\nb\nq'         # first run: add; back at "Are you sure?"
+    run cli <<< $'y\nacme/tool\n2\nb\nq'            # first run: add; previous versions; back to the menu
     assert_status 0
-    assert_contains "Are you sure? [Y/n, b = menu, q = quit]"
-    assert_not_contains "Install the latest version"
+    assert_contains "Choice (b = menu, q = quit) [1]: "
+    assert_contains "Release number (b = menu, q = quit) [1]: "
     assert_not_contains "Press Enter"                  # straight back to the menu (shown once: no first-run menu before)
     assert_eq "$(menu_count)" 1 "menus shown"
-    assert_missing "$BIN/tool"
-    run cli <<< $'5\nacme/tool\n2\ny\ny\nn\nq'      # (y = replace the config) no, then quit
+    assert_missing "$APPS/tool.conf"
+    run cli <<< $'y\nacme/tool\n2\n1\ny\nq'         # previous versions, v1.0.0, track, quit at "Proceed?"
     assert_status 0
-    assert_contains "Install the latest version, 2.0.0, instead? [y/N, b = menu, q = quit]"
+    assert_contains "Proceed? [y/N, b = menu, q = quit]"
+    assert_exists "$APPS/tool.conf"
     assert_missing "$BIN/tool"
 }
 

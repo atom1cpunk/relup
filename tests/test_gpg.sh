@@ -194,7 +194,7 @@ test_wizard_asks_to_trust_the_key() {
     content=$(fake_rpm tool 2.0.0)
     set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.rpm "$content")" \
         "$(mk_asset $r v2.0.0 tool-2.0.0.rpm.asc "$(sign_text acme "$content")")")"
-    run cli add acme/tool <<< $'1\ny\ny\nn'              # release, track, trust the key, don't install
+    run cli add acme/tool <<< $'y\ny\nn'                 # track, trust the key, don't install
     assert_status 0
     assert_contains "Signature:   OpenPGP; you'll be shown the key and asked to trust it"
     assert_contains "$(spaced "$KEY_FPR")"
@@ -241,7 +241,7 @@ older_signed() {  # older_signed <older-sig: file|tampered>: v2.0.0 and v1.0.0, 
 test_older_release_signature_is_checked() {
     skip_without_gpg
     publish_key acme; older_signed file
-    run cli add acme/tool <<< $'2\ny\ny\ny'        # older release, track, trust the key, sure
+    run cli add acme/tool <<< $'2\n1\ny\ny\ny'     # previous versions, v1.0.0, track, trust the key, proceed
     assert_status 0
     assert_contains "Signature OK (OpenPGP key $(spaced "$KEY_FPR"))"
     assert_eq "$(rpm_version tool)" 1.0.0 "installed version"
@@ -252,7 +252,7 @@ test_older_release_signature_is_checked() {
 test_older_release_with_a_bad_signature_is_blocked() {
     skip_without_gpg
     publish_key acme; older_signed tampered
-    run cli add acme/tool <<< $'2\ny\ny\ny'
+    run cli add acme/tool <<< $'2\n1\ny\ny\ny'
     assert_contains "SIGNATURE CHECK FAILED for tool-1.0.0.rpm — the file was not installed."
     assert_eq "$(rpm_version tool)" none "installed version"
     assert_no_sudo
