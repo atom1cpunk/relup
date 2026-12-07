@@ -121,3 +121,52 @@ test_plain_appimage_preferred_over_zip() {
     assert_contains "File:        tool-2.0.0-x86_64.AppImage"
     assert_not_contains ".zip"
 }
+
+# A zipped AppImage you installed by hand: GitHub's checksum is of the zip, so relup can't recognise
+# the file and asks which release it is (default: don't know).
+hand_installed_zip_tool() {
+    local r=acme/tool z2="$T/t2.zip" z1="$T/t1.zip"
+    mk_zip "$z2" "Tool-x86_64.AppImage" "$(fake_elf 2.0.0)"
+    mk_zip "$z1" "Tool-x86_64.AppImage" "$(fake_elf 1.0.0)"
+    set_releases $r \
+        "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0-linux-appimage-x86_64.zip "@$z2")")" \
+        "$(mk_release v1.0.0 --date 2026-01-01 "$(mk_asset $r v1.0.0 tool-1.0.0-linux-appimage-x86_64.zip "@$z1")")"
+    printf %s "$(fake_elf 1.0.0)" > "$BIN/tool"; chmod +x "$BIN/tool"
+}
+
+test_wizard_asks_which_version_is_installed() {
+    skip_without_unzip
+    hand_installed_zip_tool
+    run cli add acme/tool <<< $'1\n1\n2\ny\ny'          # x86_64, latest, "it's v1.0.0", track, proceed
+    assert_status 0
+    assert_contains "~/.local/bin/tool is already there, but relup can't tell its version (its checksum matches no file GitHub lists)."
+    assert_contains "Which release did you install?"
+    assert_contains "   0) I don't know (the first update replaces it)"
+    assert_contains "Release number (q to cancel) [0]:"
+    assert_contains "[installed: 1.0.0 (as you said), since"
+    assert_contains "Tool: 1.0.0 -> 2.0.0"
+    assert_not_contains "Replace"
+    assert_eq "$(cat "$BIN/tool")" "$(fake_elf 2.0.0)" "updated"
+    run cli check
+    assert_status 0
+}
+
+test_wizard_installed_version_unknown_by_default() {
+    skip_without_unzip
+    hand_installed_zip_tool
+    run cli add acme/tool <<< $'1\n1\n\ny\nn'           # x86_64, latest, Enter = don't know, track, don't replace
+    assert_status 0
+    assert_contains "a copy relup didn't install is there; it matches no recent release, so the first update replaces it"
+    assert_contains "Replace $BIN/tool with 2.0.0?"
+    assert_missing "$STATE/tool"
+    assert_eq "$(cat "$BIN/tool")" "$(fake_elf 1.0.0)" "left alone"
+}
+
+test_named_version_is_not_recorded_when_cancelled() {
+    skip_without_unzip
+    hand_installed_zip_tool
+    run cli add acme/tool <<< $'1\n1\n2\nn'             # x86_64, latest, "it's v1.0.0", then don't track
+    assert_contains "Cancelled."
+    assert_missing "$STATE/tool"
+    assert_missing "$APPS/tool.conf"
+}

@@ -1914,27 +1914,31 @@ release_json() {  # release_json <tag-prefix> <regex> <tag>
         <<< "$W_RELEASES" 2>/dev/null || true
 }
 
-# wizard_pick_from_list <title> <rows>: rows are "tag<TAB>date" lines. Sets W_CHOICE_TAG.
-# Returns 0 = picked, 2 = back to the version choice (0), 1 = cancelled.
+# wizard_pick_from_list <title> <rows> [zero 0|1] [zero-label] [default]: rows are "tag<TAB>date"
+# lines. "0" is offered when <zero> is 1 (default: back to the version choice). Sets W_PICKED_TAG.
+# Returns 0 = picked, 2 = 0 was chosen, 1 = cancelled.
+W_PICKED_TAG=""
 wizard_pick_from_list() {
     local title=$1 rows=() row t d i=0 back=${3:-1}
+    local zero_label=${4:-"Back to: latest / pre-releases / previous versions"} default=${5:-1}
+    W_PICKED_TAG=""
     mapfile -t rows <<< "$2"
     info
-    info "${title}:"
+    info "$title"
     for row in "${rows[@]:0:20}"; do
         i=$((i + 1))
         IFS=$'\t' read -r t d <<< "$row"
         printf '  %2d) %-34s %s\n' "$i" "$t" "$d"
     done
-    if ((back)); then info "   0) Back to: latest / pre-releases / previous versions"; fi
+    if ((back)); then info "   0) ${zero_label}"; fi
     while true; do
-        ask_choice "Release number" 1 || return 1
+        ask_choice "Release number" "$default" || return 1
         if ((back)) && [[ $ANSWER == 0 ]]; then return 2; fi
         if [[ $ANSWER =~ ^[0-9]+$ ]] && ((ANSWER >= 1 && ANSWER <= i)); then break; fi
         warn "Please enter a number from $((1 - back)) to ${i}."
     done
     IFS=$'\t' read -r t d <<< "${rows[ANSWER-1]}"
-    W_CHOICE_TAG=$t
+    W_PICKED_TAG=$t
 }
 
 # Which version to install: the latest (default), a pre-release (only offered when there are some
@@ -1961,8 +1965,8 @@ wizard_pick_version() {  # wizard_pick_version <tag-prefix> <regex>
         if ((n_pre == 0)); then return 0; fi     # the pattern matched nothing; the caller has warned
         info
         info "There are no final releases yet, only pre-releases, so updates will bring pre-releases (PRERELEASES='yes')."
-        wizard_pick_from_list "Pre-releases" "$pres" 0 || return 1
-        W_CHOICE=pre; W_PRERELEASES=yes
+        wizard_pick_from_list "Pre-releases:" "$pres" 0 || return 1
+        W_CHOICE=pre; W_PRERELEASES=yes; W_CHOICE_TAG=$W_PICKED_TAG
     elif ((n_pre == 0 && n_old == 0)); then
         W_CHOICE_TAG=$W_LATEST_TAG
     else
@@ -1978,10 +1982,10 @@ wizard_pick_version() {  # wizard_pick_version <tag-prefix> <regex>
             rc=0
             case $W_CHOICE in
                 latest) W_CHOICE_TAG=$W_LATEST_TAG; break ;;
-                pre)    wizard_pick_from_list "Pre-releases" "$pres" || rc=$? ;;
-                older)  wizard_pick_from_list "Previous versions" "$olds" || rc=$? ;;
+                pre)    wizard_pick_from_list "Pre-releases:" "$pres" || rc=$? ;;
+                older)  wizard_pick_from_list "Previous versions:" "$olds" || rc=$? ;;
             esac
-            case $rc in 0) break ;; 2) continue ;; *) return 1 ;; esac
+            case $rc in 0) W_CHOICE_TAG=$W_PICKED_TAG; break ;; 2) continue ;; *) return 1 ;; esac
         done
         if [[ $W_CHOICE == pre ]]; then
             info
@@ -2146,6 +2150,25 @@ detect_rpm_pkg() {  # detect_rpm_pkg <file> <url> -> sets DETECTED_PKG; DETECT_S
     DETECTED_PKG=$(guess_rpm_pkg "$1")
     DETECT_SURE=0
     if command -v rpm >/dev/null && rpm -q "$DETECTED_PKG" >/dev/null 2>&1; then DETECT_SURE=1; fi
+}
+
+# A single file is already where relup would install it, but its checksum matches no release file
+# (a zipped AppImage: GitHub publishes the zip's checksum, not the AppImage's; or a release without
+# published checksums). The release tags say which versions exist, so ask which one it is. The
+# answer is trusted; "I don't know" (the default) keeps "unknown", and the first update replaces it.
+# Sets W_ASSUMED_VERSION. Returns 0 = a version was given, 2 = don't know, 1 = cancelled.
+W_ASSUMED_VERSION=""
+wizard_ask_installed_version() {  # wizard_ask_installed_version <tag-prefix> <regex>
+    local prefix=$1 rows rc=0
+    W_ASSUMED_VERSION=""
+    rows=$(jq -r --arg p "$prefix" --arg re "$2" --argjson pre true "${MATCHING_RELEASES_JQ}"'
+               | .[] | [.tag, (if .date == "" then "-" else .date[0:10] end)] | @tsv' <<< "$W_RELEASES" 2>/dev/null) || rows=""
+    [[ -n $rows ]] || return 2
+    info
+    info "$(home_path "$(binary_dest)") is already there, but ${TOOL_NAME} can't tell its version (its checksum matches no file GitHub lists)."
+    wizard_pick_from_list "Which release did you install?" "$rows" 1 "I don't know (the first update replaces it)" 0 || rc=$?
+    case $rc in 0) ;; 2) return 2 ;; *) return 1 ;; esac
+    W_ASSUMED_VERSION=${W_PICKED_TAG#"$prefix"}; W_ASSUMED_VERSION=${W_ASSUMED_VERSION#v}
 }
 
 # ---------- finding a copy that is already installed (F3) ----------
@@ -2362,8 +2385,17 @@ add_program() {  # add_program [url|owner/repo]
             installed=$(get_installed_version) || installed="none"
         fi
     fi
+    local assumed="" rc=0
     if [[ $W_KIND == binary && $installed == unknown ]] && v=$(identify_by_checksum "$(binary_dest)" "$known_json"); then
         installed=$v; how=" (recognised from its checksum)"
+    fi
+    if [[ $W_KIND == binary && $installed == unknown ]]; then
+        wizard_ask_installed_version "$prefix" "$regex" || rc=$?
+        case $rc in
+            0) assumed=$W_ASSUMED_VERSION; installed=$assumed; how=" (as you said)" ;;
+            2) ;;
+            *) return 1 ;;
+        esac
     fi
     case $installed in
         none)    status="not installed" ;;
@@ -2479,6 +2511,8 @@ CONF
     } > "$file"
     ok "Saved ${file}"
     STATUS_FRESH=0
+    # the version you named for a file already there is recorded only now that the program is tracked
+    if [[ -n $assumed ]]; then record_install "$(binary_dest)" "$assumed" "$(date -r "$(binary_dest)" +%F)"; fi
 
     refresh_status "$id"
     info "Installed: ${ST_INSTALLED[$id]}   Latest: ${ST_LATEST[$id]} (released ${ST_RELEASED[$id]})   -> ${ST_STATE[$id]}"
