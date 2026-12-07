@@ -57,18 +57,38 @@ api_set() {  # api_set <api-path> <json> [etag]   (an ETag is made up when none 
     printf '%s' "${3:-\"$(printf '%s' "$2" | sha256sum | cut -c1-16)\"}" > "$MOCK_GH/api/$key.etag"
 }
 
+# mk_zip <out.zip> <name> <content> [<name> <content>]...: a zip made with Python's zipfile, so tests
+# can also make zips the zip command won't (names with "../", symlinks). <content> "@link:<target>"
+# makes a symlink entry.
+mk_zip() {
+    python3 -I - "$@" <<'PY'
+import sys, zipfile
+out, rest = sys.argv[1], sys.argv[2:]
+with zipfile.ZipFile(out, "w") as z:
+    for name, content in zip(rest[0::2], rest[1::2]):
+        info = zipfile.ZipInfo(name)
+        if content.startswith("@link:"):
+            info.external_attr = (0o120777 << 16)
+            z.writestr(info, content[len("@link:"):])
+        else:
+            info.external_attr = (0o755 << 16)
+            z.writestr(info, content.encode("latin-1"))
+PY
+}
+
 fake_rpm() { printf 'FAKERPM\nNAME=%s\nVERSION=%s\n' "$1" "$2"; }
 fake_elf() { printf '\177ELF fake program %s\n' "$1"; }
 fake_script() { printf '#!/bin/sh\necho %s\n' "$1"; }
 sha_of() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 
 # mk_asset <owner/repo> <tag> <name> <content> [digest: auto|none|sha256:...]  -> GitHub asset JSON
+# <content> "@/path/to/file" copies that file (for binary content such as a zip).
 mk_asset() {
     local repo=$1 tag=$2 name=$3 content=$4 dmode=${5:-auto} f url size digest=""
     url="https://github.com/${repo}/releases/download/${tag}/${name}"
     f="$MOCK_GH/web/${url#https://}"
     mkdir -p "${f%/*}"
-    printf '%s' "$content" > "$f"
+    if [[ $content == @/* && -f ${content#@} ]]; then cp "${content#@}" "$f"; else printf '%s' "$content" > "$f"; fi
     size=$(stat -c %s "$f")
     case $dmode in
         auto) digest="sha256:$(sha256sum "$f" | cut -d' ' -f1)" ;;

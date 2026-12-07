@@ -468,12 +468,12 @@ test_add_takes_files_from_pre_release_when_final_has_none() {
     assert_file_contains "$APPS/jellyfin-desktop.conf" "PRERELEASES='yes'"
 }
 
-test_add_explains_a_zipped_linux_build() {
-    jellyfin_like jellyfin-desktop-vVER-linux-appimage-x86_64.zip   # the real thing
+test_add_explains_a_tarred_linux_build() {
+    jellyfin_like jellyfin-desktop-vVER-linux-x86_64.tar.gz     # .zip is handled (test_zip.sh); .tar.gz not yet
     run cli add jellyfin/jellyfin-desktop <<< ''
     assert_failed
     assert_contains "Nothing in v1.12.0 or the other recent releases can be installed by relup."
-    assert_contains "The Linux build is packed in an archive (v2.1.0-pre2: jellyfin-desktop-v2.1.0-pre2-linux-appimage-x86_64.zip). relup can't unpack archives yet (planned)."
+    assert_contains "The Linux build is packed in an archive (v2.1.0-pre2: jellyfin-desktop-v2.1.0-pre2-linux-x86_64.tar.gz). relup can unpack .zip files, but not this kind of archive yet (planned)."
 }
 
 test_add_uses_tag_from_url() {

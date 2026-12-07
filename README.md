@@ -6,7 +6,7 @@ An interactive Bash tool that keeps programs you installed by hand up to date, s
 
 If you download `.rpm` packages, AppImages or single executables from GitHub release pages instead of using a package repository, `relup` remembers where each one came from, tells you when a newer release exists, and updates one program or all of them in a single step. It can even keep itself up to date.
 
-> **Status:** early development (v0.3.1). It installs **`.rpm` packages via `dnf`** (Fedora, RHEL and relatives) and **single-file programs** (AppImages, executables, scripts). Archives such as `.tar.gz` and other package formats are planned, see the [roadmap](#roadmap). GitHub is the only release source.
+> **Status:** early development (v0.3.1). It installs **`.rpm` packages via `dnf`** (Fedora, RHEL and relatives) and **single-file programs** (AppImages, executables, scripts, also when packed in a `.zip`). Other archives such as `.tar.gz` and other package formats are planned, see the [roadmap](#roadmap). GitHub is the only release source.
 
 ## Features
 
@@ -134,7 +134,8 @@ Nothing is downloaded or installed, and no prompts appear. It also tells you how
 
 Some projects publish one runnable file instead of a package: an AppImage, a static executable or a script. `relup` installs these by copying the file into a folder (`BIN_DIR`, by default `~/.local/bin`) and marking it executable.
 
-- **Which files qualify.** AppImages, Linux executables and scripts: files with no extension, or one such as `.AppImage`, `.sh`, `.run` or `.bin`. The wizard hides archives (`.tar.gz`, `.zip`), packages for other systems, update packages such as `.mar`, checksum and signature files, and builds for other operating systems. When a release has both an `.rpm` and an AppImage, it asks which you want.
+- **Which files qualify.** AppImages, Linux executables and scripts: files with no extension, or one such as `.AppImage`, `.sh`, `.run` or `.bin`. The wizard hides other archives (`.tar.gz`), packages for other systems, update packages such as `.mar`, checksum and signature files, and builds for other operating systems. When a release has both an `.rpm` and an AppImage, it asks which you want.
+- **AppImages packed in a `.zip`.** Some projects ship their Linux build zipped (Jellyfin Desktop: `…-linux-appimage-x86_64.zip`). The wizard offers such a zip when the release has no plain AppImage or executable. When installing, `relup` first verifies the downloaded zip (checksum, signature, immutable release), then takes exactly one program out of it: the AppImage, or else the single program file, or the one for your architecture if there are several. It refuses symlinks, names that could reach outside its temporary folder, and anything over 4 GB, and stops and lists the files if it can't tell which one to install. Unpacking uses `unzip`, which comes with Fedora (`sudo dnf install unzip` if it's missing).
 - **Safe replacement.** The new file is installed next to the old one and then renamed over it, so a program that is running can be replaced. A file that isn't an ELF binary, AppImage or script (for example an archive with an unlucky name) is refused before anything is touched.
 - **Remembering the version.** There is no package database for single files, so `relup` records what it installed in `~/.local/state/relup/installed/<id>`. If a file is already at the destination but `relup` didn't put it there (for example a program you downloaded by hand before tracking it), `relup` compares its SHA-256 with the checksums GitHub publishes for that file in recent releases. If one matches, `relup` knows the version, remembers it, and treats the program as installed. The file is only read, never run. If nothing matches (a self-built copy, or a release without published checksums), the version shows as `unknown` and `relup` asks before replacing it with the latest release. `sudo` is only used when the install folder isn't writable by you.
 - **Make sure the folder is in your `PATH`.** `relup` warns when it isn't.
@@ -316,7 +317,7 @@ Planned:
 - Better detection of programs installed outside `relup` (elsewhere in `PATH`, an `.rpm` under another name)
 - A first-run settings wizard, and restoring the default settings
 - Installing an older release on purpose
-- More install types (archives such as `.tar.gz` and AppImages packed in a `.zip`, `.deb`)
+- More install types (archives such as `.tar.gz`, `.deb`)
 - Logging
 - Pin / skip a version, and keep the previous version for rollback
 - Checking several programs in parallel
