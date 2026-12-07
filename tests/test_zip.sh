@@ -139,6 +139,7 @@ test_wizard_asks_which_version_is_installed() {
     hand_installed_zip_tool
     run cli add acme/tool <<< $'1\n1\n2\ny\ny'          # x86_64, latest, "it's v1.0.0", track, proceed
     assert_status 0
+    # shellcheck disable=SC2088  # relup prints the ~ literally
     assert_contains "~/.local/bin/tool is already there, but relup can't tell its version (its checksum matches no file GitHub lists)."
     assert_contains "Which release did you install?"
     assert_contains "   0) I don't know (the first update replaces it)"

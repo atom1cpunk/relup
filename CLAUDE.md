@@ -54,7 +54,7 @@ A single-file Bash tool (`relup`) that keeps programs installed by hand up to da
 
 ## Working conventions
 
-- Run `bash -n relup`, `shellcheck relup` and `tests/run.sh` after changes, and add a test for each fix or new behaviour. `shellcheck relup` currently reports only known, harmless kinds of notes: SC2088 (3, tildes meant literally in messages), SC2034 (2), SC2018/SC2019 once each, and SC2174 once per `mkdir -p -m` (5 now). The hook and CI exclude exactly these codes.
+- Run `bash -n relup`, `shellcheck relup`, `shellcheck -x tests/run.sh tests/lib.sh tests/test_*.sh tests/mocks/*` (CI checks the tests too) and `tests/run.sh` after changes, and add a test for each fix or new behaviour. `shellcheck relup` currently reports only known, harmless kinds of notes: SC2088 (3, tildes meant literally in messages), SC2034 (2), SC2018/SC2019 once each, and SC2174 once per `mkdir -p -m` (5 now). The hook and CI exclude exactly these codes.
 - Never commit tokens. Never move or delete a published tag, and don't overwrite assets on an existing release.
 - Update `README.md` and `CHANGELOG.md` whenever behaviour changes.
 - Release steps: bump `TOOL_VERSION`, update the README status line and the CHANGELOG, commit and push, then `gh release create vX.Y.Z relup --target main --title "relup X.Y.Z" --notes-file <notes>`.
