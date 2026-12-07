@@ -6,7 +6,7 @@ An interactive Bash tool that keeps programs you installed by hand up to date, s
 
 If you download `.rpm` packages, AppImages or single executables from GitHub release pages instead of using a package repository, `relup` remembers where each one came from, tells you when a newer release exists, and updates one program or all of them in a single step. It can even keep itself up to date.
 
-> **Status:** early development (v0.3.1). It installs **`.rpm` packages via `dnf`** (Fedora, RHEL and relatives) and **single-file programs** (AppImages, executables, scripts, also when packed in a `.zip`). Other archives such as `.tar.gz` and other package formats are planned, see the [roadmap](#roadmap). GitHub is the only release source.
+> **Status:** early development (v0.3.1). It installs **`.rpm` packages via `dnf`** (Fedora, RHEL and relatives) and **single-file programs** (AppImages, executables, scripts, also when packed in a `.zip`). `.tar.gz` and `.tar.xz` archives come next (0.4.1); other package formats are planned, see the [roadmap](#roadmap). GitHub is the only release source.
 
 ## Features
 
@@ -311,13 +311,14 @@ The tests need only `bash`, `jq` and coreutils. They use the real `jq` but repla
 
 ## Roadmap
 
+Next, right after 0.4.0 (in 0.4.1, before the look-and-feel release 0.5.0):
+- Programs packed in `.tar.gz` and `.tar.xz` archives, the two most common formats after `.zip` (`.zip` is supported from 0.4.0)
+
 Planned:
 - More signature formats: minisign and similar
 - A tidier main menu with a short status line (programs tracked, last check)
-- Better detection of programs installed outside `relup` (elsewhere in `PATH`, an `.rpm` under another name)
 - A first-run settings wizard, and restoring the default settings
-- Installing an older release on purpose
-- More install types (archives such as `.tar.gz`, `.deb`)
+- More install types (`.deb`)
 - Logging
 - Pin / skip a version, and keep the previous version for rollback
 - Checking several programs in parallel
