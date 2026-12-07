@@ -436,9 +436,44 @@ test_add_without_installable_files() {
     set_releases $r "$(mk_release v1.0.0 "$(mk_asset $r v1.0.0 src-1.0.0.tar.gz "tgz")" "$(mk_asset $r v1.0.0 src-1.0.0.zip "zip")")"
     run cli add acme/src <<< $'1'
     assert_failed
-    assert_contains "Nothing in this release can be installed"
+    assert_contains "Nothing in v1.0.0 or the other recent releases can be installed"
+    assert_contains "Files in v1.0.0:"
     assert_contains "  src-1.0.0.tar.gz"
+    assert_not_contains "packed in an archive"         # source archives, not a Linux build
     assert_missing "$APPS/src.conf"
+}
+
+# Jellyfin Desktop (live test, 2026-12-06): the newest final release has only .deb, .dmg and .exe;
+# the Linux AppImage is in the pre-releases. The wizard must look there instead of giving up.
+jellyfin_like() {  # jellyfin_like <linux-file-name-in-pre-releases>
+    local r=jellyfin/jellyfin-desktop f=$1
+    set_releases $r \
+        "$(mk_release v2.1.0-pre2 --pre --date 2026-11-20 "$(mk_asset $r v2.1.0-pre2 "${f//VER/2.1.0-pre2}" "$(fake_elf p2)")" \
+            "$(mk_asset $r v2.1.0-pre2 jellyfin-desktop-v2.1.0-pre2-windows-x64-installer.zip zip)")" \
+        "$(mk_release v2.1.0-pre1 --pre --date 2026-11-03 "$(mk_asset $r v2.1.0-pre1 "${f//VER/2.1.0-pre1}" "$(fake_elf p1)")")" \
+        "$(mk_release v2.0.0 --pre --date 2025-12-14)" \
+        "$(mk_release v1.12.0 --date 2025-03-20 \
+            "$(mk_asset $r v1.12.0 jellyfin-media-player_1.12.0-noble.deb deb)" \
+            "$(mk_asset $r v1.12.0 JellyfinMediaPlayer-1.12.0-Intel.dmg dmg)" \
+            "$(mk_asset $r v1.12.0 JellyfinMediaPlayer-1.12.0-windows-x64.exe exe)")"
+}
+
+test_add_takes_files_from_pre_release_when_final_has_none() {
+    jellyfin_like jellyfin-desktop-vVER-linux-x86_64.AppImage   # as if the AppImage weren't zipped
+    run cli add jellyfin/jellyfin-desktop <<< $'1\n1\ny\nn'   # architecture, the newest pre-release, track, don't install
+    assert_status 0
+    assert_contains "The newest final release, v1.12.0, has no files relup can install; using v2.1.0-pre2 (a pre-release) to recognise the program's files."
+    assert_contains "There are no final releases yet, only pre-releases"
+    assert_contains "Version:     2.1.0-pre2 (pre-release; updates bring pre-releases too)"
+    assert_file_contains "$APPS/jellyfin-desktop.conf" "PRERELEASES='yes'"
+}
+
+test_add_explains_a_zipped_linux_build() {
+    jellyfin_like jellyfin-desktop-vVER-linux-appimage-x86_64.zip   # the real thing
+    run cli add jellyfin/jellyfin-desktop <<< ''
+    assert_failed
+    assert_contains "Nothing in v1.12.0 or the other recent releases can be installed by relup."
+    assert_contains "The Linux build is packed in an archive (v2.1.0-pre2: jellyfin-desktop-v2.1.0-pre2-linux-appimage-x86_64.zip). relup can't unpack archives yet (planned)."
 }
 
 test_add_uses_tag_from_url() {

@@ -1784,8 +1784,45 @@ wizard_pick_product() {  # sets W_RELEASES, W_RELEASE (the release the files are
         row=${rows[0]}
     fi
     IFS=$'\t' read -r t d k <<< "$row"
-    W_TAGNAME=$t
-    W_RELEASE=$(jq -c --arg t "$t" '[.[] | select(.tag == $t)] | first // empty' <<< "$releases")
+    wizard_installable_release "$k" "$t"
+}
+
+has_installable_files() { [[ -n $(asset_rows rpm "") || -n $(asset_rows binary "") ]]; }
+
+# The newest final release may have nothing relup can install (Jellyfin: only .deb, .dmg and .exe,
+# while its pre-releases have the Linux build). Then the program's files are taken from another
+# release of the same product: newer pre-releases first (newest first), then older releases.
+# Sets W_RELEASE and W_TAGNAME; when no release has installable files, keeps <tag> and sets
+# W_ARCHIVE_HINT if a Linux build packed in an archive was seen (archives aren't supported yet).
+W_ARCHIVE_HINT=""
+wizard_installable_release() {  # wizard_installable_release <product-key> <newest-final-tag>
+    local key=$1 first=$2 tags=() t rel kind="" name
+    W_ARCHIVE_HINT=""
+    mapfile -t tags < <(jq -r --arg k "$key" --arg t "$first" '[ .[] | select(.draft | not) | select((.assets | length) > 0)
+            | select(.tag | test("[0-9]"))
+            | select((.tag | capture("^(?<p>[^0-9]*)").p | sub("[vV]$"; "")) == $k) | .tag ]
+        | (index($t) // 0) as $i | [.[$i]] + .[:$i] + .[$i + 1:] | .[:30][]' <<< "$W_RELEASES")
+    for t in "${tags[@]}"; do
+        rel=$(jq -c --arg t "$t" '[.[] | select(.tag == $t)] | first // empty' <<< "$W_RELEASES")
+        W_RELEASE=$rel
+        if has_installable_files; then
+            W_TAGNAME=$t
+            if [[ $t != "$first" ]]; then
+                if [[ $(jq -r '.prerelease' <<< "$rel") == true ]]; then kind="a pre-release"; else kind="an older release"; fi
+                info "The newest final release, ${first}, has no files ${TOOL_NAME} can install; using ${t} (${kind}) to recognise the program's files."
+            fi
+            return 0
+        fi
+        if [[ -z $W_ARCHIVE_HINT ]]; then
+            name=$(jq -r '[ .assets[].name | select(ascii_downcase | test("linux|appimage"))
+                            | select(ascii_downcase | test("\\.(zip|tar\\.gz|tgz|tar\\.xz|tar\\.zst|tar\\.bz2)$")) ] | first // empty' <<< "$rel")
+            if [[ -n $name ]]; then
+                W_ARCHIVE_HINT="The Linux build is packed in an archive (${t}: ${name}). ${TOOL_NAME} can't unpack archives yet (planned)."
+            fi
+        fi
+    done
+    W_TAGNAME=$first
+    W_RELEASE=$(jq -c --arg t "$first" '[.[] | select(.tag == $t)] | first // empty' <<< "$W_RELEASES")
 }
 
 # The release with tag <tag> among this program's releases (pre-releases included), as find_latest
@@ -1955,8 +1992,9 @@ wizard_pick_asset() {  # sets W_KIND, W_ASSET, W_ASSET_URL, W_ASSET_SIZE
     elif ((n_bin > 0)); then
         W_KIND=binary
     else
-        err "Nothing in this release can be installed by ${TOOL_NAME}. It handles .rpm packages and single-file programs (AppImage, executable, script), not archives or other formats. Files in the release:"
+        err "Nothing in ${W_TAGNAME} or the other recent releases can be installed by ${TOOL_NAME}. It handles .rpm packages and single-file programs (AppImage, executable, script), not archives or other formats. Files in ${W_TAGNAME}:"
         jq -r '.assets[] | "  " + .name' <<< "$W_RELEASE" >&2
+        if [[ -n $W_ARCHIVE_HINT ]]; then warn "$W_ARCHIVE_HINT"; fi
         return 1
     fi
 
