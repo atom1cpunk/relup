@@ -488,19 +488,6 @@ test_add_uses_tag_from_url() {
     assert_contains "Version:     2.0.0 (the latest"
 }
 
-test_add_browse_user_repos() {
-    api_set "users/acme/repos?per_page=100&sort=pushed" \
-        '[{"name":"old","description":"archived","archived":true},{"name":"tool","description":"A \u001b[2Jtool\u009b","archived":false}]'
-    local r=acme/tool
-    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")"
-    run cli add acme <<< $'1\ny\nn'
-    assert_status 0
-    assert_line '^ +1\) tool +A \[2Jtool$'               # terminal control characters removed
-    [[ $output != *$'\e'* ]] || fail "an escape character from a repository description reached the terminal"
-    assert_not_contains "archived"
-    assert_exists "$APPS/tool.conf"
-}
-
 test_add_replacing_config_asks_even_with_y() {
     local r=acme/tool
     set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")"

@@ -427,8 +427,8 @@ cache_store() {  # cache_store <body-file> <etag-file> <body> <etag>; best effor
 # Asks GitHub for <path>. Answers are cached with their ETag, and later requests ask "has this
 # changed?". An unchanged answer (304) is fast, and free of your rate limit when you are
 # logged in (GITHUB_TOKEN or USE_GH_AUTH). Out of quota, the last saved answer is used.
-gh_api() {  # gh_api <path> -> prints the JSON body
-    local path=$1 out code hdrf key cfile="" efile="" etag="" rc=0 cached=0 cond=() auth=()
+gh_api() {  # gh_api <path> [quiet404] -> prints the JSON body; "quiet404": a 404 fails without a message
+    local path=$1 quiet404=${2:-} out code hdrf key cfile="" efile="" etag="" rc=0 cached=0 cond=() auth=()
     # The token is handed to curl on stdin ("-H @-"): command-line arguments are visible to every
     # user on the machine (ps, /proc), stdin is not.
     if [[ -n $API_TOKEN ]]; then auth=(-H @-); fi
@@ -475,7 +475,7 @@ gh_api() {  # gh_api <path> -> prints the JSON body
                 err "GitHub refused the request (API rate limit? set GITHUB_TOKEN, or USE_GH_AUTH=yes if you use the gh CLI)"
                 rc=1
             fi ;;
-        404) err "Not found on GitHub: ${path%%\?*}"; rc=1 ;;
+        404) if [[ -z $quiet404 ]]; then err "Not found on GitHub: ${path%%\?*}"; fi; rc=1 ;;
         *)   err "GitHub API returned HTTP ${code} for ${path%%\?*}"; rc=1 ;;
     esac
     if [[ $hdrf != /dev/null ]]; then rm -f "$hdrf"; fi
@@ -1774,11 +1774,17 @@ build_asset_regex() {  # build_asset_regex <asset-name> <version>
     printf '^%s$' "$out"
 }
 
-parse_repo_input() {  # sets W_REPO / W_TAG, or W_USER when only a username was given
+parse_repo_input() {  # sets W_REPO / W_TAG, or W_USER when only words were given (a name to look up)
     local in=$1 owner="" repo="" rest=""
     W_REPO=""; W_TAG=""; W_USER=""
     in=${in#"${in%%[![:space:]]*}"}
     in=${in%"${in##*[![:space:]]}"}
+    # several words ("jellyfin desktop"): a search, not an address
+    if [[ $in == *" "* && $in != */* ]]; then
+        [[ $in =~ ^[A-Za-z0-9._-]+([[:space:]]+[A-Za-z0-9._-]+){1,5}$ ]] || return 1
+        W_USER=$(tr -s '[:space:]' ' ' <<< "$in"); W_USER=${W_USER% }
+        return 0
+    fi
     in=${in#http://}; in=${in#https://}; in=${in#www.}; in=${in#github.com/}
     in=${in%%[?#]*}
     in=${in%/}
@@ -1792,31 +1798,109 @@ parse_repo_input() {  # sets W_REPO / W_TAG, or W_USER when only a username was 
     return 0
 }
 
-wizard_pick_user_repo() {  # sets W_REPO
-    local user=$1 json rows=() row i=0 name desc shown=40
-    progress "Looking up repositories of ${user}..."
-    json=$(gh_api "users/${user}/repos?per_page=100&sort=pushed") || return 1
-    progress_done
-    mapfile -t rows < <(jq -r '.[] | select(.archived | not)
-                               | [.name, ((.description // "") | gsub("\\p{Cc}"; "") | .[0:60])] | join("\t")' <<< "$json")
-    ((${#rows[@]})) || { err "No public repositories found for ${user}."; return 1; }
-    for row in "${rows[@]:0:shown}"; do
-        i=$((i + 1))
-        IFS=$'\t' read -r name desc <<< "$row"
-        printf '  %2d) %-28s %s\n' "$i" "$name" "$desc"
-    done
-    if ((${#rows[@]} > shown)); then info "  (showing the ${shown} most recently pushed; you can also type a repo name)"; fi
-    while true; do
-        ask_choice "Repository number or name" || return 1
-        if [[ $ANSWER =~ ^[0-9]+$ ]] && ((ANSWER >= 1 && ANSWER <= i)); then
-            IFS=$'\t' read -r name desc <<< "${rows[ANSWER-1]}"
-            W_REPO="${user}/${name}"
-            return 0
-        elif [[ $ANSWER =~ ^[A-Za-z0-9._-]+$ && ! $ANSWER =~ ^[0-9]+$ ]]; then
-            W_REPO="${user}/${ANSWER}"
-            return 0
+# Looking a program up by name (0.4.0, the user's design 2026-12-06). The words are searched in
+# repository names on all of GitHub (most stars first), and when they are exactly an account name,
+# that account's repositories are listed too. Results are grouped by owner, each group under a
+# heading that says whose repositories they are: the account's name, whether it is a user or an
+# organization, and for an organization GitHub has verified, a green "verified" mark and its
+# website. Verified groups come first. Numbers run on across the groups.
+FIND_GROUPS=6; FIND_PER_GROUP=3; FIND_PER_ACCOUNT=10
+find_rule() {  # a line as wide as the wrapped text (60 when not in a terminal)
+    local w line
+    w=$(wrap_width 1) || w=60
+    if ((w > 72)); then w=72; fi
+    printf -v line '%*s' "$w" ''
+    printf '%s\n' "${line// /─}"
+}
+
+# find_owner_heading <login> <type> <name>: prints "verified<TAB>heading". One extra request for an
+# organization (to learn whether GitHub verified it); none for a user.
+find_owner_heading() {
+    local login=$1 type=$2 name=$3 org="" verified=false site="" kind="user" head
+    if [[ $type == Organization ]]; then
+        kind="organization"
+        if org=$(gh_api "orgs/${login}" quiet404 2>/dev/null); then
+            IFS=$'\t' read -r verified name site < <(jq -r '[(.is_verified == true | tostring),
+                    ((.name // "") | gsub("\\p{Cc}"; "")),
+                    ((.blog // "") | gsub("\\p{Cc}"; "") | sub("^https?://"; "") | sub("/$"; ""))] | @tsv' <<< "$org") || true
         fi
-        warn "Please enter a number from 1 to ${i}, or a repository name."
+    fi
+    head="${login}"
+    if [[ -n $name && $name != "$login" ]]; then head="${name} (${login})"; fi
+    head+="  ·  ${kind}"
+    if [[ $verified == true ]]; then head+="  ·  ✓ verified by GitHub"; fi
+    if [[ -n $site ]]; then head+="  ·  ${site}"; fi
+    printf '%s\t%s\n' "$verified" "$head"
+}
+
+wizard_find_repo() {  # wizard_find_repo <words>: sets W_REPO
+    local terms=$1 word="" acct="" acct_json="" acct_type="" acct_name="" acct_repos="[]" search='{"items":[]}'
+    local q owners=() o line verified heading groups=() g repos=() row full stars desc i=0 rule
+    if [[ $terms =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]]; then word=$terms; fi   # an account name has no spaces or dots
+    progress "Looking up \"${terms}\" on GitHub..."
+    if [[ -n $word ]] && acct_json=$(gh_api "users/${word}" quiet404); then
+        IFS=$'\t' read -r acct acct_type acct_name < <(jq -r '[(.login // ""), (.type // ""),
+                ((.name // "") | gsub("\\p{Cc}"; ""))] | @tsv' <<< "$acct_json") || acct=""
+        if [[ -n $acct ]]; then acct_repos=$(gh_api "users/${acct}/repos?per_page=100&sort=pushed") || acct_repos="[]"; fi
+    fi
+    q=${terms// /+}
+    search=$(gh_api "search/repositories?q=${q}+in:name+archived:false&sort=stars&order=desc&per_page=30") || search='{"items":[]}'
+    # Owners in order of their best repository: the account itself, then the search results' owners
+    # both answers go to jq on stdin: as arguments they can exceed the system's length limit
+    mapfile -t owners < <(printf '%s\n%s\n' "$acct_repos" "$search" | jq -rs --arg acct "$acct" --arg at "$acct_type" \
+            --arg an "$acct_name" --argjson n "$FIND_GROUPS" '
+        def clean: gsub("\\p{Cc}"; "");
+        .[0] as $a | .[1] as $s |
+        ( if $acct == "" then [] else [{login: $acct, type: $at, name: $an}] end )
+        + ( [ ($s.items // [])[] | select(.owner.login | ascii_downcase != ($acct | ascii_downcase))
+              | {login: .owner.login, type: .owner.type, name: ""} ] )
+        | reduce .[] as $o ([]; if any(.[]; .login == $o.login) then . else . + [$o] end)
+        | .[:$n][] | [(.login | clean), (.type | clean), (.name | clean)] | @tsv')
+    progress_done
+    ((${#owners[@]})) || { err "Nothing found on GitHub for \"${terms}\". Enter the owner/repo or the GitHub address instead."; return 1; }
+    progress "Checking who publishes them..."
+    for o in "${owners[@]}"; do
+        IFS=$'\t' read -r g line heading <<< "$o"
+        IFS=$'\t' read -r verified heading < <(find_owner_heading "$g" "$line" "$heading")
+        groups+=("${verified}"$'\t'"${g}"$'\t'"${heading}")
+    done
+    progress_done
+    # verified organizations first; otherwise the order above (the account typed, then by stars)
+    mapfile -t groups < <(printf '%s\n' "${groups[@]}" | awk -F'\t' '$1 == "true"'; printf '%s\n' "${groups[@]}" | awk -F'\t' '$1 != "true"')
+    rule=$(find_rule)
+    info
+    for g in "${groups[@]}"; do
+        IFS=$'\t' read -r verified o heading <<< "$g"
+        [[ -n $o ]] || continue
+        mapfile -t rows < <(printf '%s\n%s\n' "$acct_repos" "$search" | jq -rs --arg o "$o" --arg acct "$acct" \
+                --argjson na "$FIND_PER_ACCOUNT" --argjson ns "$FIND_PER_GROUP" '
+            def clean: gsub("\\p{Cc}"; "");
+            .[0] as $a | .[1] as $s |
+            ( if $o == $acct then [ $a[] | select(.archived | not) ] | sort_by(-(.stargazers_count // 0)) | .[:$na]
+              else [ ($s.items // [])[] | select(.owner.login == $o) ] | .[:$ns] end )[]
+            | [(.full_name | clean), ((.stargazers_count // 0) | tostring),
+               ((.description // "") | clean | .[0:50])] | @tsv')
+        ((${#rows[@]})) || continue
+        if [[ $verified == true ]]; then _say 1 "${C_GRN}${C_BLD}" "$heading"; else _say 1 "$C_BLD" "$heading"; fi
+        printf '%s\n' "$rule"
+        for row in "${rows[@]}"; do
+            IFS=$'\t' read -r full stars desc <<< "$row"
+            i=$((i + 1)); repos+=("$full")
+            printf '  %2d) %-36s ★%-6s %s\n' "$i" "$full" "$stars" "$desc"
+        done
+        printf '%s\n\n' "$rule"
+    done
+    ((i)) || { err "Nothing found on GitHub for \"${terms}\". Enter the owner/repo or the GitHub address instead."; return 1; }
+    while true; do
+        ask_choice "Repository number, or owner/repo" || return 1
+        if [[ $ANSWER =~ ^[0-9]+$ ]] && ((ANSWER >= 1 && ANSWER <= i)); then
+            W_REPO=${repos[ANSWER-1]}; return 0
+        elif [[ $ANSWER =~ ^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$ ]]; then
+            W_REPO=$ANSWER; return 0
+        elif [[ -n $acct && $ANSWER =~ ^[A-Za-z0-9._-]+$ && ! $ANSWER =~ ^[0-9]+$ ]]; then
+            W_REPO="${acct}/${ANSWER}"; return 0
+        fi
+        warn "Please enter a number from 1 to ${i}, or owner/repo."
     done
 }
 
@@ -2335,15 +2419,15 @@ add_program() {  # add_program [url|owner/repo]
     local input=${1:-} prefix version regex name id file pkg="" installed status target v how="" choice=""
     info "${C_BLD}Add a program${C_RST}   (source: GitHub)"
     if [[ -z $input ]]; then
-        info "Enter a GitHub URL, owner/repo, or just a username to browse their repos."
-        info "  e.g. https://github.com/localsend/localsend/releases"
-        ask_choice "GitHub URL, owner/repo or username" || return 1
+        info "Enter a GitHub address, owner/repo, or the program's name to look it up."
+        info "  e.g. https://github.com/localsend/localsend/releases, localsend/localsend or localsend"
+        ask_choice "GitHub address, owner/repo or name" || return 1
         input=$ANSWER
     fi
     [[ -n $input ]] || { warn "Nothing entered."; return 1; }
     SOURCE="github"
     parse_repo_input "$input" || { err "Could not understand '${input}'."; return 1; }
-    if [[ -z $W_REPO ]]; then wizard_pick_user_repo "$W_USER" || return 1; fi
+    if [[ -z $W_REPO ]]; then wizard_find_repo "$W_USER" || return 1; fi
     info "Repository: ${W_REPO}"
 
     wizard_pick_product || return 1

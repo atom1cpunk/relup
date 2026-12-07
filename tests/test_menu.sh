@@ -61,7 +61,7 @@ test_menu_remove_back_and_quit() {
 test_menu_add_back_and_quit() {
     std_rpm_app tool 2.0.0
     run cli <<< $'5\nb\nq'
-    assert_contains "GitHub URL, owner/repo or username (b = menu, q = quit): "
+    assert_contains "GitHub address, owner/repo or name (b = menu, q = quit): "
     assert_eq "$(menu_count)" 2 "menus shown"
     run cli <<< $'5\nacme/tool\n1\n1\nq'            # quit at the wizard's confirmation
     assert_status 0

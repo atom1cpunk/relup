@@ -10,7 +10,7 @@ If you download `.rpm` packages, AppImages or single executables from GitHub rel
 
 ## Features
 
-- **Guided setup with almost no typing.** Paste a GitHub URL, type `owner/repo`, or enter a username to browse their repositories. `relup` works out the file pattern, the display name and the package name by itself, detects whether the program is already installed, and asks for one confirmation before saving.
+- **Guided setup with almost no typing.** Paste a GitHub URL, type `owner/repo`, or just the program's name to look it up. `relup` works out the file pattern, the display name and the package name by itself, detects whether the program is already installed, and asks for one confirmation before saving.
 - **Two kinds of programs.** System packages (`.rpm`, installed with `dnf`) and [single-file programs](#single-file-programs) (AppImages, executables, scripts, installed into a folder like `~/.local/bin`).
 - **Preview before you act.** `relup update --all --dry-run` shows each file, its size, whether a checksum exists and the exact command that would run, without downloading or installing anything.
 - **Gentle on GitHub's rate limit.** Answers are cached with their ETag, and you can reuse your `gh` login. See [rate limits and caching](#github-rate-limits-and-caching).
@@ -55,6 +55,8 @@ https://github.com/localsend/localsend/releases
 <p align="center">
   <img src="docs/add-program.png" alt="The first step of adding a program: relup asks for a GitHub URL, owner/repo or username, with b for the menu and q to quit" width="720">
 </p>
+
+If you type a name instead of an address (`jellyfin`, or several words such as `jellyfin desktop`), `relup` searches GitHub's repository names, most stars first, and also lists the repositories of the account with exactly that name, if there is one. The results are grouped by owner. Each group has a heading saying whose repositories they are: the account's name, whether it is a user or an organization, its website, and **✓ verified by GitHub** (green in a terminal) for an organization GitHub has verified. Verified organizations come first. A verified organization is GitHub's strongest sign that an account belongs to the project. It doesn't say the software is safe, and a single developer's account can't be verified at all. Pick a repository by its number, or type `owner/repo`.
 
 Every question shows its default in brackets (press Enter to accept it), and you can type `q` at any question to cancel (in the menu: `b` to go back to the menu, `q` to quit). If the repository publishes several products, told apart by their release tags (Ente's `auth-v…` and `photos-v…`), you pick one; otherwise there is no question. Then, when the newest release has both an `.rpm` and an AppImage or executable, which kind you want. After that come your CPU architecture (only if the file names mention one) and the file to track (only if several match).
 
