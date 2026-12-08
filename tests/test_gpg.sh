@@ -119,7 +119,7 @@ test_declining_the_key_installs_with_checksum_only() {
     rpm_installed tool 1.0.0
     run cli -y update tool
     assert_failed
-    assert_contains "No signing key is trusted for tool and VERIFY_SIGNATURE=required — not installed."
+    assert_contains "v2.0.0 is neither signed by a trusted key nor an immutable release, and VERIFY_SIGNATURE=required"
 }
 
 test_key_from_a_url_when_not_on_keyservers() {
@@ -475,4 +475,55 @@ test_wizard_ignores_a_minisign_signature() {
     assert_not_contains "can't be read"
     assert_exists "$APPS/tool.conf"
     no_gpg_leftovers
+}
+
+# VERIFY_SIGNATURE=required: until a key is trusted, an immutable release is enough (README, config comment)
+test_required_accepts_an_immutable_release_when_no_key_is_trusted() {
+    skip_without_gpg
+    publish_key acme; signed_app tool 2.0.0 acme file required
+    api_set "repos/acme/tool/releases?per_page=100" \
+        "$(jq -c '.[0].immutable = true' "$MOCK_GH/api/repos_acme_tool_releases_per_page_100.json")"
+    run cli -y update tool                            # no input: the key is not trusted
+    assert_status 0
+    assert_contains "The signature was not checked"
+    assert_contains "Immutable release"
+    assert_eq "$(rpm_version tool)" 2.0.0 "installed version"
+}
+
+test_required_without_gpg() {
+    load_relup
+    have_gpg() { return 1; }
+    NAME=tool LATEST_NAME=t.rpm LATEST_TAG=v2 VERIFY_SIGNATURE=required SIGNING_KEY=""
+    LATEST_JSON='{"assets":[{"name":"t.rpm","url":"u/f","size":9},{"name":"t.rpm.asc","url":"u/s","size":9}]}'
+    local rc=0
+    verify_gpg x 2>/dev/null || rc=$?
+    assert_eq "$rc" 4 "no key trusted: the immutable check decides"
+    SIGNING_KEY=0123456789ABCDEF0123456789ABCDEF01234567; rc=0
+    verify_gpg x 2>/dev/null || rc=$?
+    assert_eq "$rc" 1 "a trusted key that can't be checked blocks"
+}
+
+test_required_with_a_trusted_key_refuses_an_unsigned_immutable_release() {
+    skip_without_gpg
+    publish_key acme; signed_app tool 2.0.0 acme none required acme
+    api_set "repos/acme/tool/releases?per_page=100" \
+        "$(jq -c '.[0].immutable = true' "$MOCK_GH/api/repos_acme_tool_releases_per_page_100.json")"
+    run cli -y update tool
+    assert_failed
+    assert_contains "VERIFY_SIGNATURE=required — tool-2.0.0-1.x86_64.rpm was not installed."
+    assert_no_sudo
+}
+
+# "Install it anyway?" for a release that is no longer signed doesn't skip the immutability check
+test_unsigned_release_still_gets_the_immutability_question() {
+    skip_without_gpg
+    publish_key acme; signed_app tool 2.0.0 acme none auto acme
+    mkdir -p "$XDG_STATE_HOME/relup/verified"
+    printf "IMMUTABLE='yes'\nVERIFIED_BY='signature'\nTAG='v1.0.0'\n" > "$XDG_STATE_HOME/relup/verified/tool"
+    run cli update tool <<< $'y\ny\nn'                # proceed, install unsigned anyway, then no
+    assert_failed
+    assert_contains "has no signature."
+    assert_contains "Earlier releases of tool were immutable on GitHub"
+    assert_eq "$(rpm_version tool)" none "installed version"
+    assert_no_sudo
 }

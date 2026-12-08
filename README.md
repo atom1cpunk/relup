@@ -268,7 +268,7 @@ Once you trust a key, its fingerprint is saved in the program's config (`SIGNING
 - signed by that key: installed (`Signature OK`);
 - signed by that key and also by another one (common while a project changes keys): installed; one good signature by the trusted key is enough;
 - a bad signature, a signature by any other key only, or the trusted key has expired or was revoked: **not installed**. An old subkey of the trusted key that has expired doesn't matter as long as the signature was made with a valid one. If the project really changed its key (it will say so on its website), remove `SIGNING_KEY` from the config with `relup edit <id>` and `relup` asks about the new key;
-- no signature at all any more: `relup` warns and asks before installing, even with `-y`.
+- no signature at all any more: `relup` warns and asks before installing, even with `-y`. If you go ahead and the earlier releases were immutable but this one isn't, you are asked about that too.
 
 `relup` understands a signature of the file itself (`<file>.asc`, `<file>.sig`), a signature of a checksum file (`<file>.sha256.asc`, `SHA256SUMS.asc`/`.sig`), and a checksum list with the signature inside it ("clearsigned"). With a signed checksum file, the file's checksum must be in that list and match. A `.sig` file that isn't OpenPGP (minisign, which Tauri apps use, or cosign/sigstore) is ignored quietly, and `relup` goes on to the next signature it finds, if any; a signed checksum file that belongs to another file of the release (the `aarch64` build's, when you install the `x86_64` one) is skipped.
 
@@ -282,7 +282,7 @@ The add wizard, `relup update --dry-run` and `relup list` show whether a program
 
 If a program's earlier releases were immutable and the new one is not, `relup` warns and asks before installing, even with `-y`. The project may have changed how it publishes, or someone else may have published the release. Once you accept, you aren't asked again until the project publishes immutable releases again.
 
-`VERIFY_SIGNATURE` in a program's config sets the policy for signatures and immutable releases together: `auto` (as described), `required` (install only releases signed by the trusted key, or immutable ones, and never ask), or `skip` (check neither).
+`VERIFY_SIGNATURE` in a program's config sets the policy for signatures and immutable releases together: `auto` (as described), `required` (install only releases signed by the trusted key, and never ask; until you have trusted a key for the program, immutable releases are accepted too. Once a key is trusted, an unsigned release is refused even if it is immutable: a release published from a taken-over account can be immutable as well), or `skip` (check neither).
 
 This does not help if the project's GitHub account itself is taken over and a new release is published; a [signature](#signatures-openpgp) would. (GitHub also signs an *attestation* for immutable releases. Checking that signature needs the `gh` command-line tool or crypto tools most systems don't have, and it relies on GitHub just the same, so `relup` doesn't use it.)
 

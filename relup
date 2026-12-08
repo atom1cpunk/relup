@@ -1202,13 +1202,17 @@ signature_kind() {
 }
 
 # No signature relup can check for the chosen release. Returns 4 (go on) when none was ever pinned;
-# otherwise warns that the project used to sign, and asks (or refuses with VERIFY_SIGNATURE=required).
+# otherwise warns that the project used to sign, and asks (or refuses with VERIFY_SIGNATURE=required:
+# once a key is trusted, "required" means signed by it, immutable or not, since a release published
+# from a taken-over account can be immutable too). A yes also returns 4, so verify_release still
+# checks whether the release stopped being immutable.
 signature_missing() {
     [[ -z $SIGNING_KEY ]] && return 4
     warn "${NAME}'s releases have been signed with the key $(fmt_fpr "$SIGNING_KEY"), but ${LATEST_TAG} has no signature."
     warn "The project may have stopped signing, or someone else may have published this release. Check the project's website before going on."
     if [[ $VERIFY_SIGNATURE == required ]]; then err "VERIFY_SIGNATURE=required — ${LATEST_NAME} was not installed."; return 1; fi
-    confirm_strict "Install it anyway?" n   # -y never answers this
+    confirm_strict "Install it anyway?" n || return 1   # -y never answers this
+    return 4
 }
 
 signature_issuer() {  # signature_issuer <signature-file> -> the signing key's fingerprint (or long key id)
@@ -1368,7 +1372,9 @@ verify_gpg() {  # verify_gpg <downloaded-file>
     if ((${#cands[@]} == 0)); then signature_missing; return; fi
     if have_gpg && ! gpg_init; then err "Cannot create a temporary folder for gpg — not installed."; return 1; fi
     if ! have_gpg; then
-        if [[ -n $SIGNING_KEY || $VERIFY_SIGNATURE == required ]]; then
+        # with a trusted key, an unchecked signature is no better than none; without one, the release
+        # can still pass as immutable (verify_release decides, also for VERIFY_SIGNATURE=required)
+        if [[ -n $SIGNING_KEY ]]; then
             err "${LATEST_NAME} is signed, but gpg/gpgv isn't installed, so the signature can't be checked — not installed. (Fedora: sudo dnf install gnupg2)"
             return 1
         fi
@@ -1411,11 +1417,7 @@ verify_gpg() {  # verify_gpg <downloaded-file>
             if ((BACK_TO_MENU == 0)); then info "Cancelled — ${LATEST_NAME} was not installed."; fi
             return 1
         fi
-        if ((rc != 0)); then
-            if [[ $VERIFY_SIGNATURE == required ]]; then
-                err "No signing key is trusted for ${NAME} and VERIFY_SIGNATURE=required — not installed."
-                return 1
-            fi
+        if ((rc != 0)); then   # no key trusted: verify_release decides (immutable, or VERIFY_SIGNATURE=required refuses)
             warn "The signature was not checked. ${TOOL_NAME} will ask again next time; to stop that, set VERIFY_SIGNATURE='skip' in ${NAME}'s config."
             return 4
         fi
@@ -2795,7 +2797,7 @@ CONF
 VERIFY_CHECKSUM='auto'
 # Signature policy: auto (check OpenPGP signatures with the trusted key; ask before installing
 # when a project stops signing or stops publishing immutable releases), required (install only
-# releases that are signed by the trusted key or immutable), or skip
+# releases signed by the trusted key; until a key is trusted, immutable releases too), or skip
 VERIFY_SIGNATURE='auto'
 # Pre-releases (alpha, beta, rc): no = updates bring final releases only, yes = updates bring the
 # newest release, pre-release or final
