@@ -130,3 +130,18 @@ test_find_copies_matches_names_loosely() {
     assert_eq "$got" "Zen.AppImage zen-1.24b-linux.AppImage zen-x86_64.AppImage " "matches"
     assert_eq "$(find_copies ab)" "" "names under 3 letters are not searched"
 }
+
+# A PATH link into an application folder (/usr/local/bin/zen -> /opt/zen/zen) is part of that
+# installation: replacing that one file with a single-file program would break it. A note only.
+test_file_inside_an_application_folder_is_not_offered() {
+    one_tool
+    mkdir -p "$OPT/tool"
+    printf %s "$(fake_elf 1)" > "$OPT/tool/tool"; chmod +x "$OPT/tool/tool"; : > "$OPT/tool/libxul.so"
+    ln -s "$OPT/tool/tool" "$SYSBIN/tool"
+    run cli add acme/tool <<< $'1\ny\nn'                # latest, track, don't install
+    assert_status 0
+    assert_not_contains "Track that file"
+    assert_contains "Note: $SYSBIN/tool is part of the folder $OPT/tool (another installation); relup doesn't manage it."
+    assert_file_contains "$APPS/tool.conf" "#DEST_DIR="
+    assert_eq "$(cat "$OPT/tool/tool")" "$(fake_elf 1)" "left alone"
+}

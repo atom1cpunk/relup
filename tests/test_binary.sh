@@ -40,7 +40,7 @@ test_binary_script_is_accepted() {
 test_binary_refuses_non_program() {
     std_bin_app cli 1.2.0 $'PK\003\004 this is a zip'
     printf 'old\n' > "$BIN/cli"
-    run cli -y update cli
+    run cli update cli <<< y                      # replace the copy relup didn't install
     assert_failed
     assert_contains "doesn't look like a program"
     assert_eq "$(cat "$BIN/cli")" "old" "existing file untouched"
@@ -52,7 +52,16 @@ test_binary_existing_file_has_unknown_version() {
     fake_elf 0.1 > "$BIN/cli"
     run cli check
     assert_line '^1 +cli +unknown +1\.2\.0 .*update available$'
-    run cli -y update cli
+    run cli -y update cli                         # Q1: -y never replaces a copy relup didn't install
+    assert_failed
+    assert_contains "Replace $BIN/cli with 1.2.0? [y/N]"
+    assert_contains "cli: not replaced: $BIN/cli wasn't installed by relup and its version is unknown. Run 'relup update cli' once in a terminal to replace it."
+    assert_eq "$(cat "$BIN/cli")" "$(fake_elf 0.1)" "left alone"
+    run cli -y update --all                       # nor does "update --all"
+    assert_failed
+    assert_contains "Failed: cli"
+    assert_eq "$(cat "$BIN/cli")" "$(fake_elf 0.1)" "left alone"
+    run cli -y update cli <<< y                   # answered in a terminal: replaced, and from then on relup's own
     assert_status 0
     assert_file_contains "$STATE/cli" "VERSION='1.2.0'"
 }
@@ -179,4 +188,23 @@ test_copy_without_published_digests_stays_unknown() {
     run cli check
     assert_line '^1 +tool +unknown +1\.1\.0 .*update available$'
     assert_missing "$STATE/tool"
+}
+
+# A copy recognised by its checksum in the add wizard is recorded once the program is saved. Here it
+# is a pre-release while updates bring final releases only (.known then lacks pre-releases), so
+# without the record it would turn "unknown" and -y would replace it with the older final release.
+test_wizard_records_a_copy_recognised_by_checksum() {
+    local r=acme/tool
+    set_releases $r \
+        "$(mk_release v2.0.0-beta.1 --pre --date 2026-11-25 "$(mk_asset $r v2.0.0-beta.1 tool-2.0.0-beta.1.AppImage "$(fake_elf 2b)")")" \
+        "$(mk_release v1.0.0 --date 2026-01-01 "$(mk_asset $r v1.0.0 tool-1.0.0.AppImage "$(fake_elf 1)")")"
+    printf %s "$(fake_elf 2b)" > "$BIN/tool"
+    run cli add acme/tool <<< $'1\ny'                   # latest final release, track
+    assert_status 0
+    assert_contains "installed: 2.0.0-beta.1 (recognised from its checksum)"
+    assert_file_contains "$STATE/tool" "VERSION='2.0.0-beta.1'"
+    run cli -y update tool
+    assert_status 0
+    assert_contains "already up to date"
+    assert_eq "$(cat "$BIN/tool")" "$(fake_elf 2b)" "the newer pre-release is kept"
 }

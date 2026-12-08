@@ -122,8 +122,9 @@ OPTIONS
                           without downloading or installing
   -y, --yes               Answer yes to ordinary confirmation prompts
                           (uninstalling, replacing a config, installing an
-                          unverified download, and a release that is no longer
-                          immutable on GitHub always ask)
+                          unverified download, a release that is no longer
+                          signed or immutable, and replacing a file relup
+                          didn't install always ask)
   -h, --help              Show this help
   -V, --version           Show the version
 
@@ -905,8 +906,19 @@ get_installed_date() {  # date the package was installed or last upgraded, or "-
 declare -A ST_INSTALLED ST_LATEST ST_STATE ST_JSON ST_RELEASED ST_ON
 STATUS_FRESH=0
 
-# rpm versions often carry build metadata the release tag lacks (1.19.0+65 vs tag 1.19.0).
-version_norm() { local v=${1#v}; printf '%s' "${v%%+*}"; }
+# rpm versions often carry build metadata the release tag lacks (1.19.0+65 vs tag 1.19.0). A
+# pre-release marker is written "-" whichever way it came: rpm can't use "-" in a version and writes
+# 2.1.0~beta.1 for the tag's 2.1.0-beta.1 (also 2.1.0_rc1, 2.1.0.rc1, 2.1.0rc1). Without this, sort -V
+# ranks "~" below everything, so an rpm pre-release would never count as up to date.
+version_norm() {
+    local v=${1#v} lv
+    v=${v%%+*}
+    lv=${v,,}
+    if [[ $lv =~ ^([0-9]+(\.[0-9]+)*)[-._~]?(alpha|beta|rc|preview|pre|dev)(.*)$ ]]; then
+        v="${BASH_REMATCH[1]}-${BASH_REMATCH[3]}${BASH_REMATCH[4]}"   # only ever compared, so lower case is fine
+    fi
+    printf '%s' "$v"
+}
 
 # The same version is often written differently by a release tag and by rpm: 1.0 / 1.0.0, or
 # 1.2.3-1 (a packaging release number) / 1.2.3. Used only to decide "same version".
@@ -1771,13 +1783,30 @@ update_app() {
     fi
     info "${C_BLD}${NAME}${C_RST}: ${from} -> ${LATEST_VER}${LATEST_DATE:+  (released ${LATEST_DATE})}"
     if [[ $DRY_RUN -eq 1 ]]; then describe_plan "$installed"; return 0; fi
-    if [[ $SKIP_UPDATE_CONFIRM -eq 0 ]]; then
+    if [[ $installed == unknown ]]; then
+        rc=0; replace_unknown_ok "$id" "$question" || rc=$?
+        if ((rc == 1)); then return 1; elif ((rc == 2)); then return 0; fi
+    elif [[ $SKIP_UPDATE_CONFIRM -eq 0 ]]; then
         if ! confirm "$question" n; then
             if ((NO_INPUT)); then err "${id}: not updated (no answer to '${question}'; use -y to run unattended)."; return 1; fi
             info "Skipped ${id}."; return 0
         fi
     fi
     install_parsed "$id" "$installed"
+}
+
+# A file relup didn't install, whose version is unknown, is only replaced when you say so: -y and
+# "Proceed with all?" don't answer this (it may even be newer than any release). Once replaced, the
+# file is relup's own, so this is asked once per program. Returns 0 = replace it, 1 = not replaced
+# because nobody answered (an unattended run: counts as a failure), 2 = you said no.
+replace_unknown_ok() {  # replace_unknown_ok <id> <question>
+    confirm_strict "$2" n && return 0
+    if ((NO_INPUT)); then
+        err "${1}: not replaced: $("describe_target_${INSTALL}") wasn't installed by ${TOOL_NAME} and its version is unknown. Run '${TOOL_NAME} update ${1}' once in a terminal to replace it."
+        return 1
+    fi
+    if ((BACK_TO_MENU == 0)); then info "Skipped ${1}."; fi
+    return 2
 }
 
 # Downloads, verifies and installs the release chosen by parse_latest (the newest, or an older one
@@ -1812,8 +1841,9 @@ install_parsed() {  # install_parsed <id> <installed-version>
 
 # The add wizard's version choice is not what updates would bring (an older release, or a
 # pre-release): install that one. It gets the same checks as any install, made against that
-# release's own files. Returns 1 when it doesn't apply (it is the newest after all, or what is
-# installed is already as new), so the caller carries on as usual; 0 when it was handled.
+# release's own files. Returns 1 when it doesn't apply (it is the newest after all), so the caller
+# carries on as usual; 0 when it was handled (also when what is installed is already as new: then
+# nothing is installed, and certainly not the latest instead).
 install_chosen_release() {  # install_chosen_release <id> <release-json>; needs refresh_status <id>
     local id=$1 json=$2 installed newest_tag from question="Proceed?"
     [[ ${ST_STATE[$id]:-error} != error && -n $json ]] || return 1
@@ -1824,7 +1854,10 @@ install_chosen_release() {  # install_chosen_release <id> <release-json>; needs 
     installed=${ST_INSTALLED[$id]}
     if [[ $installed != none && $installed != unknown ]] && version_ge "$installed" "$LATEST_VER"; then
         info "${NAME} ${installed} is installed, which is the same as or newer than ${LATEST_VER} (the version you chose); ${TOOL_NAME} never installs an older version over a newer one."
-        return 1
+        if [[ ${ST_STATE[$id]} == "update available" ]]; then
+            info "The latest version, ${ST_LATEST[$id]}, is available; '${TOOL_NAME} update ${id}' installs it."
+        fi
+        return 0   # handled: nothing is installed (not the latest either; that is what you chose against)
     fi
     from=$installed
     if [[ $installed == none ]]; then from="not installed"; fi
@@ -1835,7 +1868,9 @@ install_chosen_release() {  # install_chosen_release <id> <release-json>; needs 
     info
     info "${C_BLD}${NAME}${C_RST}: ${from} -> ${LATEST_VER}${LATEST_DATE:+  (released ${LATEST_DATE})}"
     if [[ $DRY_RUN -eq 1 ]]; then describe_plan "$installed"; return 0; fi
-    if ! confirm "$question" n; then
+    if [[ $installed == unknown ]]; then
+        replace_unknown_ok "$id" "$question" || return 0
+    elif ! confirm "$question" n; then
         if ((NO_INPUT)); then err "${id}: not installed (no answer to '${question}')."; return 0; fi
         if ((BACK_TO_MENU)); then return 0; fi
         info "Skipped ${id}. '${TOOL_NAME} update ${id}' installs ${ST_LATEST[$id]} whenever you like."
@@ -2540,8 +2575,16 @@ home_path() { if [[ $1 == "$HOME"/* ]]; then printf '~/%s' "${1#"$HOME"/}"; else
 # BIN_NAME; returns 0 with W_TRACK_FOUND=1). Returns 1 when the user backs out.
 W_NOTES=(); W_LOOKED=""; W_TRACK_FOUND=0
 wizard_find_existing() {  # wizard_find_existing <id> <name> <json with .known[]>
-    local id=$1 name=$2 known=$3 row path real owner v vtxt dirs fp candidates=() others=()
+    local id=$1 name=$2 known=$3 row path real owner v vtxt dirs fp candidates=() others=() d top=$'\n'
     W_NOTES=(); W_TRACK_FOUND=0
+    # the folders searched, as real paths: only a file directly in one of them can be tracked. A file
+    # deeper down (/usr/local/bin/zen -> /opt/zen/zen) belongs to an application folder, and replacing
+    # it with a single-file program would break that application.
+    IFS=: read -r -a fp <<< "${FIND_PATH}:${FIND_DIRS}"
+    for d in "${fp[@]}"; do
+        [[ -n $d && -d $d ]] || continue
+        top+="$(readlink -f -- "$d" 2>/dev/null || printf '%s' "$d")"$'\n'
+    done
     if [[ $INSTALL == rpm ]]; then
         W_LOOKED="package ${PKG}"
         while IFS=$'\t' read -r path v; do
@@ -2563,6 +2606,8 @@ wizard_find_existing() {  # wizard_find_existing <id> <name> <json with .known[]
             W_NOTES+=("$(home_path "$path") belongs to the package ${owner} (installed with dnf).")
         elif [[ -d $real ]]; then
             W_NOTES+=("Found the folder $(home_path "$path"); ${TOOL_NAME} doesn't manage it.")
+        elif [[ $top != *$'\n'"${real%/*}"$'\n'* ]]; then
+            W_NOTES+=("$(home_path "$path") is part of the folder $(home_path "${real%/*}") (another installation); ${TOOL_NAME} doesn't manage it.")
         elif [[ $INSTALL == binary && ${real##*/} =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
             candidates+=("${path}"$'\t'"${real}")
         else
@@ -2682,7 +2727,7 @@ add_program() {  # add_program [url|owner/repo]
     fi
     local assumed="" rc=0
     if [[ $W_KIND == binary && $installed == unknown ]] && v=$(identify_by_checksum "$(binary_dest)" "$known_json"); then
-        installed=$v; how=" (recognised from its checksum)"
+        installed=$v; assumed=$v; how=" (recognised from its checksum)"   # recorded once the program is saved
     fi
     if [[ $W_KIND == binary && $installed == unknown ]]; then
         wizard_ask_installed_version "$prefix" "$regex" || rc=$?
@@ -2812,7 +2857,8 @@ CONF
     } > "$file"
     ok "Saved ${file}"
     STATUS_FRESH=0
-    # the version you named for a file already there is recorded only now that the program is tracked
+    # the version you named (or its checksum showed) for a file already there is recorded only now
+    # that the program is tracked
     if [[ -n $assumed ]]; then record_install "$(binary_dest)" "$assumed" "$(date -r "$(binary_dest)" +%F)"; fi
 
     refresh_status "$id"

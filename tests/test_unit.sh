@@ -14,6 +14,11 @@ test_version_compare() {
     assert_false version_ge unknown 1.0
     assert_false version_ge 1.0 none
     assert_false version_ge "?" 1.0
+    assert_true  version_ge 2.1.0~beta.1 2.1.0-beta.1    # rpm writes pre-releases with "~"
+    assert_true  version_ge 2.1.0~beta.2 2.1.0-beta.1
+    assert_false version_ge 2.1.0~beta.1 2.1.0-beta.2
+    assert_false version_ge 2.1.0~rc1 2.1.0             # a final release beats its own pre-release
+    assert_true  version_ge 2.1.0rc1 2.1.0-RC1
     # the same version written differently (0.3.1)
     assert_true  version_ge 1.0 1.0.0
     assert_true  version_ge 1.0.0 1

@@ -296,10 +296,11 @@ test_add_older_release_never_downgrades() {
     older_tool
     mkdir -p "$STATE"; printf %s "$(fake_elf 1.5)" > "$BIN/tool"
     printf "VERSION='1.5.0'\nFILE='%s'\n" "$BIN/tool" > "$STATE/tool"   # relup installed 1.5.0
-    run cli add acme/tool <<< $'2\n1\ny\nn'             # older than what is installed: the usual offer
-    assert_status 0
+    run cli -y add acme/tool <<< $'2\n1\ny'               # older than what is installed: nothing is installed,
+    assert_status 0                                       # not even the latest (-y answers "Proceed?")
     assert_contains "Tool 1.5.0 is installed, which is the same as or newer than 1.0.0 (the version you chose); relup never installs an older version over a newer one."
-    assert_contains "Tool: 1.5.0 -> 2.0.0"
+    assert_contains "The latest version, 2.0.0, is available; 'relup update tool' installs it."
+    assert_not_contains "Tool: 1.5.0 -> 2.0.0"
     assert_eq "$(cat "$BIN/tool")" "$(fake_elf 1.5)" "file left alone"
 }
 

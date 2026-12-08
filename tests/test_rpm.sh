@@ -246,3 +246,14 @@ test_remove_stop_tracking_keeps_program() {
     assert_eq "$(rpm_version tool)" 2.0.0 "still installed"
     assert_no_sudo
 }
+
+# rpm writes a pre-release as 2.1.0~beta.1 (it can't use "-"); the tag says 2.1.0-beta.1.
+test_rpm_pre_release_written_with_a_tilde_is_up_to_date() {
+    local r=acme/tool
+    set_releases $r "$(mk_release v2.1.0-beta.1 --pre "$(mk_asset $r v2.1.0-beta.1 tool-2.1.0-beta.1.x86_64.rpm "$(fake_rpm tool 2.1.0~beta.1)")")"
+    app_conf tool NAME=tool SOURCE=github REPO=$r TAG_PREFIX=v 'ASSET_REGEX=^tool-[0-9].*\.x86_64\.rpm$' INSTALL=rpm PKG=tool PRERELEASES=yes
+    rpm_installed tool 2.1.0~beta.1
+    run cli check
+    assert_status 0
+    assert_line '^1 +tool +2\.1\.0~beta\.1 +2\.1\.0-beta\.1 .*up to date$'
+}
