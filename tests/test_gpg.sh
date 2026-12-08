@@ -333,3 +333,69 @@ test_signature_by_two_keys_one_of_them_pinned() {
     assert_failed
     assert_contains "SIGNED WITH A DIFFERENT KEY"
 }
+
+# A way out of the key questions never installs the unchecked file, and leaves nothing behind.
+no_key_leftovers() {
+    no_gpg_leftovers
+    local left
+    left=$(find "$(keys_dir)" -mindepth 1 2>/dev/null)
+    [[ -z $left ]] || fail "files left in the keys folder:\n$left"
+}
+
+test_menu_back_at_trust_this_key_installs_nothing() {
+    skip_without_gpg
+    publish_key acme; signed_app tool 2.0.0 acme
+    run cli <<< $'2\n1\ny\nb\nq'                       # update tool, proceed, back at "Trust this key?"
+    assert_status 0
+    assert_contains "Trust this key for tool? [y/N, b = menu, q = quit]"
+    assert_eq "$(rpm_version tool)" none "installed version"
+    assert_not_contains "The signature was not checked"
+    assert_not_contains "Press Enter"
+    assert_file_lacks "$APPS/tool.conf" "SIGNING_KEY"
+    assert_no_sudo
+    no_key_leftovers
+}
+
+test_menu_quit_at_trust_this_key_leaves_nothing_behind() {
+    skip_without_gpg
+    publish_key acme; signed_app tool 2.0.0 acme
+    run cli <<< $'2\n1\ny\nq'
+    assert_status 0
+    assert_eq "$(rpm_version tool)" none "installed version"
+    no_key_leftovers
+}
+
+test_cancel_at_key_url_installs_nothing() {
+    skip_without_gpg
+    signed_app tool 2.0.0 acme                         # acme's key isn't on the keyserver
+    run cli update tool <<< $'y\nq'
+    assert_failed
+    assert_contains "Key URL (q to cancel): "
+    assert_contains "Cancelled — tool-2.0.0-1.x86_64.rpm was not installed."
+    assert_eq "$(rpm_version tool)" none "installed version"
+    assert_no_sudo
+    no_key_leftovers
+    run cli <<< $'2\n1\ny\nb\nq'                       # in the menu: b at "Key URL"
+    assert_contains "Key URL (b = menu, q = quit): "
+    assert_eq "$(rpm_version tool)" none "installed version"
+    assert_not_contains "Press Enter"
+    no_key_leftovers
+}
+
+test_wizard_back_at_trust_this_key_saves_nothing() {
+    skip_without_gpg
+    publish_key acme
+    local r=acme/tool content
+    content=$(fake_rpm tool 2.0.0)
+    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.rpm "$content")" \
+        "$(mk_asset $r v2.0.0 tool-2.0.0.rpm.asc "$(sign_text acme "$content")")")"
+    run cli <<< $'y\nacme/tool\ny\nb\nq'               # first program: add, track, back at "Trust this key?"
+    assert_status 0
+    assert_missing "$APPS/tool.conf"
+    assert_not_contains "Press Enter"
+    no_key_leftovers
+    run cli <<< $'y\nacme/tool\ny\nq'                  # quit there
+    assert_status 0
+    assert_missing "$APPS/tool.conf"
+    no_key_leftovers
+}

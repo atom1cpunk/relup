@@ -211,14 +211,14 @@ ask_number() {  # ask_number <prompt> <max> [default]: asks again until 1..max, 
         warn "Please enter a number from 1 to $2."
     done
 }
-ask_line() {  # ask_line <prompt>: a line of text; returns 1 on no input, q, or b in the menu (never exits)
+ask_line() {  # ask_line <prompt>: a line of text; returns 1 on no input, 2 on q (cancel) or b in the menu; q in the menu quits
     local hint="q to cancel"
     if ((IN_MENU)); then hint="b = menu, q = quit"; fi
     printf '%s (%s): ' "$1" "$hint" >&2
     if ! read -r ANSWER; then echo >&2; NO_INPUT=1; ANSWER=""; return 1; fi
     case ${ANSWER,,} in
-        q|quit) if ((IN_MENU)); then exit 0; fi; ANSWER=""; return 1 ;;
-        b|back) if ((IN_MENU)); then BACK_TO_MENU=1; ANSWER=""; return 1; fi ;;
+        q|quit) if ((IN_MENU)); then exit 0; fi; ANSWER=""; return 2 ;;
+        b|back) if ((IN_MENU)); then BACK_TO_MENU=1; ANSWER=""; return 2; fi ;;
     esac
     return 0
 }
@@ -1235,7 +1235,7 @@ ensure_key() {  # ensure_key [refresh] -> prints the key file
     f=$(key_file "$SIGNING_KEY")
     if [[ -s $f && ${1:-} != refresh ]]; then printf '%s' "$f"; return 0; fi
     mkdir -p -m 700 "$KEYS_DIR" 2>/dev/null || true
-    tmp="${f}.new"
+    tmp="${GPG_HOME:-$KEYS_DIR}/refetch-${SIGNING_KEY}.key"   # in gpg's temporary folder: removed even when interrupted
     if got=$(fetch_key "$SIGNING_KEY" "$tmp") && [[ ${got%%$'\t'*} == "$SIGNING_KEY" ]]; then
         store_key "$tmp" "$SIGNING_KEY" || true
     fi
@@ -1276,7 +1276,9 @@ gpgv_check() {  # gpgv_check <key-file> <signature> [signed-file] [out]
 }
 
 # Shows the key behind <signature> and asks whether to trust it. On yes, keeps the key and sets
-# SIGNING_KEY (the caller saves it in the config).
+# SIGNING_KEY (the caller saves it in the config). Returns 0 = trusted, 1 = not trusted (declined,
+# skipped or not found), 2 = the user backed out (b in the menu, q at "Key URL"): the job stops.
+# The downloaded key is kept in gpg's temporary folder, so it is removed whatever happens.
 trust_signing_key() {  # trust_signing_key <signature-file>
     local sig=$1 id details fpr uid tmp url=""
     id=$(signature_issuer "$sig") || id=""
@@ -1284,8 +1286,8 @@ trust_signing_key() {  # trust_signing_key <signature-file>
         warn "The signature file can't be read by this version of gpg (it may use a newer format)."
         return 1
     fi
-    mkdir -p -m 700 "$KEYS_DIR" 2>/dev/null || { warn "Cannot create ${KEYS_DIR}"; return 1; }
-    tmp="${KEYS_DIR}/.download-${id}"
+    [[ -n $GPG_HOME && -d $GPG_HOME ]] || return 1
+    tmp="${GPG_HOME}/download-${id}.key"
     progress "Looking up the signing key ${id} on the keyservers..."
     details=$(fetch_key "$id" "$tmp") || details=""
     progress_done
@@ -1293,7 +1295,7 @@ trust_signing_key() {  # trust_signing_key <signature-file>
         warn "The signing key (${id}) isn't on the public keyservers, or has no name attached there."
         info "  Projects usually publish their key on their website. Paste its address to use it,"
         info "  or press Enter to skip checking the signature."
-        ask_line "Key URL" || return 1
+        ask_line "Key URL" || return $?
         url=$ANSWER
         [[ -n $url ]] || return 1
         if [[ ! $url =~ ^https:// ]]; then warn "Only https:// addresses are accepted."; return 1; fi
@@ -1310,7 +1312,11 @@ trust_signing_key() {  # trust_signing_key <signature-file>
     info "  ${C_BLD}$(fmt_fpr "$fpr")${C_RST}"
     info "  Compare this fingerprint with the one on the project's own website (not on GitHub)."
     info "  If you trust it, ${TOOL_NAME} will only install releases signed with this key from now on."
-    if ! confirm_strict "Trust this key for ${NAME}?" n; then rm -f "$tmp"; return 1; fi
+    if ! confirm_strict "Trust this key for ${NAME}?" n; then
+        rm -f "$tmp"
+        if ((BACK_TO_MENU)); then return 2; fi
+        return 1
+    fi
     if ! store_key "$tmp" "$fpr"; then rm -f "$tmp"; warn "Could not save the key."; return 1; fi
     rm -f "$tmp"
     SIGNING_KEY=$fpr
@@ -1352,7 +1358,12 @@ verify_gpg() {  # verify_gpg <downloaded-file>
     [[ -n $data_url ]] && data="${dir}/signed-${data_url##*/}"
 
     if [[ -z $SIGNING_KEY ]]; then
-        if ! trust_signing_key "$sig"; then
+        rc=0; trust_signing_key "$sig" || rc=$?
+        if ((rc == 2)); then   # backed out: nothing is installed
+            if ((BACK_TO_MENU == 0)); then info "Cancelled — ${LATEST_NAME} was not installed."; fi
+            return 1
+        fi
+        if ((rc != 0)); then
             if [[ $VERIFY_SIGNATURE == required ]]; then
                 err "No signing key is trusted for ${NAME} and VERIFY_SIGNATURE=required — not installed."
                 return 1
@@ -2683,7 +2694,13 @@ add_program() {  # add_program [url|owner/repo]
         confirm_strict "Replace the existing ${id}.conf?" n || { info "Cancelled."; return 1; }
     fi
     # Releases are signed: show the key and ask whether to trust it, once, now.
-    if [[ -n $sig_found ]] && have_gpg; then wizard_trust_key "${sig_found#*$'\t'}" || true; fi
+    if [[ -n $sig_found ]] && have_gpg; then
+        rc=0; wizard_trust_key "${sig_found#*$'\t'}" || rc=$?
+        if ((rc == 2)); then   # b or q: nothing is saved
+            if ((BACK_TO_MENU == 0)); then info "Cancelled."; fi
+            return 1
+        fi
+    fi
 
     {
         cat <<CONF
@@ -2754,19 +2771,21 @@ CONF
 }
 
 W_SIGNING_KEY=""
+# Returns 0 = trusted, 1 = not trusted for now, 2 = the user backed out (the add stops).
+# The signature is downloaded into gpg's temporary folder, which cleanup removes even on q or Ctrl-C.
 wizard_trust_key() {  # wizard_trust_key <signature-url<TAB>...>: sets W_SIGNING_KEY when the key is trusted
-    local url=${1%%$'\t'*} dir sig
-    dir=$(mktemp -d "${TMPDIR:-/tmp}/${TOOL_NAME}-sig.XXXXXX") || return 1
-    gpg_init || { rm -rf "$dir"; return 1; }
-    sig="${dir}/${url##*/}"
-    if curl -fsSL --max-filesize 2097152 "$url" -o "$sig" 2>/dev/null && trust_signing_key "$sig"; then
-        W_SIGNING_KEY=$SIGNING_KEY
-    else
-        info "No key trusted for now; ${TOOL_NAME} will ask again when it installs ${NAME}."
+    local url=${1%%$'\t'*} sig rc=1
+    gpg_init || return 1
+    sig="${GPG_HOME}/signature-${url##*/}"
+    if curl -fsSL --max-filesize 2097152 "$url" -o "$sig" 2>/dev/null; then
+        rc=0; trust_signing_key "$sig" || rc=$?
     fi
-    rm -rf "$dir"
     gpg_cleanup
-    [[ -n $W_SIGNING_KEY ]]
+    case $rc in
+        0) W_SIGNING_KEY=$SIGNING_KEY ;;
+        2) return 2 ;;
+        *) info "No key trusted for now; ${TOOL_NAME} will ask again when it installs ${NAME}."; return 1 ;;
+    esac
 }
 
 first_run() {
