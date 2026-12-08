@@ -18,6 +18,7 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ### Fixed
 - `-y` (also with `update --all`) replaced a single file relup didn't install and couldn't put a version to, although it may be a newer build than any release. Replacing it is now always asked; unattended runs report the program as not updated and say to run `relup update <id>` once in a terminal.
+- File patterns made by the add wizard: `-64bit` in a file name was taken for a build number, so the pattern also matched the `-32bit` file; and for a pre-release tag whose file writes the marker differently (tag `v2.0.0-beta.1`, file `tool-2.0.0-beta1-…`) the marker was kept literally, so later releases were never found.
 - An rpm pre-release (rpm writes `2.1.0~beta.1` for the tag `2.1.0-beta.1`) never counted as up to date, and each update failed with "Nothing changed".
 - The download progress bar could leave stray characters at its end (`1 MB / 1 MB B`) when its last line was shorter than an earlier one.
 - A final release now counts as newer than its own pre-release (`2.1.0` > `2.1.0-beta.1`). `sort -V` ranked them the other way round, so a pre-release would have stayed "up to date" for good.

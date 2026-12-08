@@ -1979,10 +1979,19 @@ regex_escape() { printf '%s' "$1" | sed -E 's/[][\\.^$*+?(){}|]/\\&/g'; }
 PRE_FILE_RE='([-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)[0-9.]*)?'
 
 build_asset_regex() {  # build_asset_regex <asset-name> <version>
-    local name=$1 ver=$2 out="" head tail
-    local before_re='[0-9.]$' after_re='^([0-9]|\.[0-9])' build_re='^(-[0-9]+)([^0-9.]|\.[^0-9]|$)'
-    # a pre-release tag (v2.1.0-beta.1) whose file names carry only the numbers (tool-2.1.0)
-    if [[ -n $ver && $name != *"$ver"* && $ver =~ ^([0-9]+(\.[0-9]+)*) ]]; then ver=${BASH_REMATCH[1]}; fi
+    local name=$1 ver=$2 out="" head tail pre_tag=0
+    local before_re='[0-9.]$' after_re='^([0-9]|\.[0-9])'
+    # a build number is "-<digits>" followed by a separator and something that isn't a digit, or by
+    # the end (-1-x86_64, -1.x86_64.rpm); "-64bit" and "-2.5" are part of the name
+    local build_re='^(-[0-9]+)([-_.][^0-9]|$)'
+    # the pre-release marker after the numbers, as a file name writes it (-beta1, .rc2, -alpha)
+    local pre_re='^([-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)[0-9.]*)([-_.]|$)'
+    # a pre-release tag (v2.1.0-beta.1) whose file names write the marker differently (tool-2.1.0-beta1)
+    # or not at all (tool-2.1.0): match the numbers only, and drop the file's own marker below
+    if [[ -n $ver && $name != *"$ver"* && $ver =~ ^([0-9]+(\.[0-9]+)*) ]]; then
+        [[ $ver != "${BASH_REMATCH[1]}" ]] && pre_tag=1
+        ver=${BASH_REMATCH[1]}
+    fi
     if [[ -n $ver ]]; then
         while [[ $name == *"$ver"* ]]; do
             head=${name%%"$ver"*}
@@ -1991,6 +2000,11 @@ build_asset_regex() {  # build_asset_regex <asset-name> <version>
                 out+="$(regex_escape "${head}${ver}")"      # part of a longer number: keep it literal
             else
                 out+="$(regex_escape "$head")"'[0-9][0-9.]*'"$PRE_FILE_RE"
+                # PRE_FILE_RE above already matches any marker; a literal copy of this one would
+                # keep the pattern on this pre-release for good
+                if ((pre_tag)) && [[ ${tail,,} =~ $pre_re ]]; then
+                    tail=${tail:${#BASH_REMATCH[1]}}
+                fi
                 if [[ $tail =~ $build_re ]]; then
                     out+='(-[0-9]+)?'
                     tail=${tail#"${BASH_REMATCH[1]}"}

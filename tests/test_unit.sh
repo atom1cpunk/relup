@@ -130,6 +130,18 @@ test_build_asset_regex() {
     jq -en --arg re "$re" '"tool-0.3.0.AppImage" | test($re)' >/dev/null || fail "regex from a pre-release misses a final release"
     re=$(build_asset_regex tool-2.1.0-x86_64.AppImage 2.1.0-beta.1)    # tag has the marker, file doesn't
     jq -en --arg re "$re" '"tool-2.2.0-x86_64.AppImage" | test($re)' >/dev/null || fail "regex misses the next version: $re"
+    # "-64bit" is part of the name, not a build number: the pattern must not also match "-32bit"
+    re=$(build_asset_regex tool-1.0-64bit-linux 1.0)
+    jq -en --arg re "$re" '"tool-1.1-64bit-linux" | test($re)' >/dev/null || fail "regex misses the next 64bit version: $re"
+    jq -en --arg re "$re" '"tool-1.1-32bit-linux" | test($re) | not' >/dev/null || fail "64bit regex matches 32bit: $re"
+    # tag v2.0.0-beta.1, file -beta1: the file's own marker isn't kept literally (stuck on that beta)
+    re=$(build_asset_regex tool-2.0.0-beta1-x86_64.AppImage 2.0.0-beta.1)
+    assert_eq "$re" '^tool-[0-9][0-9.]*([-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)[0-9.]*)?-x86_64\.AppImage$' "marker dropped"
+    for f in tool-2.0.0-x86_64.AppImage tool-2.0.0-beta2-x86_64.AppImage tool-2.1.0-rc1-x86_64.AppImage; do
+        jq -en --arg re "$re" --arg f "$f" '$f | test($re)' >/dev/null || fail "regex misses $f"
+    done
+    # "-amd64" after a pre-release tag's version is not an "a" marker
+    assert_eq "$(build_asset_regex tool-2.0.0-amd64 2.0.0-beta.1)" '^tool-[0-9][0-9.]*([-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)[0-9.]*)?-amd64$' "amd64 kept"
     assert_eq "$(build_asset_regex tool-1.0-2.5.tar 1.0)" '^tool-[0-9][0-9.]*([-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)[0-9.]*)?-2\.5\.tar$' "not a build number"
 }
 
