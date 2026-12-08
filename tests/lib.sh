@@ -59,15 +59,24 @@ api_set() {  # api_set <api-path> <json> [etag]   (an ETag is made up when none 
 
 # mk_zip <out.zip> <name> <content> [<name> <content>]...: a zip made with Python's zipfile, so tests
 # can also make zips the zip command won't (names with "../", symlinks). <content> "@link:<target>"
-# makes a symlink entry.
+# makes a symlink entry. Entries are executable (rwxr-xr-x) unless the name starts with "r:" (rw-r--r--)
+# or "w:" (made on Windows: no Unix permissions at all); the prefix is not part of the name.
 mk_zip() {
     python3 -I - "$@" <<'PY'
 import sys, zipfile
 out, rest = sys.argv[1], sys.argv[2:]
 with zipfile.ZipFile(out, "w") as z:
     for name, content in zip(rest[0::2], rest[1::2]):
+        kind = name[:2] if name[:2] in ("r:", "w:") else ""
+        name = name[len(kind):]
         info = zipfile.ZipInfo(name)
-        if content.startswith("@link:"):
+        if kind == "w:":
+            info.create_system, info.external_attr = 0, 0x20
+            z.writestr(info, content.encode("latin-1"))
+        elif kind == "r:":
+            info.external_attr = (0o100644 << 16)
+            z.writestr(info, content.encode("latin-1"))
+        elif content.startswith("@link:"):
             info.external_attr = (0o120777 << 16)
             z.writestr(info, content[len("@link:"):])
         else:

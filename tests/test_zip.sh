@@ -47,8 +47,8 @@ test_zip_with_paths_and_links_writes_nothing_outside() {
     skip_without_unzip
     zip_app 2.0.0 "../../../../escaped.AppImage" "$(fake_elf evil)" "link.AppImage" "@link:/etc/passwd"
     run cli -y update tool
-    assert_failed                                       # "../" is skipped; the link is no regular file
-    assert_contains "link.AppImage in tool-2.0.0-linux-appimage-x86_64.zip is not a regular file"
+    assert_failed                                       # "../" is skipped; the zip lists the link as a link
+    assert_contains "tool-2.0.0-linux-appimage-x86_64.zip has no AppImage or program inside that relup can install."
     zip_app 2.0.1 "../../../../escaped.AppImage" "$(fake_elf 2.0.1)" "sub/Tool.AppImage" "$(fake_elf 2.0.1)"
     run cli -y update tool
     assert_status 0
@@ -58,7 +58,8 @@ test_zip_with_paths_and_links_writes_nothing_outside() {
     zip_app 2.0.2 "link.AppImage" "@link:/etc/passwd"
     run cli -y update tool
     assert_failed
-    assert_contains "link.AppImage in tool-2.0.2-linux-appimage-x86_64.zip is not a regular file; not installing it."
+    assert_contains "tool-2.0.2-linux-appimage-x86_64.zip has no AppImage or program inside that relup can install."
+    assert_missing "$BIN/link.AppImage"
 }
 
 test_zip_picks_this_machines_architecture() {
@@ -170,4 +171,24 @@ test_named_version_is_not_recorded_when_cancelled() {
     assert_contains "Cancelled."
     assert_missing "$STATE/tool"
     assert_missing "$APPS/tool.conf"
+}
+
+# A command-line tool zipped with its LICENSE and README: only the executable file is a program.
+test_zip_with_license_and_readme() {
+    skip_without_unzip
+    zip_app 2.0.0 "d/toolctl" "$(fake_elf 2.0.0)" "r:d/LICENSE" "MIT License" "r:d/README" "read me"
+    run cli -y update tool
+    assert_status 0
+    assert_contains "Unpacked toolctl from tool-2.0.0-linux-appimage-x86_64.zip."
+    assert_eq "$(cat "$BIN/toolctl")" "$(fake_elf 2.0.0)" "installed program"
+}
+
+# Made on Windows: no permissions to go by, but LICENSE and COPYING are known names.
+test_zip_without_permissions_skips_document_names() {
+    skip_without_unzip
+    zip_app 2.0.0 "w:toolctl" "$(fake_elf 2.0.0)" "w:LICENSE" "MIT License" "w:COPYING" "GPL"
+    run cli -y update tool
+    assert_status 0
+    assert_contains "Unpacked toolctl from"
+    assert_eq "$(cat "$BIN/toolctl")" "$(fake_elf 2.0.0)" "installed program"
 }

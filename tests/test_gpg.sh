@@ -492,6 +492,7 @@ test_required_accepts_an_immutable_release_when_no_key_is_trusted() {
 
 test_required_without_gpg() {
     load_relup
+    # shellcheck disable=SC2329  # replaces relup's own have_gpg, called by verify_gpg
     have_gpg() { return 1; }
     NAME=tool LATEST_NAME=t.rpm LATEST_TAG=v2 VERIFY_SIGNATURE=required SIGNING_KEY=""
     LATEST_JSON='{"assets":[{"name":"t.rpm","url":"u/f","size":9},{"name":"t.rpm.asc","url":"u/s","size":9}]}'

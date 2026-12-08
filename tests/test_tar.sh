@@ -212,3 +212,32 @@ test_progress_bar_clears_the_rest_of_the_line() {
     run draw_bar 1048576 1048576
     [[ $output == *$'1 MB / 1 MB\e[K' ]] || fail "no clear-to-end-of-line after the bar: $(printf %q "$output")"
 }
+
+# cargo-dist releases (uv, ruff, atuin): installer scripts next to the Linux archives. The scripts
+# (and a macOS build without an extension) must not hide the Linux archive.
+test_linux_archive_beside_installer_scripts() {
+    load_relup
+    W_RELEASE='{"assets":[
+        {"name":"uv-installer.sh","size":10,"url":"u/sh"},{"name":"uv-installer.ps1","size":10,"url":"u/ps1"},
+        {"name":"uv-x86_64-unknown-linux-gnu.tar.gz","size":10,"url":"u/linux"},
+        {"name":"uv-aarch64-apple-darwin.tar.gz","size":10,"url":"u/mac"},
+        {"name":"uv-x86_64-unknown-linux-gnu.tar.gz.sha256","size":10,"url":"u/sum"}]}'
+    assert_eq "$(asset_rows binary "" | cut -f1)" "uv-x86_64-unknown-linux-gnu.tar.gz" "only the Linux archive"
+    W_RELEASE='{"assets":[{"name":"tool-macos","size":10,"url":"u/mac"},
+        {"name":"tool-linux-x86_64.tar.gz","size":10,"url":"u/linux"}]}'
+    assert_eq "$(asset_rows binary "" | cut -f1)" "tool-linux-x86_64.tar.gz" "not hidden by a macOS build"
+    W_RELEASE='{"assets":[{"name":"tool-linux-x86_64","size":10,"url":"u/plain"},
+        {"name":"tool-linux-x86_64.tar.gz","size":10,"url":"u/linux"}]}'
+    assert_eq "$(asset_rows binary "" | cut -f1)" "tool-linux-x86_64" "a plain Linux program still wins"
+}
+
+# A hint about an archive relup can't unpack belongs to the add that found it, not the next one.
+test_archive_hint_does_not_carry_over_to_the_next_add() {
+    load_relup
+    local r=acme/other
+    set_releases $r "$(mk_release v1.0.0 "$(mk_asset $r v1.0.0 other-1.0.0.dmg "x")")"
+    W_ARCHIVE_HINT="The Linux build is packed in an archive (stale)."
+    output=$(add_program "https://github.com/acme/other/releases/tag/v1.0.0" 2>&1 </dev/null)
+    assert_contains "Nothing in v1.0.0"
+    assert_not_contains "stale"
+}

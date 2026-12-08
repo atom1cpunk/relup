@@ -629,15 +629,28 @@ host_arch_re() {
 
 # archive_entries <archive>: one line per entry, "<type><TAB><executable><TAB><size><TAB><name>".
 # <type> is f (regular file), d (folder) or o (link or anything else); <executable> is 1, 0 or ?
-# (a zip often carries no Unix permissions). Fails when the archive can't be read.
+# (a zip made on Windows carries no Unix permissions). Fails when the archive can't be read.
 archive_entries() {
     local arc=$1 perms og size date time name
     if is_zip_name "$arc"; then
-        local names=() n
+        local names=() modes=() n i=0 p
         mapfile -t names < <(unzip -Z1 "$arc" 2>/dev/null)
         ((${#names[@]})) || return 1
+        # "-rwxr-xr-x  3.0 unx  1234 bx defN 24-Jan-01 12:00 name", one line per entry in the same
+        # order as the names above (which are exact; here a name could be cut at spaces)
+        mapfile -t modes < <(unzip -Z "$arc" 2>/dev/null | awk 'NR > 2 { print $1 " " $3 }' | sed '$d')
+        ((${#modes[@]} == ${#names[@]})) || modes=()
         for n in "${names[@]}"; do
-            if [[ $n == */ ]]; then printf 'd\t?\t0\t%s\n' "$n"; else printf 'f\t?\t?\t%s\n' "$n"; fi
+            p=${modes[i]:-}; i=$((i + 1))
+            if [[ $p == *" unx" ]]; then   # Unix permissions: type and executable bit are known
+                case ${p:0:1} in   # "?": permissions without a file type (some zip tools): a file
+                    -|\?) if [[ ${p:3:1} == x || ${p:6:1} == x || ${p:9:1} == x ]]; then printf 'f\t1\t?\t%s\n' "$n"; else printf 'f\t0\t?\t%s\n' "$n"; fi ;;
+                    d) printf 'd\t0\t0\t%s\n' "$n" ;;
+                    *) printf 'o\t0\t0\t%s\n' "$n" ;;
+                esac
+            elif [[ $n == */ ]]; then printf 'd\t?\t0\t%s\n' "$n"
+            else printf 'f\t?\t?\t%s\n' "$n"
+            fi
         done
         return 0
     fi
@@ -676,6 +689,8 @@ archive_pick_entry() {
         if [[ $n =~ [][*?\\] || $n == -* || $base == -* || $n =~ [[:cntrl:]] ]]; then continue; fi
         # a name reaching outside the archive's folder ("../x", "/x"): hostile, never a candidate
         if [[ $n == /* || /$n/ == */../* ]]; then continue; fi
+        # documents that come with the program (LICENSE, README, ...), in zips without permissions too
+        if [[ ${lname%%.*} =~ ^(license|licence|copying|copyright|unlicense|readme|notice|changelog|changes|history|authors|contributors|credits|news|todo|install)([-_].*)?$ ]]; then continue; fi
         if [[ $lname == *.appimage ]]; then
             apps+=("$n")
         elif [[ $exe != 0 ]] && is_program_name "$lname" && [[ ! $lname =~ $FOREIGN_OS_RE ]]; then
@@ -2388,8 +2403,10 @@ asset_rows() {
         pool+=("$row")
         if is_linux_name "$lname"; then linux=1; fi
     done < <(all_assets)
-    # a Linux program packed in an archive, only when the release has no plain one to offer
-    if ((${#pool[@]} == 0 && ${#packed[@]})); then pool=("${packed[@]}"); linux=1; fi
+    # A Linux program packed in an archive, when the release has no plain file named for Linux. Plain
+    # files without a platform in their name (uv-installer.sh, a macOS build without an extension)
+    # would otherwise hide the Linux archive; with an archive in the pool only Linux names are kept.
+    if ((linux == 0 && ${#packed[@]})); then pool+=("${packed[@]}"); linux=1; fi
     for row in "${pool[@]}"; do
         lname=${row%%$'\t'*}; lname=${lname,,}
         if [[ $kind == binary ]]; then
@@ -2685,6 +2702,7 @@ tracking_configs() {  # tracking_configs <owner/repo> <tag-prefix> <file-name>
 
 add_program() {  # add_program [url|owner/repo]
     local input=${1:-} prefix version regex name id file pkg="" installed status target v how="" choice=""
+    W_ARCHIVE_HINT=""   # a hint from an earlier add in the same session must not show up here
     info "${C_BLD}Add a program${C_RST}   (source: GitHub)"
     if [[ -z $input ]]; then
         info "Enter a GitHub address, owner/repo, or the program's name to look it up."
