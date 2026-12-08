@@ -1544,7 +1544,8 @@ draw_bar() {  # draw_bar <bytes-so-far> <total-bytes>
     n=$(( pct * BAR_WIDTH / 100 ))
     printf -v filled '%*s' "$n" ''
     filled=${filled// /*}
-    printf '\r  [%-*s] %3d%%  %s / %s ' "$BAR_WIDTH" "$filled" "$pct" "$(fmt_size "$got")" "$(fmt_size "$total")" >&2
+    # \e[K clears what a longer earlier frame left behind ("1000 KB / 1 MB" then "1 MB / 1 MB")
+    printf '\r  [%-*s] %3d%%  %s / %s\e[K' "$BAR_WIDTH" "$filled" "$pct" "$(fmt_size "$got")" "$(fmt_size "$total")" >&2
 }
 
 download_file() {  # download_file <url> <dest> [expected-bytes]; draws a bar when run in a terminal
@@ -1607,7 +1608,7 @@ adopt_command_name() {  # adopt_command_name <id> <installed-version> <unpacked-
         info "The program inside is called '${name}', but ${dir}/${name} already exists; installing it as ${BIN_NAME}."
         return 0
     fi
-    info "The program inside is called '${name}'; installing it as ${dir}/${name} (config updated)."
+    info "The program inside is called '${name}', so it is installed as ${name} instead of ${BIN_NAME} (config updated)."
     set_conf_value "${APPS_DIR}/${id}.conf" BIN_NAME "$name"
     BIN_NAME=$name
 }
@@ -1699,7 +1700,11 @@ install_parsed() {  # install_parsed <id> <installed-version>
     cleanup
     if ((rc == 0)); then record_verified; fi
     case $rc in
-        0) ok "${id} is now at ${ST_INSTALLED[$id]} (installed $(get_installed_date))."
+        0) if [[ $INSTALL == binary ]]; then
+               ok "${id} ${ST_INSTALLED[$id]} installed to $(binary_dest) ($(get_installed_date))."
+           else
+               ok "${id} is now at ${ST_INSTALLED[$id]} (installed $(get_installed_date))."
+           fi
            if [[ $INSTALL == binary && $BIN_NAME == "$TOOL_NAME" ]]; then info "Restart ${TOOL_NAME} to run the new version."; fi ;;
         3) ok "${id} is already at ${ST_INSTALLED[$id]} (installed $(get_installed_date)); nothing to install." ;;
         *) err "${id}: not updated."; return 1 ;;
@@ -2552,6 +2557,8 @@ add_program() {  # add_program [url|owner/repo]
         target="  Package:     ${pkg}"
     else
         target="  Installs to: $(binary_dest)"
+        # the name of the program inside an archive is only known once it is downloaded
+        if is_archive_name "$W_ASSET"; then target+="   (or the name of the program inside the archive)"; fi
     fi
     local known_json
     known_json=$(jq -c --arg p "$prefix" --arg re "$regex" --argjson pre true "${MATCHING_RELEASES_JQ}"' | {known: [ .[] | {version, digest: .asset.digest} ]}' \

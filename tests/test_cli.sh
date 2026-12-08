@@ -255,7 +255,7 @@ test_add_older_release_installs_it_on_purpose() {
     assert_contains "Version:     1.0.0 (an older release; the latest is v2.0.0, which the next update offers)"
     assert_contains "Tool: not installed -> 1.0.0"
     assert_contains "Checksum OK"
-    assert_contains "tool is now at 1.0.0"
+    assert_contains "tool 1.0.0 installed to $BIN/tool ("
     assert_contains "The latest version, 2.0.0, is available; 'relup update tool' installs it."
     assert_not_contains "Are you sure?"
     assert_eq "$(cat "$BIN/tool")" "$(fake_elf 1)" "installed file"
@@ -333,7 +333,7 @@ test_add_pre_release_one_off() {
     assert_contains "Keep getting pre-releases for updates? [y/N]"
     assert_contains "Version:     2.1.0-beta.1 (pre-release; updates bring final releases only)"
     assert_contains "File:        tool-2.1.0-beta.1.AppImage"
-    assert_contains "tool is now at 2.1.0-beta.1"
+    assert_contains "tool 2.1.0-beta.1 installed to $BIN/tool ("
     assert_not_contains "is available"
     assert_file_contains "$APPS/tool.conf" "PRERELEASES='no'"
     run cli check

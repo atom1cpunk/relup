@@ -5,7 +5,7 @@ test_binary_install_records_state() {
     std_bin_app cli 1.2.0
     run cli -y update cli
     assert_status 0
-    assert_contains "cli is now at 1.2.0"
+    assert_contains "cli 1.2.0 installed to $BIN/cli ("
     assert_exists "$BIN/cli"
     [[ -x $BIN/cli ]] || fail "$BIN/cli is not executable"
     assert_eq "$(cat "$BIN/cli")" "$(fake_elf 1.2.0)" "installed file"

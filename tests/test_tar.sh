@@ -25,6 +25,8 @@ test_tar_gz_program_is_installed() {
     assert_status 0
     assert_contains "Checksum OK"
     assert_contains "Unpacked tool from tool-2.0.0-x86_64-linux.tar.gz."
+    assert_not_contains "The program inside is called"   # same name: nothing to rename,
+    assert_contains "tool 2.0.0 installed to $BIN/tool ("  # but the location is always shown
     assert_eq "$(cat "$BIN/tool")" "$(fake_elf 2.0.0)" "installed program"
     assert_file_contains "$STATE/tool" "VERSION='2.0.0'"
     [[ -z $(ls -A "$DL") ]] || fail "temporary files left behind: $(ls -A "$DL")"
@@ -149,7 +151,9 @@ test_add_ripgrep_installs_as_rg() {
     assert_contains "File:        $RG_DIR.tar.gz   (the program inside is unpacked when installing)"
     assert_not_contains "darwin"
     assert_contains "Unpacked rg from $RG_DIR.tar.gz."
-    assert_contains "The program inside is called 'rg'; installing it as $BIN/rg (config updated)."
+    assert_contains "The program inside is called 'rg', so it is installed as rg instead of ripgrep (config updated)."
+    assert_contains "ripgrep 14.1.1 installed to $BIN/rg ("
+    assert_contains "Installs to: $BIN/ripgrep   (or the name of the program inside the archive)"
     assert_eq "$(cat "$BIN/rg")" "$(fake_elf 14.1.1)" "installed program"
     assert_missing "$BIN/ripgrep"
     assert_file_contains "$APPS/ripgrep.conf" "BIN_NAME='rg'"
@@ -171,7 +175,7 @@ test_update_keeps_the_configured_name() {
     tar_app 2.0.0 tar.gz "x:d/other" "$(fake_elf 2.0.0)"
     run cli -y update tool
     assert_status 0
-    assert_contains "installing it as $BIN/other (config updated)"
+    assert_contains "so it is installed as other instead of tool (config updated)"
     local r=acme/tool a="$T/next.tar.gz"
     mk_tar "$a" "x:d/third" "$(fake_elf 2.0.1)"
     set_releases $r "$(mk_release v2.0.1 "$(mk_asset $r v2.0.1 tool-2.0.1-x86_64-linux.tar.gz "@$a")")"
@@ -180,4 +184,11 @@ test_update_keeps_the_configured_name() {
     assert_not_contains "The program inside is called"
     assert_eq "$(cat "$BIN/other")" "$(fake_elf 2.0.1)" "updated in place"
     assert_missing "$BIN/third"
+}
+
+# The bar is redrawn on one line; a shorter last frame must not leave the end of a longer one
+test_progress_bar_clears_the_rest_of_the_line() {
+    load_relup
+    run draw_bar 1048576 1048576
+    [[ $output == *$'1 MB / 1 MB\e[K' ]] || fail "no clear-to-end-of-line after the bar: $(printf %q "$output")"
 }

@@ -13,7 +13,11 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 - **Looking a program up by name.** Typing a name in the add wizard (`jellyfin`, or several words) now searches GitHub's repository names and also lists the repositories of the account with that exact name. Results are grouped by owner under headings that say whose repositories they are (user or organization, website), with verified organizations first and marked "✓ verified by GitHub" (green in a terminal). Before, a single word was taken as an account name only, so typing `zen` listed the repositories of a private user called `zen`, without saying whose they were.
 - **Repositories with several products.** Instead of picking a release to recognise the program's files, the wizard starts from the newest release and asks which product only when the tags show more than one (`auth-v…`, `photos-v…`).
 
+### Changed
+- After installing a single-file program, relup says where it went (`typst 0.15.1 installed to ~/.local/bin/typst (2026-12-07).`). Before, it only said so when a program from an archive was renamed, so installs looked different from one program to the next. For a program from an archive, the wizard's summary says the command may take the name of the program inside.
+
 ### Fixed
+- The download progress bar could leave stray characters at its end (`1 MB / 1 MB B`) when its last line was shorter than an earlier one.
 - A final release now counts as newer than its own pre-release (`2.1.0` > `2.1.0-beta.1`). `sort -V` ranked them the other way round, so a pre-release would have stayed "up to date" for good.
 - The add wizard copied a build number after the version into the file pattern (`KeePassXC-2.8.0-1-x86_64.AppImage` became `…-1-x86_64…`), so a later release without it (or with `-2`) was never found and the program stayed "up to date" for good. That part is now optional (`(-[0-9]+)?`). Found in the first live test of signature checks. Configs made before this keep their old pattern; run the wizard again or edit `ASSET_REGEX`.
 
