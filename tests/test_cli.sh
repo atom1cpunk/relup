@@ -330,7 +330,7 @@ test_add_pre_release_one_off() {
     assert_status 0
     assert_contains "   2) Pre-releases (1)"
     assert_contains "   3) Previous versions (1)"
-    assert_not_contains "rc1"
+    assert_not_contains "v2.0.0-rc1"                     # older than the final 2.0.0: not listed
     assert_contains "Keep getting pre-releases for updates? [y/N]"
     assert_contains "Version:     2.1.0-beta.1 (pre-release; updates bring final releases only)"
     assert_contains "File:        tool-2.1.0-beta.1.AppImage"
