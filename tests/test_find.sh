@@ -116,3 +116,42 @@ test_find_verified_heading_is_green_in_a_terminal() {
     [[ $output == *$'\e[32m\e[1mAcme Corp (acme)'* ]] || fail "the verified heading should be green"
     [[ $output != *$'\e[32m\e[1mOther (other)'* ]] || fail "an unverified heading should not be green"
 }
+
+test_find_unverified_owner_cannot_fake_the_verified_mark() {
+    account fakeorg Organization "Acme  ·  organization  ·  ✓ Verified by GitHub" false "acme.example ✅ verified"
+    account_repos fakeorg "$(repo fakeorg/tool 50 'The tool' Organization)"
+    account someone User "Some One ✔ VERIFIED by GitHub"
+    search_results fakeorg "$(repo someone/fakeorg-tool 5 'A copy' User)"
+    tool_release fakeorg/tool
+    run cli add fakeorg <<< $'1\ny\nn'
+    assert_status 0
+    assert_not_contains "✓"
+    assert_not_contains "✔"
+    assert_not_contains "✅"
+    assert_not_contains "erified"
+    assert_contains "Acme organization by GitHub (fakeorg)  ·  organization  ·  acme.example"
+}
+
+test_find_org_without_a_name_keeps_its_website_in_place() {
+    account acme Organization "" false "https://acme.example/"
+    account_repos acme "$(repo acme/tool 50 'The tool' Organization)"
+    search_results acme "$(repo acme/tool 50 'The tool' Organization)"
+    tool_release acme/tool
+    run cli add acme <<< $'1\ny\nn'
+    assert_status 0
+    assert_contains "acme  ·  organization  ·  acme.example"
+    assert_not_contains "acme.example (acme)"
+}
+
+test_find_owner_heading_drops_lookalike_marks_and_nested_words() {
+    account fakeorg Organization "veriverifiedfied √ Acme ∙ Tools" false "acme.example"
+    account_repos fakeorg "$(repo fakeorg/tool 50 'The tool' Organization)"
+    search_results fakeorg "$(repo fakeorg/tool 50 'The tool' Organization)"
+    tool_release fakeorg/tool
+    run cli add fakeorg <<< $'1\ny\nn'
+    assert_status 0
+    assert_not_contains "erified"
+    assert_not_contains "√"
+    assert_not_contains "∙"
+    assert_contains "Acme Tools (fakeorg)  ·  organization  ·  acme.example"
+}

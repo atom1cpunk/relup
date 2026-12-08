@@ -1608,6 +1608,20 @@ adopt_command_name() {  # adopt_command_name <id> <installed-version> <unpacked-
         info "The program inside is called '${name}', but ${dir}/${name} already exists; installing it as ${BIN_NAME}."
         return 0
     fi
+    # Never take the name of a command that exists elsewhere on PATH, or of a shell builtin: BIN_DIR
+    # usually comes first on PATH, so a release whose program is called 'sudo' or 'ls' would take over
+    # that command without the user ever starting the new program.
+    local p other="" paths=()
+    IFS=: read -r -a paths <<< "$FIND_PATH"
+    for p in "${paths[@]}"; do
+        [[ -n $p && $p != "$dir" ]] || continue
+        if [[ -e "${p}/${name}" || -L "${p}/${name}" ]]; then other="${p}/${name}"; break; fi
+    done
+    if [[ -z $other ]] && compgen -b -k | grep -qxF -- "$name"; then other="a shell command"; fi
+    if [[ -n $other ]]; then
+        info "The program inside is called '${name}', but that name is already ${other}; installing it as ${BIN_NAME}."
+        return 0
+    fi
     info "The program inside is called '${name}', so it is installed as ${name} instead of ${BIN_NAME} (config updated)."
     set_conf_value "${APPS_DIR}/${id}.conf" BIN_NAME "$name"
     BIN_NAME=$name
@@ -1921,11 +1935,26 @@ find_owner_heading() {
     if [[ $type == Organization ]]; then
         kind="organization"
         if org=$(gh_api "orgs/${login}" quiet404 2>/dev/null); then
-            IFS=$'\t' read -r verified name site < <(jq -r '[(.is_verified == true | tostring),
+            # one value per line (an empty name must not shift the website into its place)
+            local fields=()
+            mapfile -t fields < <(jq -r '(.is_verified == true | tostring),
                     ((.name // "") | gsub("\\p{Cc}"; "")),
-                    ((.blog // "") | gsub("\\p{Cc}"; "") | sub("^https?://"; "") | sub("/$"; ""))] | @tsv' <<< "$org") || true
+                    ((.blog // "") | gsub("\\p{Cc}"; "") | sub("^https?://"; "") | sub("/$"; ""))' <<< "$org") || true
+            verified=${fields[0]-false} name=${fields[1]-} site=${fields[2]-}
         fi
     fi
+    # The name and website are free text chosen by the account. Keep only letters, digits, spaces and
+    # a few harmless marks (a website also keeps / and :), so nothing can pass for the verified mark
+    # or the heading's separators (✓ √ ∙ · • | ...), and take out the word "verified" until none is
+    # left ("veriverifiedfied" would otherwise become "verified"). An unverified account can't
+    # write "✓ verified by GitHub" into its own heading.
+    local tamed=()   # one per line: tame turns every line break into a space
+    mapfile -t tamed < <(jq -rn --arg n "$name" --arg s "$site" '
+        def unverify: if test("verified"; "i") then gsub("verified"; ""; "i") | unverify else . end;
+        def tame(keep): gsub("[^\\p{L}\\p{Nd}\\s.\\-_&'"'"'()" + keep + "]"; "") | unverify
+                        | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
+        ($n | tame("")), ($s | tame("/:"))') || true
+    name=${tamed[0]-} site=${tamed[1]-}
     head="${login}"
     if [[ -n $name && $name != "$login" ]]; then head="${name} (${login})"; fi
     head+="  ·  ${kind}"

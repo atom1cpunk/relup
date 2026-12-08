@@ -171,6 +171,26 @@ test_add_keeps_name_when_command_exists() {
     assert_eq "$(cat "$BIN/ripgrep")" "$(fake_elf 14.1.1)" "installed program"
 }
 
+# A program called like a command elsewhere on PATH must not take it over (BIN_DIR comes first)
+test_add_does_not_take_a_command_name_from_path() {
+    tar_app 2.0.0 tar.gz "x:d/sudo" "$(fake_elf 2.0.0)"
+    printf 'real\n' > "$SYSBIN/sudo"
+    run cli -y update tool
+    assert_status 0
+    assert_contains "The program inside is called 'sudo', but that name is already $SYSBIN/sudo; installing it as tool."
+    assert_missing "$BIN/sudo"
+    assert_eq "$(cat "$BIN/tool")" "$(fake_elf 2.0.0)" "installed under its own name"
+    assert_file_contains "$APPS/tool.conf" "BIN_NAME='tool'"
+}
+
+test_add_does_not_take_a_shell_builtin_name() {
+    tar_app 2.0.0 tar.gz "x:d/cd" "$(fake_elf 2.0.0)"
+    run cli -y update tool
+    assert_status 0
+    assert_contains "The program inside is called 'cd', but that name is already a shell command; installing it as tool."
+    assert_missing "$BIN/cd"
+}
+
 test_update_keeps_the_configured_name() {
     tar_app 2.0.0 tar.gz "x:d/other" "$(fake_elf 2.0.0)"
     run cli -y update tool
