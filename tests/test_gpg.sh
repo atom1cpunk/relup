@@ -258,3 +258,78 @@ test_older_release_with_a_bad_signature_is_blocked() {
     assert_no_sudo
     no_gpg_leftovers
 }
+
+# Keys made in the past with gpg's --faked-system-time, so their expiry dates are long gone.
+#   oldsub: a key that never expires, with a spare signing subkey that expired in 2020
+#   gone:   a key that itself expired in 2020 (its signature was made while it was still valid)
+past_key() {  # past_key <oldsub|gone>: sets KEY_HOME and KEY_FPR like test_key
+    KEY_HOME="$TEST_TMP_ROOT/keys/$1"
+    if [[ ! -d $KEY_HOME ]]; then
+        mkdir -p "$KEY_HOME"; chmod 700 "$KEY_HOME"
+        local expiry=never
+        [[ $1 == gone ]] && expiry=2d
+        _tgpg --faked-system-time 20200101T000000 --quick-gen-key "$1 Release <release@$1.example>" ed25519 sign "$expiry" 2>/dev/null
+        test_key "$1"
+        if [[ $1 == oldsub ]]; then
+            _tgpg --faked-system-time 20200101T000000 --quick-add-key "$KEY_FPR" ed25519 sign 2d 2>/dev/null
+        fi
+    fi
+    test_key "$1"
+}
+
+test_expired_spare_subkey_does_not_block_a_good_signature() {
+    skip_without_gpg
+    past_key oldsub; publish_key oldsub
+    local r=acme/tool content
+    content=$(fake_rpm tool 2.0.0)
+    _tgpg --armor --detach-sign -u "$KEY_FPR!" -o "$T/sig" <(printf '%s' "$content") 2>/dev/null
+    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm "$content")" \
+        "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm.asc "$(cat "$T/sig")")")"
+    app_conf tool NAME=tool SOURCE=github REPO=$r TAG_PREFIX=v 'ASSET_REGEX=^tool-[0-9][0-9.]*-1\.x86_64\.rpm$' \
+        INSTALL=rpm PKG=tool SIGNING_KEY="$KEY_FPR"
+    run cli -y update tool
+    assert_status 0
+    assert_contains "Signature OK (OpenPGP key $(spaced "$KEY_FPR"))"
+    assert_eq "$(rpm_version tool)" 2.0.0 "installed version"
+}
+
+test_expired_signing_key_blocks_install() {
+    skip_without_gpg
+    past_key gone; publish_key gone
+    local r=acme/tool content
+    content=$(fake_rpm tool 2.0.0)
+    _tgpg --faked-system-time 20200101T120000 --armor --detach-sign -o "$T/sig" <(printf '%s' "$content") 2>/dev/null
+    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm "$content")" \
+        "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm.asc "$(cat "$T/sig")")")"
+    app_conf tool NAME=tool SOURCE=github REPO=$r TAG_PREFIX=v 'ASSET_REGEX=^tool-[0-9][0-9.]*-1\.x86_64\.rpm$' \
+        INSTALL=rpm PKG=tool SIGNING_KEY="$KEY_FPR"
+    run cli -y update tool
+    assert_failed
+    assert_contains "The key you trust for tool has expired or was revoked"
+    assert_no_sudo
+}
+
+# A project changing keys signs with both; relup has only the pinned one.
+test_signature_by_two_keys_one_of_them_pinned() {
+    skip_without_gpg
+    publish_key acme
+    local r=acme/tool content
+    content=$(fake_rpm tool 2.0.0)
+    { sign_text acme "$content" | gpg --dearmor; sign_text mallory "$content" | gpg --dearmor; } > "$T/both.sig"
+    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm "$content")" \
+        "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm.sig "@$T/both.sig")")"
+    test_key acme
+    app_conf tool NAME=tool SOURCE=github REPO=$r TAG_PREFIX=v 'ASSET_REGEX=^tool-[0-9][0-9.]*-1\.x86_64\.rpm$' \
+        INSTALL=rpm PKG=tool SIGNING_KEY="$KEY_FPR"
+    run cli -y update tool
+    assert_status 0
+    assert_contains "Signature OK (OpenPGP key $(spaced "$KEY_FPR"))"
+    assert_eq "$(rpm_version tool)" 2.0.0 "installed version"
+    # and the other way round: signed by mallory only (twice) is still refused
+    { sign_text mallory "$content" | gpg --dearmor; sign_text mallory "$content" | gpg --dearmor; } > "$T/both.sig"
+    set_releases $r "$(mk_release v2.1.0 "$(mk_asset $r v2.1.0 tool-2.1.0-1.x86_64.rpm "$(fake_rpm tool 2.1.0)")" \
+        "$(mk_asset $r v2.1.0 tool-2.1.0-1.x86_64.rpm.sig "@$T/both.sig")")"
+    run cli -y update tool
+    assert_failed
+    assert_contains "SIGNED WITH A DIFFERENT KEY"
+}

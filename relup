@@ -1247,17 +1247,32 @@ ensure_key() {  # ensure_key [refresh] -> prints the key file
 # that isn't the pinned one (or a subkey relup doesn't have yet), 3 = the key has expired or was
 # revoked, 1 = bad signature or unreadable. With <out>, writes the signed text (clearsigned files).
 gpgv_check() {  # gpgv_check <key-file> <signature> [signed-file] [out]
-    local key=$1 sig=$2 data=${3:-} out=${4:-} status primary args=()
+    local key=$1 sig=$2 data=${3:-} out=${4:-} status result args=()
     [[ -n $out ]] && args+=(--output "$out")
     args+=("$sig")
     [[ -n $data ]] && args+=("$data")
     status=$(GNUPGHOME=$GPG_HOME gpgv --status-fd 1 --keyring "$key" "${args[@]}" 2>/dev/null) || true
-    if grep -q '^\[GNUPG:\] NO_PUBKEY' <<< "$status"; then return 2; fi
-    if grep -qE '^\[GNUPG:\] (REVKEYSIG|EXPKEYSIG|KEYREVOKED|KEYEXPIRED)' <<< "$status"; then return 3; fi
-    grep -q '^\[GNUPG:\] GOODSIG' <<< "$status" || return 1
-    primary=$(awk '$2 == "VALIDSIG" { print toupper($NF) }' <<< "$status" | head -n1)
-    [[ $primary == "$SIGNING_KEY" ]] || return 2
-    return 0
+    # A file may carry several signatures (a project changing keys signs with both). Each one is judged
+    # on its own (gpgv starts each with NEWSIG): one good signature by the pinned key is enough, and a
+    # second one by a key relup doesn't have changes nothing. KEYEXPIRED/KEYREVOKED are not looked at:
+    # gpgv prints them for any expired subkey of the key, also one that didn't sign. Only
+    # EXPKEYSIG/REVKEYSIG say the signing key itself has expired or was revoked.
+    result=$(awk -v want="$SIGNING_KEY" '
+        function done() {
+            if (fpr == want && good) ok = 1
+            else if (fpr == want && old) expired = 1
+            else if (fpr != "" || nopub) other = 1
+            good = old = nopub = 0; fpr = ""
+        }
+        $1 != "[GNUPG:]" { next }
+        $2 == "NEWSIG" { if (seen) done(); seen = 1; next }
+        { seen = 1 }
+        $2 == "GOODSIG" { good = 1 }
+        $2 == "EXPKEYSIG" || $2 == "REVKEYSIG" { old = 1 }
+        $2 == "NO_PUBKEY" { nopub = 1 }
+        $2 == "VALIDSIG" { fpr = toupper($NF) }
+        END { if (seen) done(); if (ok) print 0; else if (expired) print 3; else if (other) print 2; else print 1 }' <<< "$status")
+    return "$result"
 }
 
 # Shows the key behind <signature> and asks whether to trust it. On yes, keeps the key and sets

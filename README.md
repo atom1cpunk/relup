@@ -266,7 +266,8 @@ This happens in the add wizard, or at the first install of a program you already
 Once you trust a key, its fingerprint is saved in the program's config (`SIGNING_KEY`), and every install checks the signature with `gpgv` against that key only:
 
 - signed by that key: installed (`Signature OK`);
-- a bad signature, or a signature by any other key: **not installed**. If the project really changed its key (it will say so on its website), remove `SIGNING_KEY` from the config with `relup edit <id>` and `relup` asks about the new key;
+- signed by that key and also by another one (common while a project changes keys): installed; one good signature by the trusted key is enough;
+- a bad signature, a signature by any other key only, or the trusted key has expired or was revoked: **not installed**. An old subkey of the trusted key that has expired doesn't matter as long as the signature was made with a valid one. If the project really changed its key (it will say so on its website), remove `SIGNING_KEY` from the config with `relup edit <id>` and `relup` asks about the new key;
 - no signature at all any more: `relup` warns and asks before installing, even with `-y`.
 
 `relup` understands a signature of the file itself (`<file>.asc`, `<file>.sig`), a signature of a checksum file (`<file>.sha256.asc`, `SHA256SUMS.asc`/`.sig`), and a checksum list with the signature inside it ("clearsigned"). With a signed checksum file, the file's checksum must be in that list and match.
