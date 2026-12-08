@@ -1153,27 +1153,62 @@ _gpg() {
 }
 gpg_cleanup() { if [[ -n $GPG_HOME ]]; then rm -rf "$GPG_HOME"; fi; GPG_HOME=""; }
 
-# Which file carries a signature for the chosen release file (LATEST_JSON / LATEST_NAME), best
-# first. Prints "mode<TAB>signature-url<TAB>signed-file-url", or nothing. Modes:
+# Which files may carry a signature for the chosen release file (LATEST_JSON / LATEST_NAME), best
+# first, one per line: "mode<TAB>signature-url<TAB>signed-file-url". verify_gpg tries them in this
+# order and uses the first that really is an OpenPGP signature. Modes:
 #   file   <file>.asc / .sig: a signature of the release file itself (KeePassXC, Mullvad)
 #   sums   a signature of a checksum file in the same release (Brave's <file>.sha256.asc)
 #   clear  a checksum list with the signature inside it ("clearsigned", e.g. SHA256SUMS.asc)
+# Left out: a checksum file that belongs to another file of the release (tool-aarch64.AppImage.sha256.asc
+# for tool-x86_64.AppImage: this file isn't listed in it), and a .sig with a certificate or bundle
+# beside it (cosign/sigstore, not OpenPGP).
 find_signature() {
     jq -r --arg n "$LATEST_NAME" '
         def sigext: test("\\.(asc|sig|gpg|sign)$");
         def base: sub("\\.(asc|sig|gpg|sign)$"; "");
         def sums: test("(?i)sha256|sha512|checksum|sums|\\.sha");
+        def owner: sub("(?i)\\.(sha256|sha512|sha256sum|sha512sum|sha1|sha|sum|digest)$"; "");
         [ .assets[]? | select(.size < 2097152) ] as $small
         | [ .assets[]?.name ] as $names
-        | [ $small[] | select(.name | sigext) ] as $sigs
+        | def mine: (owner) as $o | $o == . or $o == $n or (($names | index($o)) == null);
+        [ $small[] | select(.name | sigext)
+          | (.name | base) as $b | .name as $s
+          | select([$b + ".pem", $b + ".cert", $b + ".crt", $b + ".bundle", $s + ".pem", $s + ".cert", $s + ".bundle"]
+                   | any(.[]; . as $x | ($names | index($x)) != null) | not) ] as $sigs
         | ( [ $sigs[] | select((.name | base) == $n) | ["file", .url, ""] ]
           + [ $sigs[] | (.name | base) as $b | select($b != $n and ($b | startswith($n)) and ($b | sums))
               | . as $s | $small[] | select(.name == $b) | ["sums", $s.url, .url] ]
-          + [ $sigs[] | (.name | base) as $b | select(($b | startswith($n) | not) and ($b | sums))
+          + [ $sigs[] | (.name | base) as $b | select(($b | startswith($n) | not) and ($b | sums) and ($b | mine))
               | . as $s | $small[] | select(.name == $b) | ["sums", $s.url, .url] ]
-          + [ $sigs[] | (.name | base) as $b | select(($b | sums) and (($names | index($b)) == null))
+          + [ $sigs[] | (.name | base) as $b | select(($b | sums) and (($names | index($b)) == null) and ($b | mine))
               | ["clear", .url, ""] ] )
-        | first // empty | @tsv' <<< "$LATEST_JSON" 2>/dev/null || true
+        | .[] | @tsv' <<< "$LATEST_JSON" 2>/dev/null | awk '!seen[$0]++' || true
+}
+
+# signature_kind <file>: 0 = an OpenPGP signature gpg can read, 3 = OpenPGP, but this gpg can't read it
+# (a newer format), 1 = not OpenPGP at all (minisign, as Tauri apps use, or cosign): not relup's business.
+signature_kind() {
+    local f=$1 head
+    head=$(head -c 40 "$f" 2>/dev/null | tr -d '\0') || head=""
+    if _gpg --list-packets "$f" >/dev/null 2>&1; then
+        if _gpg --list-packets "$f" 2>/dev/null | grep -q ':signature packet:'; then return 0; fi
+        if [[ $head == '-----BEGIN PGP SIGNED MESSAGE-----'* ]]; then return 0; fi
+    fi
+    if [[ $head == '-----BEGIN PGP SIGNATURE-----'* || $head == '-----BEGIN PGP SIGNED MESSAGE-----'* ]]; then return 3; fi
+    case $(head -c 1 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n') in
+        88|89|c2) return 3 ;;   # a binary OpenPGP signature packet
+    esac
+    return 1
+}
+
+# No signature relup can check for the chosen release. Returns 4 (go on) when none was ever pinned;
+# otherwise warns that the project used to sign, and asks (or refuses with VERIFY_SIGNATURE=required).
+signature_missing() {
+    [[ -z $SIGNING_KEY ]] && return 4
+    warn "${NAME}'s releases have been signed with the key $(fmt_fpr "$SIGNING_KEY"), but ${LATEST_TAG} has no signature."
+    warn "The project may have stopped signing, or someone else may have published this release. Check the project's website before going on."
+    if [[ $VERIFY_SIGNATURE == required ]]; then err "VERIFY_SIGNATURE=required — ${LATEST_NAME} was not installed."; return 1; fi
+    confirm_strict "Install it anyway?" n   # -y never answers this
 }
 
 signature_issuer() {  # signature_issuer <signature-file> -> the signing key's fingerprint (or long key id)
@@ -1327,18 +1362,10 @@ trust_signing_key() {  # trust_signing_key <signature-file>
 # Returns 0 = good, 1 = don't install, 4 = there is no signature to check. Sets SIG_VERIFIED.
 SIG_VERIFIED=0
 verify_gpg() {  # verify_gpg <downloaded-file>
-    local file=$1 found mode sig_url data_url dir sig data="" signed="" key rc=0 want algo got conf
+    local file=$1 cands=() cand mode="" sig_url data_url dir sig="" data="" signed="" key rc=0 want algo got conf n=0 unreadable=0
     SIG_VERIFIED=0
-    found=$(find_signature)
-    if [[ -z $found ]]; then
-        [[ -z $SIGNING_KEY ]] && return 4
-        warn "${NAME}'s releases have been signed with the key $(fmt_fpr "$SIGNING_KEY"), but ${LATEST_TAG} has no signature."
-        warn "The project may have stopped signing, or someone else may have published this release. Check the project's website before going on."
-        if [[ $VERIFY_SIGNATURE == required ]]; then err "VERIFY_SIGNATURE=required — ${LATEST_NAME} was not installed."; return 1; fi
-        confirm_strict "Install it anyway?" n   # -y never answers this
-        return
-    fi
-    IFS=$'\t' read -r mode sig_url data_url <<< "$found"
+    mapfile -t cands < <(find_signature)
+    if ((${#cands[@]} == 0)); then signature_missing; return; fi
     if have_gpg && ! gpg_init; then err "Cannot create a temporary folder for gpg — not installed."; return 1; fi
     if ! have_gpg; then
         if [[ -n $SIGNING_KEY || $VERIFY_SIGNATURE == required ]]; then
@@ -1349,13 +1376,34 @@ verify_gpg() {  # verify_gpg <downloaded-file>
         return 4
     fi
     dir="${TMP_DIR}/signature"; mkdir -p "$dir"
-    sig="${dir}/${sig_url##*/}"
-    if ! curl -fsSL --max-filesize 2097152 "$sig_url" -o "$sig" 2>/dev/null \
-       || { [[ -n $data_url ]] && ! curl -fsSL --max-filesize 2097152 "$data_url" -o "${dir}/signed-${data_url##*/}" 2>/dev/null; }; then
-        err "Could not download the signature for ${LATEST_NAME} — not installed."
-        return 1
+    # the first candidate that really is an OpenPGP signature (a .sig may be minisign or cosign)
+    for cand in "${cands[@]}"; do
+        n=$((n + 1))
+        IFS=$'\t' read -r mode sig_url data_url <<< "$cand"
+        sig="${dir}/${n}-${sig_url##*/}"
+        if ! curl -fsSL --max-filesize 2097152 "$sig_url" -o "$sig" 2>/dev/null; then
+            err "Could not download the signature for ${LATEST_NAME} — not installed."
+            return 1
+        fi
+        rc=0; signature_kind "$sig" || rc=$?
+        if ((rc == 0)); then break; fi
+        if ((rc == 3)); then unreadable=1; fi
+        sig=""
+    done
+    rc=0
+    if [[ -z $sig ]]; then
+        if ((unreadable)); then
+            warn "${LATEST_NAME} has an OpenPGP signature this version of gpg can't read (it may use a newer format), so it was not checked."
+        fi
+        signature_missing; return
     fi
-    [[ -n $data_url ]] && data="${dir}/signed-${data_url##*/}"
+    if [[ -n $data_url ]]; then
+        data="${dir}/signed-${n}-${data_url##*/}"
+        if ! curl -fsSL --max-filesize 2097152 "$data_url" -o "$data" 2>/dev/null; then
+            err "Could not download the signature for ${LATEST_NAME} — not installed."
+            return 1
+        fi
+    fi
 
     if [[ -z $SIGNING_KEY ]]; then
         rc=0; trust_signing_key "$sig" || rc=$?
@@ -1420,7 +1468,7 @@ verify_gpg() {  # verify_gpg <downloaded-file>
 }
 
 describe_signature() {  # what verify_gpg would do for the chosen release (nothing is downloaded)
-    local found mode on="" tail=""
+    local found mode on="" tail="" kind=OpenPGP
     if [[ $VERIFY_SIGNATURE == skip ]]; then printf 'not checked (VERIFY_SIGNATURE=skip)'; return 0; fi
     found=$(find_signature)
     if [[ -z $found ]]; then
@@ -1432,13 +1480,16 @@ describe_signature() {  # what verify_gpg would do for the chosen release (nothi
         fi
         return 0
     fi
+    # a .sig file may also be minisign or cosign: only known once it is downloaded
+    if ! grep -qvE $'^[^\t]*\t[^\t]*\\.sign?\t' <<< "$found"; then kind="a .sig file (checked if it is OpenPGP)"; fi
+    found=${found%%$'\n'*}
     mode=${found%%$'\t'*}
     [[ $mode != file ]] && on=" (on the checksum file)"
     if ! have_gpg; then tail="; gpg isn't installed, so it can't be checked"; fi
     if [[ -n $SIGNING_KEY ]]; then
-        printf 'OpenPGP%s, must be signed by key %s%s' "$on" "$(fmt_fpr "$SIGNING_KEY")" "$tail"
+        printf '%s%s, must be signed by key %s%s' "$kind" "$on" "$(fmt_fpr "$SIGNING_KEY")" "$tail"
     else
-        printf "OpenPGP%s; you'll be shown the key and asked to trust it%s" "$on" "$tail"
+        printf "%s%s; you'll be shown the key and asked to trust it%s" "$kind" "$on" "$tail"
     fi
 }
 
@@ -2695,7 +2746,7 @@ add_program() {  # add_program [url|owner/repo]
     fi
     # Releases are signed: show the key and ask whether to trust it, once, now.
     if [[ -n $sig_found ]] && have_gpg; then
-        rc=0; wizard_trust_key "${sig_found#*$'\t'}" || rc=$?
+        rc=0; wizard_trust_key "$sig_found" || rc=$?
         if ((rc == 2)); then   # b or q: nothing is saved
             if ((BACK_TO_MENU == 0)); then info "Cancelled."; fi
             return 1
@@ -2773,14 +2824,22 @@ CONF
 W_SIGNING_KEY=""
 # Returns 0 = trusted, 1 = not trusted for now, 2 = the user backed out (the add stops).
 # The signature is downloaded into gpg's temporary folder, which cleanup removes even on q or Ctrl-C.
-wizard_trust_key() {  # wizard_trust_key <signature-url<TAB>...>: sets W_SIGNING_KEY when the key is trusted
-    local url=${1%%$'\t'*} sig rc=1
+wizard_trust_key() {  # wizard_trust_key <find_signature lines>: sets W_SIGNING_KEY when the key is trusted
+    local cands=() cand mode url data sig n=0 rc=1 kind found=0
     gpg_init || return 1
-    sig="${GPG_HOME}/signature-${url##*/}"
-    if curl -fsSL --max-filesize 2097152 "$url" -o "$sig" 2>/dev/null; then
-        rc=0; trust_signing_key "$sig" || rc=$?
-    fi
+    mapfile -t cands <<< "$1"
+    for cand in "${cands[@]}"; do   # the first that really is an OpenPGP signature
+        IFS=$'\t' read -r mode url data <<< "$cand"
+        [[ -n $url ]] || continue
+        n=$((n + 1)); sig="${GPG_HOME}/signature-${n}-${url##*/}"
+        curl -fsSL --max-filesize 2097152 "$url" -o "$sig" 2>/dev/null || continue
+        kind=0; signature_kind "$sig" || kind=$?
+        if ((kind == 0)); then found=1; break; fi
+        if ((kind == 3)); then warn "The signature file can't be read by this version of gpg (it may use a newer format)."; fi
+    done
+    if ((found)); then rc=0; trust_signing_key "$sig" || rc=$?; fi
     gpg_cleanup
+    ((found)) || return 1     # no OpenPGP signature after all (minisign, cosign): nothing to ask
     case $rc in
         0) W_SIGNING_KEY=$SIGNING_KEY ;;
         2) return 2 ;;

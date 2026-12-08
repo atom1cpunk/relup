@@ -217,9 +217,9 @@ test_find_signature_prefers_the_file_signature() {
         {"name":"t.rpm.sha256","url":"u/side","size":10},{"name":"t.rpm.sha256.asc","url":"u/sidesig","size":10},
         {"name":"t.rpm","url":"u/file","size":10},{"name":"t.rpm.sig","url":"u/filesig","size":10},
         {"name":"t.rpm.zsync.sig","url":"u/zsync","size":10}]}'
-    assert_eq "$(find_signature)" $'file\tu/filesig\t' "file signature"
+    assert_eq "$(find_signature)" $'file\tu/filesig\t\nsums\tu/sidesig\tu/side\nclear\tu/clear\t' "every candidate, best first"
     LATEST_JSON=$(jq -c '.assets |= map(select(.name != "t.rpm.sig"))' <<< "$LATEST_JSON")
-    assert_eq "$(find_signature)" $'sums\tu/sidesig\tu/side' "signed sidecar checksum"
+    assert_eq "$(find_signature | head -n1)" $'sums\tu/sidesig\tu/side' "signed sidecar checksum"
     LATEST_JSON=$(jq -c '.assets |= map(select(.name | startswith("t.rpm.sha256") | not))' <<< "$LATEST_JSON")
     assert_eq "$(find_signature)" $'clear\tu/clear\t' "clearsigned list"
     LATEST_JSON=$(jq -c '.assets |= map(select(.name != "SHA256SUMS.asc"))' <<< "$LATEST_JSON")
@@ -398,4 +398,81 @@ test_wizard_back_at_trust_this_key_saves_nothing() {
     assert_status 0
     assert_missing "$APPS/tool.conf"
     no_key_leftovers
+}
+
+test_find_signature_skips_other_files_and_sigstore() {
+    load_relup
+    LATEST_NAME=app-x86_64.AppImage
+    # another file's signed sidecar (with and without the sidecar itself), and cosign's checksums.txt.sig
+    LATEST_JSON='{"assets":[
+        {"name":"app-x86_64.AppImage","url":"u/file","size":10},
+        {"name":"app-aarch64.AppImage","url":"u/arm","size":10},
+        {"name":"app-aarch64.AppImage.sha256","url":"u/armsum","size":10},
+        {"name":"app-aarch64.AppImage.sha256.asc","url":"u/armsumsig","size":10},
+        {"name":"app-aarch64.AppImage.sha512.asc","url":"u/armclear","size":10},
+        {"name":"checksums.txt","url":"u/sums","size":10},
+        {"name":"checksums.txt.sig","url":"u/cosign","size":10},
+        {"name":"checksums.txt.pem","url":"u/cert","size":10}]}'
+    assert_eq "$(find_signature)" "" "nothing that is about this file"
+    # its own sidecar comes before the general list
+    LATEST_JSON=$(jq -c '.assets += [{"name":"app-x86_64.AppImage.sha256","url":"u/own","size":10},
+        {"name":"app-x86_64.AppImage.sha256.asc","url":"u/ownsig","size":10},
+        {"name":"SHA256SUMS","url":"u/list","size":10},{"name":"SHA256SUMS.asc","url":"u/listsig","size":10}]' <<< "$LATEST_JSON")
+    assert_eq "$(find_signature)" $'sums\tu/ownsig\tu/own\nsums\tu/listsig\tu/list' "own sidecar first"
+}
+
+# Tauri apps sign with minisign (<file>.sig): not OpenPGP, so nothing to check and nothing to warn about.
+minisign_app() {  # minisign_app [extra asset json...]
+    local r=acme/tool content
+    content=$(fake_rpm tool 2.0.0)
+    set_releases $r "$(mk_release v2.0.0 --immutable "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm "$content")" \
+        "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm.sig "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkK")" "$@")"
+    app_conf tool NAME=tool SOURCE=github REPO=$r TAG_PREFIX=v 'ASSET_REGEX=^tool-[0-9][0-9.]*-1\.x86_64\.rpm$' INSTALL=rpm PKG=tool
+}
+
+test_minisign_signature_is_ignored_quietly() {
+    skip_without_gpg
+    minisign_app
+    run cli -y update tool
+    assert_status 0
+    assert_not_contains "can't be read"
+    assert_not_contains "Trust this key"
+    assert_not_contains "Signature OK"
+    assert_eq "$(rpm_version tool)" 2.0.0 "installed version"
+    # VERIFY_SIGNATURE=required: no OpenPGP signature, but the release is immutable, so it is installed
+    rpm_installed tool 1.0.0
+    printf "VERIFY_SIGNATURE='required'\n" >> "$APPS/tool.conf"
+    run cli -y update tool
+    assert_status 0
+    assert_contains "Immutable release"
+    assert_eq "$(rpm_version tool)" 2.0.0 "installed version"
+    rpm_installed tool 1.0.0
+    run cli -n update tool
+    assert_contains "Signature: a .sig file (checked if it is OpenPGP)"
+}
+
+test_minisign_file_signature_falls_through_to_a_signed_list() {
+    skip_without_gpg
+    publish_key acme
+    local content hash
+    content=$(fake_rpm tool 2.0.0); hash=$(sha_of "$content")
+    minisign_app "$(mk_asset acme/tool v2.0.0 SHA256SUMS.asc "$(sign_text acme "$hash  tool-2.0.0-1.x86_64.rpm" --clear)")"
+    printf "SIGNING_KEY='%s'\n" "$KEY_FPR" >> "$APPS/tool.conf"
+    run cli -y update tool
+    assert_status 0
+    assert_contains "Signature OK (OpenPGP key $(spaced "$KEY_FPR"), on the checksum file)"
+    no_gpg_leftovers
+}
+
+test_wizard_ignores_a_minisign_signature() {
+    skip_without_gpg
+    minisign_app
+    rm -f "$APPS/tool.conf"
+    run cli add acme/tool <<< $'1\ny\nn'          # this machine's build, track, don't install
+    assert_status 0
+    assert_not_contains "Trust this key"
+    assert_not_contains "No key trusted"
+    assert_not_contains "can't be read"
+    assert_exists "$APPS/tool.conf"
+    no_gpg_leftovers
 }
