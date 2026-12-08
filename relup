@@ -43,6 +43,7 @@ ASSUME_YES=0            # -y: answer yes to ordinary prompts
 NO_INPUT=0              # set when a question found no input to read (unattended run)
 SKIP_UPDATE_CONFIRM=0   # set during "update all" after the batch was confirmed once
 TMP_DIR=""
+RUN_TMP=""              # this run's folder for small temporary files (made in main, removed by cleanup)
 
 # ---------- output helpers ----------
 if [[ -t 1 ]]; then
@@ -162,15 +163,24 @@ EOF
 IN_MENU=0
 BACK_TO_MENU=0
 ANSWER=""
-ask() {  # ask <prompt> [default]  -> sets ANSWER; Ctrl-D exits cleanly
+ask() {  # ask <prompt> [default]  -> sets ANSWER; fails on no input (Ctrl-D, or nothing on stdin)
     local prompt=$1 default=${2:-}
     if [[ -n $default ]]; then
         printf '%s [%s]: ' "$prompt" "$default" >&2
     else
         printf '%s: ' "$prompt" >&2
     fi
-    read -r ANSWER || { echo >&2; exit 0; }
+    # No input means "no answer", like _confirm: the caller backs out and the command fails. Exiting
+    # here would end the job halfway and still report success.
+    read -r ANSWER || { echo >&2; NO_INPUT=1; ANSWER=""; return 1; }
     ANSWER=${ANSWER:-$default}
+}
+
+# A number typed at a numbered question, made safe for arithmetic: digits only, at most 9 of them,
+# and read as decimal ("010" is 10, not octal 8; "08" is no error).
+number_answer() {
+    [[ $ANSWER =~ ^[0-9]{1,9}$ ]] || return 1
+    ANSWER=$((10#$ANSWER))
 }
 
 _confirm() {  # _confirm <message> <default y|n>
@@ -196,8 +206,10 @@ _confirm() {  # _confirm <message> <default y|n>
     [[ $reply =~ ^[Yy] ]]
 }
 
-ask_choice() {  # ask_choice <prompt> [default]: returns 1 when the user backs out (q, or b in the menu)
-    if ((IN_MENU)); then ask "$1 (b = menu, q = quit)" "${2:-}"; else ask "$1 (q to cancel)" "${2:-}"; fi
+ask_choice() {  # ask_choice <prompt> [default]: returns 1 when the user backs out (q, b in the menu, no input)
+    local hint="q to cancel"
+    if ((IN_MENU)); then hint="b = menu, q = quit"; fi
+    if ! ask "$1 (${hint})" "${2:-}"; then warn "No answer (no input); cancelled."; return 1; fi
     case ${ANSWER,,} in
         q|quit) if ((IN_MENU)); then exit 0; fi; info "Cancelled."; return 1 ;;
         b|back) if ((IN_MENU)); then BACK_TO_MENU=1; return 1; fi ;;
@@ -208,7 +220,7 @@ ask_choice() {  # ask_choice <prompt> [default]: returns 1 when the user backs o
 ask_number() {  # ask_number <prompt> <max> [default]: asks again until 1..max, or the user backs out
     while true; do
         ask_choice "$1" "${3:-}" || return 1
-        if [[ $ANSWER =~ ^[0-9]+$ ]] && ((ANSWER >= 1 && ANSWER <= $2)); then return 0; fi
+        if number_answer && ((ANSWER >= 1 && ANSWER <= $2)); then return 0; fi
         warn "Please enter a number from 1 to $2."
     done
 }
@@ -247,7 +259,12 @@ cleanup() {
     if declare -F gpg_cleanup >/dev/null; then gpg_cleanup; fi
     return 0
 }
-trap cleanup EXIT
+on_exit() {   # also on q, Ctrl-C or an error: nothing of this run stays behind
+    cleanup
+    if [[ -n $RUN_TMP ]]; then rm -rf "$RUN_TMP"; RUN_TMP=""; fi
+    return 0
+}
+trap on_exit EXIT
 
 # The explanation and built-in default of each setting, as written into settings.conf.
 # Keep the defaults here in step with the ones at the top of this script.
@@ -441,7 +458,11 @@ gh_api() {  # gh_api <path> [quiet404] -> prints the JSON body; "quiet404": a 40
             if [[ -n $etag ]]; then cached=1; cond=(-H "If-None-Match: ${etag}"); fi
         fi
     fi
-    hdrf=$(mktemp "${TMPDIR:-/tmp}/${TOOL_NAME}-hdr.XXXXXX") || hdrf=/dev/null
+    if [[ -n $RUN_TMP && -d $RUN_TMP ]]; then
+        hdrf=$(mktemp "${RUN_TMP}/hdr.XXXXXX") || hdrf=/dev/null
+    else
+        hdrf=$(mktemp "${TMPDIR:-/tmp}/${TOOL_NAME}-hdr.XXXXXX") || hdrf=/dev/null
+    fi
     out=$(curl -sSL "${auth[@]}" "${cond[@]}" -D "$hdrf" -H 'Accept: application/vnd.github+json' \
                -w $'\n%{http_code}' "https://api.github.com/${path}" <<< "Authorization: Bearer ${API_TOKEN}") || {
         if [[ $hdrf != /dev/null ]]; then rm -f "$hdrf"; fi
@@ -876,8 +897,12 @@ installed_date_rpm() {
 remote_package_name_rpm() {  # remote_package_name_rpm <url>
     local url=$1 tmp name n
     command -v rpm >/dev/null || return 1
-    mkdir -p "$DOWNLOAD_DIR"
-    tmp=$(mktemp -p "$DOWNLOAD_DIR" "${TOOL_NAME}-header.XXXXXX") || return 1
+    if [[ -n $RUN_TMP && -d $RUN_TMP ]]; then
+        tmp=$(mktemp -p "$RUN_TMP" header.XXXXXX) || return 1
+    else
+        mkdir -p "$DOWNLOAD_DIR"
+        tmp=$(mktemp -p "$DOWNLOAD_DIR" "${TOOL_NAME}-header.XXXXXX") || return 1
+    fi
     for n in 524288 4194304; do
         if curl -fsSL -r "0-$((n - 1))" --max-filesize $((n * 2)) "$url" -o "$tmp" 2>/dev/null; then
             name=$(rpm -qp --nosignature --nodigest --qf '%{NAME}' "$tmp" 2>/dev/null) || name=""
@@ -2063,6 +2088,8 @@ parse_repo_input() {  # sets W_REPO / W_TAG, or W_USER when only words were give
 # organization, and for an organization GitHub has verified, a green "verified" mark and its
 # website. Verified groups come first. Numbers run on across the groups.
 FIND_GROUPS=6; FIND_PER_GROUP=3; FIND_PER_ACCOUNT=10
+LOGIN_RE='^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'                    # a GitHub account name
+REPO_RE='^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'         # owner/repo
 find_rule() {  # a line as wide as the wrapped text (60 when not in a terminal)
     local w line
     w=$(wrap_width 1) || w=60
@@ -2114,6 +2141,7 @@ wizard_find_repo() {  # wizard_find_repo <words>: sets W_REPO
     if [[ -n $word ]] && acct_json=$(gh_api "users/${word}" quiet404); then
         IFS=$'\t' read -r acct acct_type acct_name < <(jq -r '[(.login // ""), (.type // ""),
                 ((.name // "") | gsub("\\p{Cc}"; ""))] | @tsv' <<< "$acct_json") || acct=""
+        [[ $acct =~ $LOGIN_RE ]] || acct=""   # GitHub's answer is data: only a real account name goes into a path
         if [[ -n $acct ]]; then acct_repos=$(gh_api "users/${acct}/repos?per_page=100&sort=pushed") || acct_repos="[]"; fi
     fi
     q=${terms// /+}
@@ -2134,6 +2162,7 @@ wizard_find_repo() {  # wizard_find_repo <words>: sets W_REPO
     progress "Checking who publishes them..."
     for o in "${owners[@]}"; do
         IFS=$'\t' read -r g line heading <<< "$o"
+        [[ $g =~ $LOGIN_RE ]] || continue
         IFS=$'\t' read -r verified heading < <(find_owner_heading "$g" "$line" "$heading")
         groups+=("${verified}"$'\t'"${g}"$'\t'"${heading}")
     done
@@ -2153,11 +2182,14 @@ wizard_find_repo() {  # wizard_find_repo <words>: sets W_REPO
               else [ ($s.items // [])[] | select(.owner.login == $o) ] | .[:$ns] end )[]
             | [(.full_name | clean), ((.stargazers_count // 0) | tostring),
                ((.description // "") | clean | .[0:50])] | @tsv')
-        ((${#rows[@]})) || continue
+        local valid=()   # only real owner/repo names: they go into API paths and the config
+        for row in "${rows[@]}"; do [[ ${row%%$'\t'*} =~ $REPO_RE ]] && valid+=("$row"); done
+        ((${#valid[@]})) || continue
         if [[ $verified == true ]]; then _say 1 "${C_GRN}${C_BLD}" "$heading"; else _say 1 "$C_BLD" "$heading"; fi
         printf '%s\n' "$rule"
-        for row in "${rows[@]}"; do
+        for row in "${valid[@]}"; do
             IFS=$'\t' read -r full stars desc <<< "$row"
+            [[ $stars =~ ^[0-9]{1,9}$ ]] || stars="?"
             i=$((i + 1)); repos+=("$full")
             printf '  %2d) %-36s ★%-6s %s\n' "$i" "$full" "$stars" "$desc"
         done
@@ -2166,9 +2198,9 @@ wizard_find_repo() {  # wizard_find_repo <words>: sets W_REPO
     ((i)) || { err "Nothing found on GitHub for \"${terms}\". Enter the owner/repo or the GitHub address instead."; return 1; }
     while true; do
         ask_choice "Repository number, or owner/repo" || return 1
-        if [[ $ANSWER =~ ^[0-9]+$ ]] && ((ANSWER >= 1 && ANSWER <= i)); then
+        if [[ $ANSWER =~ ^[0-9]+$ ]] && number_answer && ((ANSWER >= 1 && ANSWER <= i)); then
             W_REPO=${repos[ANSWER-1]}; return 0
-        elif [[ $ANSWER =~ ^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$ ]]; then
+        elif [[ $ANSWER =~ $REPO_RE ]]; then
             W_REPO=$ANSWER; return 0
         elif [[ -n $acct && $ANSWER =~ ^[A-Za-z0-9._-]+$ && ! $ANSWER =~ ^[0-9]+$ ]]; then
             W_REPO="${acct}/${ANSWER}"; return 0
@@ -2290,8 +2322,9 @@ wizard_pick_from_list() {
     if ((back)); then info "   0) ${zero_label}"; fi
     while true; do
         ask_choice "Release number" "$default" || return 1
-        if ((back)) && [[ $ANSWER == 0 ]]; then return 2; fi
-        if [[ $ANSWER =~ ^[0-9]+$ ]] && ((ANSWER >= 1 && ANSWER <= i)); then break; fi
+        number_answer || ANSWER=-1
+        if ((back)) && ((ANSWER == 0)); then return 2; fi
+        if ((ANSWER >= 1 && ANSWER <= i)); then break; fi
         warn "Please enter a number from $((1 - back)) to ${i}."
     done
     IFS=$'\t' read -r t d <<< "${rows[ANSWER-1]}"
@@ -2358,7 +2391,7 @@ wizard_pick_version() {  # wizard_pick_version <tag-prefix> <regex>
 }
 
 W_RELEASES="[]"
-W_KIND="rpm"; W_ASSET=""; W_ASSET_URL=""; W_ASSET_SIZE=0
+W_KIND="rpm"; W_ASSET=""; W_ASSET_URL=""
 
 # Used to sort a release's files into "installable by relup" and the rest (matched against lowercase names)
 ANY_ARCH_RE='x86[_-]64|amd64|x64|aarch64|arm[_-]?64|armv[0-9]|armhf|i[3-6]86|riscv|ppc64|s390x'
@@ -2421,7 +2454,7 @@ asset_rows() {
     done
 }
 
-wizard_pick_asset() {  # sets W_KIND, W_ASSET, W_ASSET_URL, W_ASSET_SIZE
+wizard_pick_asset() {  # sets W_KIND, W_ASSET, W_ASSET_URL
     local n_rpm n_bin n_arch host_label host_re other_label other_re re="" rows=() row name size url i=0
     n_rpm=$(asset_rows rpm "" | grep -c . || true)
     n_bin=$(asset_rows binary "" | grep -c . || true)
@@ -2480,7 +2513,7 @@ wizard_pick_asset() {  # sets W_KIND, W_ASSET, W_ASSET_URL, W_ASSET_SIZE
         ask_number "File number" "$i" 1 || return 1
         IFS=$'\t' read -r name size url <<< "${rows[ANSWER-1]}"
     fi
-    W_ASSET=$name; W_ASSET_SIZE=$size; W_ASSET_URL=$url
+    W_ASSET=$name; W_ASSET_URL=$url
 }
 
 norm_name() { local s=${1,,}; printf '%s' "${s//[^a-z0-9]/}"; }
@@ -2968,7 +3001,10 @@ remove_app() {
     info "${C_BLD}${NAME}${C_RST} (${id}) — $("describe_target_${INSTALL}"), installed version: ${installed}"
     info "  1) Uninstall the program AND delete its ${TOOL_NAME} config"
     info "  2) Only delete the ${TOOL_NAME} config (stop tracking; program stays installed)"
-    ask_number "Choice" 2 || return 0
+    if ! ask_number "Choice" 2; then
+        if ((NO_INPUT)); then err "${id}: nothing removed (no answer)."; return 1; fi
+        return 0
+    fi
     case $ANSWER in
         1)
             if [[ $installed == none ]]; then
@@ -2998,6 +3034,7 @@ pick_app() {  # sets PICKED
     while true; do
         ask_choice "Program number (or id)" || return 1
         choice=$ANSWER
+        if number_answer; then choice=$ANSWER; fi
         if [[ $choice =~ ^[0-9]+$ ]] && ((choice >= 1 && choice <= ${#ids[@]})); then
             PICKED=${ids[choice-1]}; return 0
         elif [[ $choice =~ ^[A-Za-z0-9._-]+$ && -f "${APPS_DIR}/${choice}.conf" ]]; then
@@ -3048,7 +3085,7 @@ interactive() {
     while true; do
         clear_screen
         print_menu
-        ask "Select"
+        ask "Select" || exit 0             # Ctrl-D at the menu quits
         if [[ $ANSWER =~ ^[Qq]$ ]]; then exit 0; fi
         clear_screen
         case $ANSWER in
@@ -3104,6 +3141,7 @@ main() {
     fi
 
     check_deps
+    RUN_TMP=$(mktemp -d "${TMPDIR:-/tmp}/${TOOL_NAME}-run.XXXXXX") || RUN_TMP=""
     init_config
     if [[ -n $SETTINGS_ADDED ]]; then
         if [[ -z ${1:-} ]]; then NOTICE=$SETTINGS_ADDED; else info "$SETTINGS_ADDED" >&2; fi   # the menu clears the screen

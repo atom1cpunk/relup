@@ -499,3 +499,54 @@ test_add_replacing_config_asks_even_with_y() {
     assert_contains "Cancelled."
     assert_file_contains "$APPS/tool.conf" "REPO='acme/other'"
 }
+
+# No input at a list question cancels, and the command fails (it used to stop halfway with exit 0).
+test_no_input_at_a_list_question_fails() {
+    std_rpm_app tool 2.0.0; rpm_installed tool 2.0.0
+    run cli remove tool < /dev/null
+    assert_failed
+    assert_contains "No answer (no input); cancelled."
+    assert_contains "tool: nothing removed (no answer)."
+    assert_exists "$APPS/tool.conf"
+    run cli remove tool <<< 'q'                         # q is a choice, not a failure
+    assert_status 0
+    assert_exists "$APPS/tool.conf"
+    local r=acme/two
+    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 two-2.0.0.AppImage "$(fake_elf 2)")")" \
+        "$(mk_release v1.0.0 --date 2026-01-01 "$(mk_asset $r v1.0.0 two-1.0.0.AppImage "$(fake_elf 1)")")"
+    run cli add acme/two < /dev/null                   # stops at the version question
+    assert_failed
+    assert_missing "$APPS/two.conf"
+}
+
+test_numbered_answers_are_decimal() {
+    load_relup
+    ask_number "Choice" 12 <<< "010" 2>/dev/null
+    assert_eq "$ANSWER" 10 "010"
+    output=$(ask_number "Choice" 12 <<< $'08\n' 2>&1)
+    assert_not_contains "value too great"
+    ask_number "Choice" 12 <<< $'0000000000000000000000001\n3' 2>/dev/null
+    assert_eq "$ANSWER" 3 "an absurdly long number is asked again"
+}
+
+# Ctrl-C in the middle of a GitHub request: nothing of the run stays in the temporary folder.
+test_interrupt_during_a_request_leaves_nothing_behind() {
+    skip_without_python
+    std_rpm_app tool 2.0.0; rpm_installed tool 1.0.0
+    : > "$MOCK_GH/slow"
+    python3 -I - "$RELUP" "$MOCK_GH/slow.started" <<'PY'
+import os, signal, subprocess, sys, time
+p = subprocess.Popen(["bash", sys.argv[1], "check"], start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+for _ in range(100):
+    if os.path.exists(sys.argv[2]): break
+    time.sleep(0.05)
+time.sleep(0.2)
+os.killpg(p.pid, signal.SIGINT)           # what Ctrl-C in a terminal does
+p.wait(timeout=20)
+PY
+    local left
+    left=$(find "$TMPDIR" "$DL" -mindepth 1 2>/dev/null)
+    [[ -z $left ]] || fail "left behind after Ctrl-C:\n$left"
+}

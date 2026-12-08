@@ -155,3 +155,28 @@ test_find_owner_heading_drops_lookalike_marks_and_nested_words() {
     assert_not_contains "∙"
     assert_contains "Acme Tools (fakeorg)  ·  organization  ·  acme.example"
 }
+
+# GitHub's answers are data: a repository or owner name that isn't a real one is never listed, so it
+# can't reach an API path or the config.
+test_find_skips_names_that_are_not_real_repositories() {
+    search_results toolz "$(repo 'evil/../../x' 900 'Bad' User)" "$(repo 'ok/toolz' 5 'Fine' User)" \
+        "$(jq -c '.owner.login = "bad owner" | .full_name = "bad owner/toolz"' <<< "$(repo x/y 800 'Bad owner' User)")"
+    tool_release ok/toolz
+    run cli add toolz <<< $'q'
+    assert_contains " 1) ok/toolz"
+    assert_not_contains "evil"
+    assert_not_contains "bad owner"
+    assert_not_contains " 2) "
+}
+
+test_find_number_with_a_leading_zero_is_decimal() {
+    local rows=() n
+    for n in $(seq -w 1 12); do rows+=("$(repo "acme/tool$n" $((100 - 10#$n)) "Tool $n" Organization)"); done
+    account acme Organization "Acme" false
+    account_repos acme "${rows[@]}"
+    search_results acme
+    tool_release acme/tool10
+    run cli add acme <<< $'010\nq'
+    assert_contains "Repository: acme/tool10"
+    assert_not_contains "value too great"
+}

@@ -8,7 +8,9 @@
 #
 # Switches: $MOCK_GH/offline (curl fails as if there were no network),
 #           $MOCK_GH/ratelimit (every API request gets 403),
-#           $MOCK_GH/unauthorized (requests carrying a token get 401, like an expired token).
+#           $MOCK_GH/unauthorized (requests carrying a token get 401, like an expired token),
+#           $MOCK_GH/slow (every request first touches $MOCK_GH/slow.started and waits 10 s, so a
+#           test can interrupt relup in the middle of a request).
 # Every request is appended to $MOCK_LOG as: URL <TAB> range <TAB> header|header|...
 set -u
 
@@ -37,6 +39,7 @@ done
 
 hdr_list=$(IFS='|'; printf '%s' "${headers[*]-}")
 printf '%s\t%s\t%s\n' "$url" "$range" "$hdr_list" >> "${MOCK_LOG:-/dev/null}"
+if [[ -f $MOCK_GH/slow ]]; then : > "$MOCK_GH/slow.started"; sleep 10; fi
 
 if [[ -e ${MOCK_GH:?}/offline ]]; then
     echo "curl: (6) Could not resolve host: ${url#*://}" >&2
