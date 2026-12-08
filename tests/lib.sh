@@ -76,6 +76,33 @@ with zipfile.ZipFile(out, "w") as z:
 PY
 }
 
+# mk_tar <out.tar.gz|.tar.xz|.tgz|.txz> <name> <content> [<name> <content>]...: a tar made with Python's
+# tarfile (also hostile ones). <content> "@link:<target>" is a symlink, "@hard:<target>" a hard link,
+# "@dir" a folder; a name starting with "x:" is an executable file (the "x:" is not part of the name).
+mk_tar() {
+    python3 -I - "$@" <<'PY'
+import io, sys, tarfile
+out, rest = sys.argv[1], sys.argv[2:]
+mode = "w:xz" if out.endswith((".xz", ".txz")) else "w:gz"
+with tarfile.open(out, mode) as t:
+    for name, content in zip(rest[0::2], rest[1::2]):
+        exe = name.startswith("x:")
+        if exe: name = name[2:]
+        info = tarfile.TarInfo(name)
+        data = None
+        if content.startswith("@link:"):
+            info.type, info.linkname = tarfile.SYMTYPE, content[6:]
+        elif content.startswith("@hard:"):
+            info.type, info.linkname = tarfile.LNKTYPE, content[6:]
+        elif content == "@dir":
+            info.type, info.mode = tarfile.DIRTYPE, 0o755
+        else:
+            data = content.encode("latin-1")
+            info.size, info.mode = len(data), (0o755 if exe else 0o644)
+        t.addfile(info, io.BytesIO(data) if data is not None else None)
+PY
+}
+
 fake_rpm() { printf 'FAKERPM\nNAME=%s\nVERSION=%s\n' "$1" "$2"; }
 fake_elf() { printf '\177ELF fake program %s\n' "$1"; }
 fake_script() { printf '#!/bin/sh\necho %s\n' "$1"; }

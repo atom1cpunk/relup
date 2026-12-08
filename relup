@@ -601,13 +601,22 @@ install_command_rpm() {  # install_command_rpm <file-name> <installed-version>
 uninstall_command_rpm() { printf 'sudo dnf remove -y %s' "$PKG"; }
 describe_target_rpm() { printf 'package %s' "$PKG"; }
 
-# ----- a program packed in a .zip (F6, 0.4.0): some projects ship their AppImage zipped (Jellyfin
-# Desktop). The downloaded .zip is verified like any download (checksum, signature, immutable
-# release); then exactly one program is taken out of it and installed as a "binary" program.
+# ----- a program packed in an archive (F6, 0.4.0): some projects ship their AppImage zipped (Jellyfin
+# Desktop), command-line tools often come as .tar.gz or .tar.xz (ripgrep). The downloaded archive is
+# verified like any download (checksum, signature, immutable release); then exactly one program is
+# taken out of it and installed as a "binary" program.
+ARCHIVE_EXT_RE='\.(zip|tar\.gz|tgz|tar\.xz|txz)$'
 is_zip_name() { [[ ${1,,} == *.zip ]]; }
+is_archive_name() { [[ ${1,,} =~ $ARCHIVE_EXT_RE ]]; }
 
-# A .zip in a release that holds a Linux program (by its name): tool-linux-appimage-x86_64.zip
-is_zipped_program() { [[ $1 == *.zip ]] && is_linux_name "${1%.zip}" && [[ ! $1 =~ $FOREIGN_OS_RE ]]; }
+# An archive in a release that holds a Linux program (by its name): tool-linux-appimage-x86_64.zip,
+# ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz
+is_packed_program() {
+    local stem
+    is_archive_name "$1" || return 1
+    stem=${1,,}; stem=${stem%.*}; stem=${stem%.tar}
+    is_linux_name "$stem" && [[ ! ${1,,} =~ $FOREIGN_OS_RE ]]
+}
 
 host_arch_re() {
     case $(uname -m) in
@@ -617,21 +626,58 @@ host_arch_re() {
     esac
 }
 
-# zip_pick_entry <zip>: the name of the program inside: the AppImage, or else the one single-file
-# program. Several of them: the one for this machine's architecture. Fails with a message otherwise.
-zip_pick_entry() {
-    local zip=$1 names=() n base lname apps=() progs=() pick=() arch
-    mapfile -t names < <(unzip -Z1 "$zip" 2>/dev/null)
-    ((${#names[@]})) || { err "${zip##*/} is not a zip file ${TOOL_NAME} can read."; return 1; }
-    for n in "${names[@]}"; do
-        [[ -n $n && $n != */ ]] || continue
-        # unzip reads names as wildcard patterns and a leading "-" as an option: such names are skipped
-        if [[ $n =~ [][*?\\] || $n == -* || $n =~ [[:cntrl:]] ]]; then continue; fi
+# archive_entries <archive>: one line per entry, "<type><TAB><executable><TAB><size><TAB><name>".
+# <type> is f (regular file), d (folder) or o (link or anything else); <executable> is 1, 0 or ?
+# (a zip often carries no Unix permissions). Fails when the archive can't be read.
+archive_entries() {
+    local arc=$1 perms og size date time name
+    if is_zip_name "$arc"; then
+        local names=() n
+        mapfile -t names < <(unzip -Z1 "$arc" 2>/dev/null)
+        ((${#names[@]})) || return 1
+        for n in "${names[@]}"; do
+            if [[ $n == */ ]]; then printf 'd\t?\t0\t%s\n' "$n"; else printf 'f\t?\t?\t%s\n' "$n"; fi
+        done
+        return 0
+    fi
+    # GNU tar: "-rwxr-xr-x 1000/1000 123 2024-01-01 12:00 name"; it shows control characters and
+    # backslashes in names as \ escapes, so such names never match the real one (and are skipped)
+    LC_ALL=C tar -tvf "$arc" --numeric-owner 2>/dev/null | while IFS=' ' read -r perms og size date time name; do
+        [[ -n $name ]] || continue
+        case ${perms:0:1} in
+            -) if [[ ${perms:3:1} == x || ${perms:6:1} == x || ${perms:9:1} == x ]]; then
+                   printf 'f\t1\t%s\t%s\n' "$size" "$name"
+               else
+                   printf 'f\t0\t%s\t%s\n' "$size" "$name"
+               fi ;;
+            d) printf 'd\t0\t0\t%s\n' "${name%/}/" ;;
+            *) printf 'o\t0\t0\t%s\n' "${name%% -> *}" ;;
+        esac
+    done
+    ((PIPESTATUS[0] == 0)) || return 1
+}
+
+# archive_pick_entry <archive>: the name of the program inside: the AppImage, or else the one single-file
+# program (in a tar, only files marked executable count). Several of them: the one for this machine's
+# architecture, then the one named like the program. Fails with a message otherwise, and also when
+# the program comes with its own libraries (a whole folder: it would not run alone).
+archive_pick_entry() {
+    local arc=$1 rows=() row type exe size n base lname apps=() progs=() pick=() arch libs=0 all=()
+    mapfile -t rows < <(archive_entries "$arc")
+    ((${#rows[@]})) || { err "${arc##*/} is not an archive ${TOOL_NAME} can read."; return 1; }
+    for row in "${rows[@]}"; do
+        IFS=$'\t' read -r type exe size n <<< "$row"
+        all+=("$n")
         base=${n##*/}; lname=${base,,}
-        [[ -n $base && $base != -* ]] || continue
+        if [[ $lname =~ \.so(\.[0-9]+)*$ ]]; then libs=1; fi
+        [[ $type == f && -n $base ]] || continue
+        # unzip and tar read names as wildcard patterns or options: such names are skipped
+        if [[ $n =~ [][*?\\] || $n == -* || $base == -* || $n =~ [[:cntrl:]] ]]; then continue; fi
+        # a name reaching outside the archive's folder ("../x", "/x"): hostile, never a candidate
+        if [[ $n == /* || /$n/ == */../* ]]; then continue; fi
         if [[ $lname == *.appimage ]]; then
             apps+=("$n")
-        elif is_program_name "$lname" && [[ ! $lname =~ $FOREIGN_OS_RE ]]; then
+        elif [[ $exe != 0 ]] && is_program_name "$lname" && [[ ! $lname =~ $FOREIGN_OS_RE ]]; then
             progs+=("$n")
         fi
     done
@@ -642,32 +688,63 @@ zip_pick_entry() {
         for n in "${pick[@]}"; do if [[ ${n,,} =~ $arch ]]; then mine+=("$n"); fi; done
         if ((${#mine[@]} == 1)); then pick=("${mine[@]}"); fi
     fi
+    if ((${#pick[@]} > 1)) && [[ -n ${BIN_NAME:-} ]]; then
+        local named=()
+        for n in "${pick[@]}"; do if [[ ${n##*/} == "$BIN_NAME" ]]; then named+=("$n"); fi; done
+        if ((${#named[@]} == 1)); then pick=("${named[@]}"); fi
+    fi
     if ((${#pick[@]} == 0)); then
-        err "${zip##*/} has no AppImage or program inside that ${TOOL_NAME} can install. It holds:"
-        printf '  %s\n' "${names[@]:0:20}" >&2
+        err "${arc##*/} has no AppImage or program inside that ${TOOL_NAME} can install. It holds:"
+        printf '  %s\n' "${all[@]:0:20}" >&2
         return 1
     fi
     if ((${#pick[@]} > 1)); then
-        err "${zip##*/} holds several programs, and ${TOOL_NAME} can't tell which one to install:"
+        err "${arc##*/} holds several programs, and ${TOOL_NAME} can't tell which one to install:"
         printf '  %s\n' "${pick[@]:0:20}" >&2
         return 1
     fi
-    printf '%s' "${pick[0]}"
+    if ((libs)) && [[ ${pick[0],,} != *.appimage ]]; then
+        err "${pick[0]} in ${arc##*/} comes with its own libraries (a whole folder of files) and won't run on its own. ${TOOL_NAME} installs single-file programs only."
+        return 1
+    fi
+    # the same name twice: the last one wins when unpacking, and it may be a link
+    local count=0
+    for n in "${all[@]}"; do if [[ ${n%/} == "${pick[0]}" ]]; then count=$((count + 1)); fi; done
+    if ((count != 1)); then err "${pick[0]} appears more than once in ${arc##*/}; not installing it."; return 1; fi
+    local psize=""
+    for row in "${rows[@]}"; do
+        IFS=$'\t' read -r type exe size n <<< "$row"
+        if [[ $n == "${pick[0]}" ]]; then psize=$size; fi
+    done
+    printf '%s\n%s' "${pick[0]}" "$psize"
 }
 
-ZIP_MAX_BYTES=4294967296   # 4 GB: refuse anything bigger (a "zip bomb" would fill the disk)
-unpack_zip() {  # unpack_zip <zip> <folder> -> prints the path of the program taken out of it
-    local zip=$1 dir=$2 entry size out
-    command -v unzip >/dev/null || { err "unzip is needed to unpack ${zip##*/} (install it with: sudo dnf install unzip)."; return 1; }
-    entry=$(zip_pick_entry "$zip") || return 1
-    size=$(unzip -l "$zip" "$entry" 2>/dev/null | awk 'NR == 4 { print $1 }')
-    if [[ ! $size =~ ^[0-9]{1,15}$ ]]; then err "Could not read the size of ${entry} in ${zip##*/}."; return 1; fi
-    if ((size > ZIP_MAX_BYTES)); then err "${entry} in ${zip##*/} is larger than 4 GB; not unpacking it."; return 1; fi
+ARCHIVE_MAX_BYTES=4294967296   # 4 GB: refuse anything bigger (an "archive bomb" would fill the disk)
+unpack_archive() {  # unpack_archive <archive> <folder> -> prints the path of the program taken out of it
+    local arc=$1 dir=$2 entry size out picked
+    if is_zip_name "$arc"; then
+        command -v unzip >/dev/null || { err "unzip is needed to unpack ${arc##*/} (install it with: sudo dnf install unzip)."; return 1; }
+    else
+        command -v tar >/dev/null || { err "tar is needed to unpack ${arc##*/} (install it with: sudo dnf install tar)."; return 1; }
+        if [[ ${arc,,} =~ \.(tar\.xz|txz)$ ]] && ! command -v xz >/dev/null; then
+            err "xz is needed to unpack ${arc##*/} (install it with: sudo dnf install xz)."; return 1
+        fi
+    fi
+    picked=$(archive_pick_entry "$arc") || return 1
+    entry=${picked%%$'\n'*}; size=${picked#*$'\n'}
+    if is_zip_name "$arc"; then size=$(unzip -l "$arc" "$entry" 2>/dev/null | awk 'NR == 4 { print $1 }'); fi
+    if [[ ! $size =~ ^[0-9]{1,15}$ ]]; then err "Could not read the size of ${entry} in ${arc##*/}."; return 1; fi
+    if ((size > ARCHIVE_MAX_BYTES)); then err "${entry} in ${arc##*/} is larger than 4 GB; not unpacking it."; return 1; fi
     mkdir -p "$dir" || return 1
-    # -j drops the folder part of the name, so nothing can be written outside <folder>
-    unzip -j -o -qq "$zip" "$entry" -d "$dir" >/dev/null 2>&1 || { err "Could not unpack ${entry} from ${zip##*/}."; return 1; }
+    # the folder part of the name is dropped, so nothing can be written outside <folder>
+    if is_zip_name "$arc"; then
+        unzip -j -o -qq "$arc" "$entry" -d "$dir" >/dev/null 2>&1 || { err "Could not unpack ${entry} from ${arc##*/}."; return 1; }
+    else
+        tar -xf "$arc" -C "$dir" --no-same-owner --no-same-permissions --no-wildcards \
+            --transform='s|.*/||' -- "$entry" >/dev/null 2>&1 || { err "Could not unpack ${entry} from ${arc##*/}."; return 1; }
+    fi
     out="${dir}/${entry##*/}"
-    if [[ ! -f $out || -L $out ]]; then err "${entry} in ${zip##*/} is not a regular file; not installing it."; return 1; fi
+    if [[ ! -f $out || -L $out ]]; then err "${entry} in ${arc##*/} is not a regular file; not installing it."; return 1; fi
     printf '%s' "$out"
 }
 
@@ -731,7 +808,7 @@ install_binary() {  # install_binary <downloaded-file> <installed-version>
     local file=$1 dir dest tmp sudo=()
     dir=${DEST_DIR:-$BIN_DIR}; dest="${dir}/${BIN_NAME}"; tmp="${dest}.${TOOL_NAME}-new"
     if ! looks_like_program "$file"; then
-        err "${LATEST_NAME} doesn't look like a program (not an ELF binary, AppImage or script). ${TOOL_NAME} installs single-file programs, also from a .zip."
+        err "${LATEST_NAME} doesn't look like a program (not an ELF binary, AppImage or script). ${TOOL_NAME} installs single-file programs, also from a .zip, .tar.gz or .tar.xz archive."
         return 1
     fi
     mkdir -p "$dir" 2>/dev/null || true
@@ -760,6 +837,8 @@ install_command_binary() {  # install_command_binary <file-name> <installed-vers
     if [[ ! -w $dir ]]; then pre="sudo "; fi
     if is_zip_name "$1"; then
         printf 'unzip the program in %s, then %sinstall -m 755 <it> %s' "$1" "$pre" "$(binary_dest)"
+    elif is_archive_name "$1"; then
+        printf 'unpack the program in %s, then %sinstall -m 755 <it> %s' "$1" "$pre" "$(binary_dest)"
     else
         printf '%sinstall -m 755 <downloaded %s> %s' "$pre" "$1" "$(binary_dest)"
     fi
@@ -1517,6 +1596,22 @@ describe_plan() {  # describe_plan <installed-version>
     info "  Would run: $("install_command_${INSTALL}" "$LATEST_NAME" "$1")"
 }
 
+# The wizard names the command after the repository (ripgrep), but the program in an archive has its
+# own name (rg). On the first install, use that name when it is a plain command name and nothing is
+# there yet, and write it into the config (like the real package name of an rpm).
+adopt_command_name() {  # adopt_command_name <id> <installed-version> <unpacked-file-name>
+    local id=$1 installed=$2 name=$3 dir=${DEST_DIR:-$BIN_DIR}
+    [[ $installed == none && -n $BIN_NAME && $name != "$BIN_NAME" ]] || return 0
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_+-]{0,63}$ && ! ${name,,} =~ linux|${ANY_ARCH_RE}|[0-9]\.[0-9] ]] || return 0
+    if [[ -e "${dir}/${name}" || -L "${dir}/${name}" ]]; then
+        info "The program inside is called '${name}', but ${dir}/${name} already exists; installing it as ${BIN_NAME}."
+        return 0
+    fi
+    info "The program inside is called '${name}'; installing it as ${dir}/${name} (config updated)."
+    set_conf_value "${APPS_DIR}/${id}.conf" BIN_NAME "$name"
+    BIN_NAME=$name
+}
+
 _download_and_install() {  # _download_and_install <id> <installed-version>; returns 3 = nothing to do
     local id=$1 installed=$2 dest="${TMP_DIR}/${LATEST_NAME}" real="" after
     if ((LATEST_SIZE > 0)); then
@@ -1527,9 +1622,10 @@ _download_and_install() {  # _download_and_install <id> <installed-version>; ret
     download_file "$LATEST_URL" "$dest" "$LATEST_SIZE" || { err "Download failed."; return 1; }
     verify_download "$dest" || return 1
     verify_release "$dest" || return 1
-    if [[ $INSTALL == binary ]] && is_zip_name "$LATEST_NAME"; then
-        dest=$(unpack_zip "$dest" "${TMP_DIR}/unpacked") || return 1
+    if [[ $INSTALL == binary ]] && is_archive_name "$LATEST_NAME"; then
+        dest=$(unpack_archive "$dest" "${TMP_DIR}/unpacked") || return 1
         info "Unpacked ${dest##*/} from ${LATEST_NAME}."
+        adopt_command_name "$id" "$installed" "${dest##*/}"
     fi
 
     # The file knows its real package name; keep the config in agreement with it.
@@ -1955,7 +2051,7 @@ has_installable_files() { [[ -n $(asset_rows rpm "") || -n $(asset_rows binary "
 # while its pre-releases have the Linux build). Then the program's files are taken from another
 # release of the same product: newer pre-releases first (newest first), then older releases.
 # Sets W_RELEASE and W_TAGNAME; when no release has installable files, keeps <tag> and sets
-# W_ARCHIVE_HINT if a Linux build packed in an archive was seen (archives aren't supported yet).
+# W_ARCHIVE_HINT if a Linux build packed in a kind of archive relup can't unpack was seen.
 W_ARCHIVE_HINT=""
 wizard_installable_release() {  # wizard_installable_release <product-key> <newest-final-tag>
     local key=$1 first=$2 tags=() t rel kind="" name
@@ -1977,9 +2073,9 @@ wizard_installable_release() {  # wizard_installable_release <product-key> <newe
         fi
         if [[ -z $W_ARCHIVE_HINT ]]; then
             name=$(jq -r '[ .assets[].name | select(ascii_downcase | test("linux|appimage"))
-                            | select(ascii_downcase | test("\\.(tar\\.gz|tgz|tar\\.xz|tar\\.zst|tar\\.bz2)$")) ] | first // empty' <<< "$rel")
+                            | select(ascii_downcase | test("\\.(tar\\.zst|tzst|tar\\.bz2|tbz2?|7z|rar)$")) ] | first // empty' <<< "$rel")
             if [[ -n $name ]]; then
-                W_ARCHIVE_HINT="The Linux build is packed in an archive (${t}: ${name}). ${TOOL_NAME} can unpack .zip files, but not this kind of archive yet (planned)."
+                W_ARCHIVE_HINT="The Linux build is packed in an archive (${t}: ${name}). ${TOOL_NAME} can unpack .zip, .tar.gz and .tar.xz archives, not this kind."
             fi
         fi
     done
@@ -2116,22 +2212,22 @@ all_assets() {  # "name<TAB>size<TAB>url" for every file in the chosen release
 # asset_rows <rpm|binary> <arch-regex or "">: the files of that kind. For "binary" that means files
 # that are not archives, packages or checksums, and (when the release names a platform) Linux ones only.
 asset_rows() {
-    local kind=$1 arch=$2 row lname linux=0 pool=() zipped=()
+    local kind=$1 arch=$2 row lname linux=0 pool=() packed=()
     while IFS= read -r row; do
         [[ -n $row ]] || continue
         lname=${row%%$'\t'*}; lname=${lname,,}
         if [[ $kind == rpm ]]; then
             [[ $lname == *.rpm ]] || continue
-        elif is_zipped_program "$lname"; then
-            zipped+=("$row"); continue
+        elif is_packed_program "$lname"; then
+            packed+=("$row"); continue
         elif ! is_program_name "$lname"; then
             continue
         fi
         pool+=("$row")
         if is_linux_name "$lname"; then linux=1; fi
     done < <(all_assets)
-    # a Linux program packed in a .zip, only when the release has no plain one to offer
-    if ((${#pool[@]} == 0 && ${#zipped[@]})); then pool=("${zipped[@]}"); linux=1; fi
+    # a Linux program packed in an archive, only when the release has no plain one to offer
+    if ((${#pool[@]} == 0 && ${#packed[@]})); then pool=("${packed[@]}"); linux=1; fi
     for row in "${pool[@]}"; do
         lname=${row%%$'\t'*}; lname=${lname,,}
         if [[ $kind == binary ]]; then
@@ -2162,7 +2258,7 @@ wizard_pick_asset() {  # sets W_KIND, W_ASSET, W_ASSET_URL, W_ASSET_SIZE
     elif ((n_bin > 0)); then
         W_KIND=binary
     else
-        err "Nothing in ${W_TAGNAME} or the other recent releases can be installed by ${TOOL_NAME}. It handles .rpm packages and single-file programs (AppImage, executable, script), not archives or other formats. Files in ${W_TAGNAME}:"
+        err "Nothing in ${W_TAGNAME} or the other recent releases can be installed by ${TOOL_NAME}. It handles .rpm packages and single-file programs (AppImage, executable, script, also one packed in a .zip, .tar.gz or .tar.xz archive), not other formats. Files in ${W_TAGNAME}:"
         jq -r '.assets[] | "  " + .name' <<< "$W_RELEASE" >&2
         if [[ -n $W_ARCHIVE_HINT ]]; then warn "$W_ARCHIVE_HINT"; fi
         return 1
@@ -2237,7 +2333,7 @@ detect_rpm_pkg() {  # detect_rpm_pkg <file> <url> -> sets DETECTED_PKG; DETECT_S
 }
 
 # A single file is already where relup would install it, but its checksum matches no release file
-# (a zipped AppImage: GitHub publishes the zip's checksum, not the AppImage's; or a release without
+# (a program from an archive: GitHub publishes the archive's checksum, not the AppImage's; or a release without
 # published checksums). The release tags say which versions exist, so ask which one it is. The
 # answer is trusted; "I don't know" (the default) keeps "unknown", and the first update replaces it.
 # Sets W_ASSUMED_VERSION. Returns 0 = a version was given, 2 = don't know, 1 = cancelled.
@@ -2510,7 +2606,7 @@ add_program() {  # add_program [url|owner/repo]
     info "  Repository:  ${W_REPO}"
     local shown_file=$W_ASSET
     if [[ -n $W_CHOICE_JSON ]]; then shown_file=$LATEST_NAME; fi   # the chosen release's own file
-    if [[ $W_KIND == binary ]] && is_zip_name "$shown_file"; then shown_file+="   (the program inside is unpacked when installing)"; fi
+    if [[ $W_KIND == binary ]] && is_archive_name "$shown_file"; then shown_file+="   (the program inside is unpacked when installing)"; fi
     info "  File:        ${shown_file}"
     if [[ -n $choice ]]; then info "  Version:     ${choice}"; fi
     info "${target}   [${status}]"

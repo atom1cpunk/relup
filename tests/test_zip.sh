@@ -47,12 +47,12 @@ test_zip_with_paths_and_links_writes_nothing_outside() {
     skip_without_unzip
     zip_app 2.0.0 "../../../../escaped.AppImage" "$(fake_elf evil)" "link.AppImage" "@link:/etc/passwd"
     run cli -y update tool
-    assert_failed                                       # two AppImages, no architecture in their names
-    assert_contains "holds several programs"
-    zip_app 2.0.1 "../../../../escaped.AppImage" "$(fake_elf 2.0.1)"
+    assert_failed                                       # "../" is skipped; the link is no regular file
+    assert_contains "link.AppImage in tool-2.0.0-linux-appimage-x86_64.zip is not a regular file"
+    zip_app 2.0.1 "../../../../escaped.AppImage" "$(fake_elf 2.0.1)" "sub/Tool.AppImage" "$(fake_elf 2.0.1)"
     run cli -y update tool
     assert_status 0
-    assert_contains "Unpacked escaped.AppImage"          # the folder part was dropped
+    assert_contains "Unpacked Tool.AppImage"             # the name reaching outside is never a candidate
     assert_eq "$(cat "$BIN/tool")" "$(fake_elf 2.0.1)" "installed program"
     [[ -z $(find "$T" -name escaped.AppImage -not -path "$MOCK_GH/*") ]] || fail "a file escaped:\n$(find "$T" -name escaped.AppImage)"
     zip_app 2.0.2 "link.AppImage" "@link:/etc/passwd"
