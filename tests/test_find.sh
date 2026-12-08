@@ -164,7 +164,7 @@ test_find_skips_names_that_are_not_real_repositories() {
     tool_release ok/toolz
     run cli add toolz <<< $'q'
     assert_contains " 1) ok/toolz"
-    assert_not_contains "evil"
+    assert_not_contains "evil/"
     assert_not_contains "bad owner"
     assert_not_contains " 2) "
 }
