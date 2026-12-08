@@ -53,7 +53,7 @@ https://github.com/localsend/localsend/releases
 ```
 
 <p align="center">
-  <img src="docs/add-program.png" alt="The first step of adding a program: relup asks for a GitHub URL, owner/repo or username, with b for the menu and q to quit" width="720">
+  <img src="docs/add-program.png" alt="The first step of adding a program: relup asks for a GitHub address, owner/repo or the program's name to look it up, with b for the menu and q to quit" width="720">
 </p>
 
 If you type a name instead of an address (`jellyfin`, or several words such as `jellyfin desktop`), `relup` searches GitHub's repository names, most stars first, and also lists the repositories of the account with exactly that name, if there is one. The results are grouped by owner. Each group has a heading saying whose repositories they are: the account's name, whether it is a user or an organization, its website, and **✓ verified by GitHub** (green in a terminal) for an organization GitHub has verified. Verified organizations come first. A verified organization is GitHub's strongest sign that an account belongs to the project. It doesn't say the software is safe, and a single developer's account can't be verified at all. Pick a repository by its number, or type `owner/repo`.
