@@ -626,6 +626,11 @@ test_add_without_an_rpm_says_it_takes_the_single_file() {
         "$(mk_asset $r v2.0.0 tool-2.0.0-linux-x86_64.AppImage "$(fake_elf 2)")")"
     run cli add acme/tool <<< $'y\nn'
     assert_status 0
+    assert_not_contains "No .rpm package"            # INSTALL_TYPE=auto: no note
+    assert_file_contains "$APPS/tool.conf" "INSTALL='binary'"
+    rm "$APPS/tool.conf"
+    echo "INSTALL_TYPE=rpm" >> "$CONF_DIR/settings.conf"
+    run cli add acme/tool <<< $'y\nn'
     assert_contains "No .rpm package for x86_64 in this release; the single-file program is installed instead."
     assert_file_contains "$APPS/tool.conf" "INSTALL='binary'"
     # INSTALL_TYPE=binary and only an rpm: the rpm, said so

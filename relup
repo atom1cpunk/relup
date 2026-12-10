@@ -319,7 +319,7 @@ settings_doc() {  # settings_doc <KEY>
             "# What the add wizard installs when a release offers both a package and a single-file program:" \
             "# auto (this system's own package format: rpm where dnf is available, otherwise the single file)," \
             "# rpm, binary (AppImage or executable), or ask. When the preferred kind isn't in a release," \
-            "# the other one is used and the wizard's summary says so." \
+            "# the other one is used (with rpm or binary, the wizard's summary says so)." \
             "#INSTALL_TYPE=auto" ;;
         ARCH) printf '%s\n' \
             "# Which build the add wizard takes when a release has several: auto (this machine's)," \
@@ -2660,7 +2660,9 @@ fitting_rows() {
 }
 
 # Nothing is asked when the choice is clear: the install type follows INSTALL_TYPE (this system's
-# own package format by default), and only builds for this machine (ARCH) are considered. A list
+# own package format by default), and only builds for this machine (ARCH) are considered. The summary
+# notes that the other kind was taken only when INSTALL_TYPE names a kind (rpm or binary): with auto,
+# a program that only ships an AppImage would otherwise always carry that note. A list
 # appears only when several files remain, or when nothing is built for this machine.
 W_KIND_NOTE=""
 wizard_pick_asset() {  # sets W_KIND, W_ASSET, W_ASSET_URL and W_KIND_NOTE (shown in the summary)
@@ -2695,10 +2697,10 @@ wizard_pick_asset() {  # sets W_KIND, W_ASSET, W_ASSET_URL and W_KIND_NOTE (show
         fi
     elif ((n_rpm > 0)); then
         W_KIND=rpm
-        if [[ $pref == binary ]]; then W_KIND_NOTE="No single-file program in this release; the .rpm package is installed with dnf instead."; fi
+        if [[ ${INSTALL_TYPE,,} == binary ]]; then W_KIND_NOTE="No single-file program in this release; the .rpm package is installed with dnf instead."; fi
     else
         W_KIND=binary
-        if [[ $pref == rpm ]]; then W_KIND_NOTE="No .rpm package for ${label} in this release; the single-file program is installed instead."; fi
+        if [[ ${INSTALL_TYPE,,} == rpm ]]; then W_KIND_NOTE="No .rpm package for ${label} in this release; the single-file program is installed instead."; fi
     fi
 
     if ((fit)); then mapfile -t rows < <(fitting_rows "$W_KIND"); else mapfile -t rows < <(asset_rows "$W_KIND" ""); fi
