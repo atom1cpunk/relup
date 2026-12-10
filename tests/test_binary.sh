@@ -199,7 +199,7 @@ test_wizard_records_a_copy_recognised_by_checksum() {
         "$(mk_release v2.0.0-beta.1 --pre --date 2026-11-25 "$(mk_asset $r v2.0.0-beta.1 tool-2.0.0-beta.1.AppImage "$(fake_elf 2b)")")" \
         "$(mk_release v1.0.0 --date 2026-01-01 "$(mk_asset $r v1.0.0 tool-1.0.0.AppImage "$(fake_elf 1)")")"
     printf %s "$(fake_elf 2b)" > "$BIN/tool"
-    run cli add acme/tool <<< $'1\ny'                   # latest final release, track
+    run cli add acme/tool <<< $'y'                      # track (the latest final release)
     assert_status 0
     assert_contains "installed: 2.0.0-beta.1 (recognised from its checksum)"
     assert_file_contains "$STATE/tool" "VERSION='2.0.0-beta.1'"

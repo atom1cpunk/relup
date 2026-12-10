@@ -241,3 +241,16 @@ test_archive_hint_does_not_carry_over_to_the_next_add() {
     assert_contains "Nothing in v1.0.0"
     assert_not_contains "stale"
 }
+
+# 0.4.1: a command name chosen in the wizard's summary is kept, also for a program from an archive
+test_add_chosen_command_name_is_not_replaced_by_the_archives() {
+    ripgrep_like
+    run cli add BurntSushi/ripgrep <<< $'c\n1\nrgx\ny\ny'   # change, command name, rgx, track, proceed
+    assert_status 0
+    assert_contains "Installs to: $BIN/rgx   ["
+    assert_eq "$(grep -c "or the name of the program inside the archive" <<< "$output")" 1 "summaries naming the archive's program (only the first)"
+    assert_not_contains "installed as rg"
+    assert_file_contains "$APPS/ripgrep.conf" "BIN_NAME='rgx'"
+    assert_eq "$(cat "$BIN/rgx")" "$(fake_elf 14.1.1)" "installed program"
+    assert_missing "$BIN/rg"
+}

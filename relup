@@ -242,6 +242,32 @@ confirm() {  # honours -y
     _confirm "$1" "${2:-n}"
 }
 confirm_strict() { _confirm "$1" "${2:-n}"; }  # ignores -y (destructive actions)
+# confirm_or_change <message> <default y|n>: like confirm_strict (never answered by -y), but "c"
+# (change) returns 3, for a summary whose details can still be changed
+confirm_or_change() {
+    local reply hint="[y/N"
+    [[ $2 == y ]] && hint="[Y/n"
+    hint+=", c = change"
+    if ((IN_MENU)); then hint+=", b = menu, q = quit"; fi
+    printf '%s %s] ' "$1" "$hint" >&2
+    if ! read -r reply; then
+        echo >&2
+        warn "No answer (no input); taking that as no."
+        NO_INPUT=1
+        return 1
+    fi
+    reply=${reply:-$2}
+    case ${reply,,} in
+        c|change) return 3 ;;
+    esac
+    if ((IN_MENU)); then
+        case ${reply,,} in
+            q|quit) exit 0 ;;
+            b|back) BACK_TO_MENU=1; return 1 ;;
+        esac
+    fi
+    [[ $reply =~ ^[Yy] ]]
+}
 
 # ---------- setup ----------
 check_deps() {
@@ -1779,6 +1805,8 @@ describe_plan() {  # describe_plan <installed-version>
 adopt_command_name() {  # adopt_command_name <id> <installed-version> <unpacked-file-name>
     local id=$1 installed=$2 name=$3 dir=${DEST_DIR:-$BIN_DIR}
     [[ $installed == none && -n $BIN_NAME && $name != "$BIN_NAME" ]] || return 0
+    # a name chosen in the wizard (or set in the config) is kept: only the automatic one is replaced
+    [[ $BIN_NAME == "$id" ]] || return 0
     [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_+-]{0,63}$ && ! ${name,,} =~ linux|${ANY_ARCH_RE}|[0-9]\.[0-9] ]] || return 0
     if [[ -e "${dir}/${name}" || -L "${dir}/${name}" ]]; then
         info "The program inside is called '${name}', but ${dir}/${name} already exists; installing it as ${BIN_NAME}."
@@ -2480,52 +2508,68 @@ wizard_pick_from_list() {
     W_PICKED_TAG=$t
 }
 
-# Which version to install: the latest (default), a pre-release (only offered when there are some
-# newer than the latest final release) or a previous version. Sets W_CHOICE (latest|pre|older),
-# W_CHOICE_TAG, W_CHOICE_JSON, W_LATEST_TAG (newest final release, may be empty) and W_PRERELEASES.
-W_CHOICE="latest"; W_CHOICE_TAG=""; W_CHOICE_JSON=""; W_LATEST_TAG=""; W_PRERELEASES="no"
-wizard_pick_version() {  # wizard_pick_version <tag-prefix> <regex>
-    local prefix=$1 regex=$2 finals pres olds n_pre=0 n_old=0 latest_date opts=() rc
+# Which version to install. wizard_versions takes the latest final release without asking (0.4.1:
+# the user's decision, 2026-12-09), or the newest pre-release when there is no final release yet;
+# wizard_change_version, reached through "c = change" in the summary, offers pre-releases (only
+# those newer than the latest final release) and previous versions. Both set W_CHOICE
+# (latest|pre|older), W_CHOICE_TAG, W_CHOICE_JSON, W_LATEST_TAG (newest final release, may be empty)
+# and W_PRERELEASES; wizard_versions also W_VER_PRES/W_VER_OLDS (tag<TAB>date lines) and their counts.
+W_CHOICE="latest"; W_CHOICE_TAG=""; W_CHOICE_JSON=""; W_LATEST_TAG=""; W_LATEST_DATE=""; W_PRERELEASES="no"
+W_VER_PRES=""; W_VER_OLDS=""; W_N_PRE=0; W_N_OLD=0; W_VER_PREFIX=""; W_VER_REGEX=""
+wizard_versions() {  # wizard_versions <tag-prefix> <regex>
+    local prefix=$1 regex=$2 finals
     local rows_jq='.[] | [.tag, (if .date == "" then "-" else .date[0:10] end)] | @tsv'
-    W_CHOICE="latest"; W_CHOICE_TAG=""; W_CHOICE_JSON=""; W_LATEST_TAG=""; W_PRERELEASES="no"
+    W_CHOICE="latest"; W_CHOICE_TAG=""; W_CHOICE_JSON=""; W_LATEST_TAG=""; W_LATEST_DATE=""; W_PRERELEASES="no"
+    W_VER_PRES=""; W_VER_OLDS=""; W_N_PRE=0; W_N_OLD=0; W_VER_PREFIX=$prefix; W_VER_REGEX=$regex
     finals=$(jq -r --arg p "$prefix" --arg re "$regex" --argjson pre false "${MATCHING_RELEASES_JQ} | ${rows_jq}" \
                  <<< "$W_RELEASES" 2>/dev/null) || finals=""
     # pre-releases published after the newest final release (older ones are of no use any more)
-    pres=$(jq -r --arg p "$prefix" --arg re "$regex" --argjson pre true "${MATCHING_RELEASES_JQ}"'
+    W_VER_PRES=$(jq -r --arg p "$prefix" --arg re "$regex" --argjson pre true "${MATCHING_RELEASES_JQ}"'
                | ((map(.prerelease) | index(false)) // length) as $i | .[:$i] | '"${rows_jq}" \
-               <<< "$W_RELEASES" 2>/dev/null) || pres=""
+               <<< "$W_RELEASES" 2>/dev/null) || W_VER_PRES=""
     if [[ -n $finals ]]; then
-        IFS=$'\t' read -r W_LATEST_TAG latest_date <<< "${finals%%$'\n'*}"
-        if [[ $finals == *$'\n'* ]]; then olds=${finals#*$'\n'}; n_old=$(grep -c . <<< "$olds"); fi
+        IFS=$'\t' read -r W_LATEST_TAG W_LATEST_DATE <<< "${finals%%$'\n'*}"
+        if [[ $finals == *$'\n'* ]]; then W_VER_OLDS=${finals#*$'\n'}; W_N_OLD=$(grep -c . <<< "$W_VER_OLDS"); fi
     fi
-    if [[ -n $pres ]]; then n_pre=$(grep -c . <<< "$pres"); fi
+    if [[ -n $W_VER_PRES ]]; then W_N_PRE=$(grep -c . <<< "$W_VER_PRES"); fi
 
-    if [[ -z $W_LATEST_TAG ]]; then
-        if ((n_pre == 0)); then return 0; fi     # the pattern matched nothing; the caller has warned
-        info
-        info "There are no final releases yet, only pre-releases, so updates will bring pre-releases (PRERELEASES='yes')."
-        wizard_pick_from_list "Pre-releases:" "$pres" 0 || return 1
-        W_CHOICE=pre; W_PRERELEASES=yes; W_CHOICE_TAG=$W_PICKED_TAG
-    elif ((n_pre == 0 && n_old == 0)); then
+    if [[ -n $W_LATEST_TAG ]]; then
         W_CHOICE_TAG=$W_LATEST_TAG
+    elif ((W_N_PRE)); then
+        W_CHOICE=pre; W_PRERELEASES=yes; W_CHOICE_TAG=${W_VER_PRES%%$'\t'*}
+        info
+        info "There are no final releases yet, only pre-releases, so the newest is used and updates will bring pre-releases (PRERELEASES='yes')."
+    else
+        return 0     # the pattern matched nothing; the caller has warned
+    fi
+    W_CHOICE_JSON=$(release_json "$prefix" "$regex" "$W_CHOICE_TAG")
+}
+
+# Returns 1 when the user backs out (q, b in the menu, no input); choosing 0 keeps the version.
+wizard_change_version() {
+    local opts=() rc choice=""
+    if [[ -z $W_LATEST_TAG ]]; then
+        rc=0; wizard_pick_from_list "Pre-releases (there are no final releases yet):" "$W_VER_PRES" 1 "Back to the summary" || rc=$?
+        case $rc in 0) W_CHOICE_TAG=$W_PICKED_TAG ;; 2) return 0 ;; *) return 1 ;; esac
     else
         while true; do
             opts=(latest)
             info
             info "Which version do you want to install?"
-            printf '   1) Latest: %s  (%s)\n' "$W_LATEST_TAG" "$latest_date"
-            if ((n_pre)); then opts+=(pre); printf '   %d) Pre-releases (%d)\n' "${#opts[@]}" "$n_pre"; fi
-            if ((n_old)); then opts+=(older); printf '   %d) Previous versions (%d)\n' "${#opts[@]}" "$n_old"; fi
+            printf '   1) Latest: %s  (%s)\n' "$W_LATEST_TAG" "$W_LATEST_DATE"
+            if ((W_N_PRE)); then opts+=(pre); printf '   %d) Pre-releases (%d)\n' "${#opts[@]}" "$W_N_PRE"; fi
+            if ((W_N_OLD)); then opts+=(older); printf '   %d) Previous versions (%d)\n' "${#opts[@]}" "$W_N_OLD"; fi
             ask_number "Choice" "${#opts[@]}" 1 || return 1
-            W_CHOICE=${opts[ANSWER-1]}
+            choice=${opts[ANSWER-1]}
             rc=0
-            case $W_CHOICE in
-                latest) W_CHOICE_TAG=$W_LATEST_TAG; break ;;
-                pre)    wizard_pick_from_list "Pre-releases:" "$pres" || rc=$? ;;
-                older)  wizard_pick_from_list "Previous versions:" "$olds" || rc=$? ;;
+            case $choice in
+                latest) W_CHOICE=latest; W_CHOICE_TAG=$W_LATEST_TAG; W_PRERELEASES=no; break ;;
+                pre)    wizard_pick_from_list "Pre-releases:" "$W_VER_PRES" || rc=$? ;;
+                older)  wizard_pick_from_list "Previous versions:" "$W_VER_OLDS" || rc=$? ;;
             esac
-            case $rc in 0) W_CHOICE_TAG=$W_PICKED_TAG; break ;; 2) continue ;; *) return 1 ;; esac
+            case $rc in 0) W_CHOICE=$choice; W_CHOICE_TAG=$W_PICKED_TAG; break ;; 2) continue ;; *) return 1 ;; esac
         done
+        W_PRERELEASES=no
         if [[ $W_CHOICE == pre ]]; then
             info
             info "Updates can bring pre-releases too, or only final releases (you can change this later: PRERELEASES in the program's config)."
@@ -2536,7 +2580,7 @@ wizard_pick_version() {  # wizard_pick_version <tag-prefix> <regex>
             fi
         fi
     fi
-    W_CHOICE_JSON=$(release_json "$prefix" "$regex" "$W_CHOICE_TAG")
+    W_CHOICE_JSON=$(release_json "$W_VER_PREFIX" "$W_VER_REGEX" "$W_CHOICE_TAG")
 }
 
 W_RELEASES="[]"
@@ -2891,6 +2935,88 @@ tracking_configs() {  # tracking_configs <owner/repo> <tag-prefix> <file-name>
     done
 }
 
+# "c = change" in the add wizard's summary: what can be changed, and how. Each returns 1 when the
+# user backs out (q, b in the menu, no input); 0 otherwise, also when nothing was changed.
+W_CHANGE=""; W_CMD_NAME=""; W_ASSET_CHANGED=""
+all_install_rows() { asset_rows rpm ""; asset_rows binary ""; }   # every file relup could install
+wizard_change_menu() {  # sets W_CHANGE: version, command, file or "" (back to the summary)
+    local opts=() labels=() i n_files
+    W_CHANGE=""
+    if ((W_N_PRE + W_N_OLD > 0)); then opts+=(version); labels+=("Version: ${W_CHOICE_TAG}"); fi
+    if [[ $W_KIND == binary ]] && ((W_TRACK_FOUND == 0)); then opts+=(command); labels+=("Command name: ${BIN_NAME}"); fi
+    n_files=$(all_install_rows | grep -c . || true)
+    if ((n_files > 1)); then opts+=(file); labels+=("File: ${W_ASSET}"); fi
+    if ((${#opts[@]} == 0)); then
+        info "There is nothing else to choose for this program."
+        return 0
+    fi
+    info
+    info "What do you want to change?"
+    for i in "${!opts[@]}"; do printf '   %d) %s\n' "$((i + 1))" "${labels[i]}"; done
+    info "   0) Nothing, back to the summary"
+    while true; do
+        ask_choice "Change" 0 || return 1
+        number_answer || ANSWER=-1
+        if ((ANSWER == 0)); then return 0; fi
+        if ((ANSWER >= 1 && ANSWER <= ${#opts[@]})); then W_CHANGE=${opts[ANSWER-1]}; return 0; fi
+        warn "Please enter a number from 0 to ${#opts[@]}."
+    done
+}
+
+# A plain file name that isn't a shell command or a command elsewhere on PATH: the same rules as for
+# the name of a program taken from an archive (adopt_command_name), so a typo can't shadow 'ls'.
+wizard_change_command() {
+    local rc name dir=${DEST_DIR:-$BIN_DIR} p other paths=()
+    while true; do
+        rc=0; ask_line "Command name (Enter keeps ${BIN_NAME})" || rc=$?
+        case $rc in 1|2) ((rc == 1)) && warn "No answer (no input); cancelled."; return 1 ;; esac
+        name=$ANSWER
+        if [[ -z $name || $name == "$BIN_NAME" ]]; then return 0; fi
+        if [[ ! $name =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$ ]]; then
+            warn "Use letters, digits and . _ + - only, starting with a letter or digit."
+            continue
+        fi
+        if compgen -b -k | grep -qxF -- "$name"; then warn "'${name}' is a shell command; pick another name."; continue; fi
+        IFS=: read -r -a paths <<< "$FIND_PATH"
+        other=""
+        for p in "${paths[@]}"; do
+            [[ -n $p && $p != "$dir" ]] || continue
+            if [[ -e "${p}/${name}" || -L "${p}/${name}" ]]; then other="${p}/${name}"; break; fi
+        done
+        if [[ -n $other ]]; then warn "'${name}' is already a command (${other}); pick another name."; continue; fi
+        if [[ -e "${dir}/${name}" || -L "${dir}/${name}" ]]; then warn "${dir}/${name} already exists; pick another name."; continue; fi
+        W_CMD_NAME=$name
+        return 0
+    done
+}
+
+# Any file relup could install from the release, of either kind and for any architecture.
+# Sets W_ASSET_CHANGED when another file was picked.
+wizard_change_file() {
+    local rows=() row name size url i=0
+    W_ASSET_CHANGED=""
+    mapfile -t rows < <(all_install_rows)
+    info
+    info "Files in ${W_TAGNAME} that ${TOOL_NAME} could install:"
+    for row in "${rows[@]}"; do
+        i=$((i + 1))
+        IFS=$'\t' read -r name size url <<< "$row"
+        printf '  %2d) %s  (%s)\n' "$i" "$name" "$(fmt_size "$size")"
+    done
+    info "   0) Keep ${W_ASSET}"
+    while true; do
+        ask_choice "File number" 0 || return 1
+        number_answer || ANSWER=-1
+        if ((ANSWER == 0)); then return 0; fi
+        if ((ANSWER >= 1 && ANSWER <= i)); then break; fi
+        warn "Please enter a number from 0 to ${i}."
+    done
+    IFS=$'\t' read -r name size url <<< "${rows[ANSWER-1]}"
+    [[ $name != "$W_ASSET" ]] || return 0
+    W_ASSET=$name; W_ASSET_URL=$url; W_ASSET_CHANGED=1; W_KIND_NOTE=""
+    if [[ ${name,,} == *.rpm ]]; then W_KIND=rpm; else W_KIND=binary; fi
+}
+
 add_program() {  # add_program [url|owner/repo]
     local input=${1:-} prefix version regex name id file pkg="" installed status target v how="" choice=""
     W_ARCHIVE_HINT=""   # a hint from an earlier add in the same session must not show up here
@@ -2917,101 +3043,125 @@ add_program() {  # add_program [url|owner/repo]
     if ! jq -en --arg re "$regex" --arg n "$W_ASSET" '$n | test($re)' >/dev/null 2>&1; then
         warn "Generated pattern doesn't match the chosen file; you may need to edit it afterwards."
     fi
-    wizard_pick_version "$prefix" "$regex" || return 1
+    wizard_versions "$prefix" "$regex" || return 1
 
-    # Everything below is worked out automatically; nothing here needs typing.
-    name=$(default_name_from_asset "$W_ASSET")
-    [[ -n $name ]] || name=$(pretty_name "${W_REPO#*/}")
-    id=$(slugify "$name")
-    [[ -n $id ]] || { err "Could not derive a name for this program."; return 1; }
-    INSTALL=$W_KIND; PKG=$id; BIN_NAME=$id; DEST_DIR=""; APP_ID=$id; NAME=$name
-    if [[ $W_KIND == rpm ]]; then
-        info
-        info "Reading package details..."
-        detect_rpm_pkg "$W_ASSET" "$W_ASSET_URL"
-        pkg=$DETECTED_PKG; PKG=$pkg
-        target="  Package:     ${pkg}"
-    else
-        target="  Installs to: $(binary_dest)"
-        # the name of the program inside an archive is only known once it is downloaded
-        if is_archive_name "$W_ASSET"; then target+="   (or the name of the program inside the archive)"; fi
-    fi
-    local known_json
-    known_json=$(jq -c --arg p "$prefix" --arg re "$regex" --argjson pre true "${MATCHING_RELEASES_JQ}"' | {known: [ .[] | {version, digest: .asset.digest} ]}' \
-                    <<< "$W_RELEASES" 2>/dev/null) || known_json='{"known":[]}'
-    installed=$(get_installed_version) || installed="none"
-    W_NOTES=(); W_LOOKED=""; W_TRACK_FOUND=0
-    if [[ $installed == none ]]; then
-        wizard_find_existing "$id" "$name" "$known_json" || return 1
-        if ((W_TRACK_FOUND)); then
-            target="  Installs to: $(binary_dest)   (the copy that was already there)"
-            installed=$(get_installed_version) || installed="none"
+    # Everything below is worked out automatically; nothing here needs typing. The summary's question
+    # also offers "c = change" (version, command name, file); then the summary is shown again. What
+    # depends on the file and the command name (the package name, copies already installed) is only
+    # worked out again when one of those changed.
+    local key="" last_key="" rc=0 assumed="" known_json sig signature sig_found note dup_id dup_name track_default
+    W_CMD_NAME=""
+    while true; do
+        key="${W_KIND}|${W_ASSET}|${W_CMD_NAME}"
+        if [[ $key != "$last_key" ]]; then
+                last_key=$key; how=""; assumed=""
+                name=$(default_name_from_asset "$W_ASSET")
+                [[ -n $name ]] || name=$(pretty_name "${W_REPO#*/}")
+                id=$(slugify "$name")
+                [[ -n $id ]] || { err "Could not derive a name for this program."; return 1; }
+                INSTALL=$W_KIND; PKG=$id; BIN_NAME=$id; DEST_DIR=""; APP_ID=$id; NAME=$name
+                if [[ -n $W_CMD_NAME ]]; then BIN_NAME=$W_CMD_NAME; fi
+                if [[ $W_KIND == rpm ]]; then
+                    info
+                    info "Reading package details..."
+                    detect_rpm_pkg "$W_ASSET" "$W_ASSET_URL"
+                    pkg=$DETECTED_PKG; PKG=$pkg
+                    target="  Package:     ${pkg}"
+                else
+                    target="  Installs to: $(binary_dest)"
+                    # the name of the program inside an archive is only known once it is downloaded
+                    if is_archive_name "$W_ASSET" && [[ -z $W_CMD_NAME ]]; then target+="   (or the name of the program inside the archive)"; fi
+                fi
+                known_json=$(jq -c --arg p "$prefix" --arg re "$regex" --argjson pre true "${MATCHING_RELEASES_JQ}"' | {known: [ .[] | {version, digest: .asset.digest} ]}' \
+                                <<< "$W_RELEASES" 2>/dev/null) || known_json='{"known":[]}'
+                installed=$(get_installed_version) || installed="none"
+                W_NOTES=(); W_LOOKED=""; W_TRACK_FOUND=0
+                if [[ $installed == none ]]; then
+                    wizard_find_existing "$id" "$name" "$known_json" || return 1
+                    if ((W_TRACK_FOUND)); then
+                        target="  Installs to: $(binary_dest)   (the copy that was already there)"
+                        installed=$(get_installed_version) || installed="none"
+                    fi
+                fi
+                if [[ $W_KIND == binary && $installed == unknown ]] && v=$(identify_by_checksum "$(binary_dest)" "$known_json"); then
+                    installed=$v; assumed=$v; how=" (recognised from its checksum)"   # recorded once the program is saved
+                fi
+                if [[ $W_KIND == binary && $installed == unknown ]]; then
+                    wizard_ask_installed_version "$prefix" "$regex" || rc=$?
+                    case $rc in
+                        0) assumed=$W_ASSUMED_VERSION; installed=$assumed; how=" (as you said)" ;;
+                        2) ;;
+                        *) return 1 ;;
+                    esac
+                fi
+                case $installed in
+                    none)    status="not installed" ;;
+                    unknown) status="a copy ${TOOL_NAME} didn't install is there; it matches no recent release, so the first update replaces it" ;;
+                    *)       status="installed: ${installed}${how}, since $(get_installed_date)" ;;
+                esac
+                if [[ $W_KIND == rpm && $DETECT_SURE -eq 0 ]]; then status+="; name is a guess and will be double-checked on install"; fi
+        fi   # end of what depends on the file and the command name
+        # What the chosen release offers beyond a checksum (read from the list already fetched)
+        sig=""; signature=""; sig_found=""; choice=""
+        VERIFY_SIGNATURE="auto"; SIGNING_KEY=""; W_SIGNING_KEY=""
+        if [[ -n $W_CHOICE_JSON ]]; then
+            parse_latest "$W_CHOICE_JSON"
+            sig=$(describe_release); signature=$(describe_signature); sig_found=$(find_signature)
+            case $W_CHOICE in
+                latest) choice="${LATEST_VER} (the latest${LATEST_DATE:+, released ${LATEST_DATE}})" ;;
+                older)  choice="${LATEST_VER} (an older release; the latest is ${W_LATEST_TAG}, which the next update offers)" ;;
+                pre)    if [[ $W_PRERELEASES == yes ]]; then
+                            choice="${LATEST_VER} (pre-release; updates bring pre-releases too)"
+                        else
+                            choice="${LATEST_VER} (pre-release; updates bring final releases only)"
+                        fi ;;
+            esac
         fi
-    fi
-    local assumed="" rc=0
-    if [[ $W_KIND == binary && $installed == unknown ]] && v=$(identify_by_checksum "$(binary_dest)" "$known_json"); then
-        installed=$v; assumed=$v; how=" (recognised from its checksum)"   # recorded once the program is saved
-    fi
-    if [[ $W_KIND == binary && $installed == unknown ]]; then
-        wizard_ask_installed_version "$prefix" "$regex" || rc=$?
-        case $rc in
-            0) assumed=$W_ASSUMED_VERSION; installed=$assumed; how=" (as you said)" ;;
-            2) ;;
-            *) return 1 ;;
-        esac
-    fi
-    case $installed in
-        none)    status="not installed" ;;
-        unknown) status="a copy ${TOOL_NAME} didn't install is there; it matches no recent release, so the first update replaces it" ;;
-        *)       status="installed: ${installed}${how}, since $(get_installed_date)" ;;
-    esac
-    if [[ $W_KIND == rpm && $DETECT_SURE -eq 0 ]]; then status+="; name is a guess and will be double-checked on install"; fi
-    # What the chosen release offers beyond a checksum (read from the list already fetched)
-    local sig="" signature="" sig_found=""
-    VERIFY_SIGNATURE="auto"; SIGNING_KEY=""; W_SIGNING_KEY=""
-    if [[ -n $W_CHOICE_JSON ]]; then
-        parse_latest "$W_CHOICE_JSON"
-        sig=$(describe_release); signature=$(describe_signature); sig_found=$(find_signature)
-        case $W_CHOICE in
-            latest) choice="${LATEST_VER} (the latest${LATEST_DATE:+, released ${LATEST_DATE}})" ;;
-            older)  choice="${LATEST_VER} (an older release; the latest is ${W_LATEST_TAG}, which the next update offers)" ;;
-            pre)    if [[ $W_PRERELEASES == yes ]]; then
-                        choice="${LATEST_VER} (pre-release; updates bring pre-releases too)"
-                    else
-                        choice="${LATEST_VER} (pre-release; updates bring final releases only)"
-                    fi ;;
-        esac
-    fi
 
-    info
-    info "${C_BLD}Ready to track:${C_RST}"
-    info "  Program:     ${name}   (id: ${id})"
-    info "  Repository:  ${W_REPO}"
-    local shown_file=$W_ASSET
-    if [[ -n $W_CHOICE_JSON ]]; then shown_file=$LATEST_NAME; fi   # the chosen release's own file
-    if [[ $W_KIND == binary ]] && is_archive_name "$shown_file"; then shown_file+="   (the program inside is unpacked when installing)"; fi
-    info "  File:        ${shown_file}"
-    if [[ -n $W_KIND_NOTE ]]; then info "               ${W_KIND_NOTE}"; fi
-    if [[ -n $choice ]]; then info "  Version:     ${choice}"; fi
-    info "${target}   [${status}]"
-    if [[ $installed == none && -n $W_LOOKED ]]; then info "  Looked in:   ${W_LOOKED}"; fi
-    local note
-    for note in "${W_NOTES[@]}"; do warn "  Note: ${note}"; done
-    if [[ -n $signature ]]; then info "  Signature:   ${signature}"; fi
-    if [[ -n $sig ]]; then info "  Release:     ${sig}"; fi
-    if [[ $W_KIND == binary ]]; then
-        case ":${PATH}:" in *":${DEST_DIR:-$BIN_DIR}:"*) ;; *) warn "  Note: ${DEST_DIR:-$BIN_DIR} is not in your PATH." ;; esac
-    fi
-    file="${APPS_DIR}/${id}.conf"
-    if [[ -f $file ]]; then warn "  Note: ${id}.conf already exists and would be replaced."; fi
-    # A config under another name that already covers this file would make a near-duplicate entry.
-    local dup_id dup_name track_default=y
-    while IFS=$'\t' read -r dup_id dup_name; do
-        [[ -n $dup_id && $dup_id != "$id" ]] || continue
-        warn "  Note: this file is already tracked as '${dup_name}' (${dup_id}.conf). Saving would track the same program twice."
-        track_default=n
-    done < <(tracking_configs "$W_REPO" "$prefix" "$W_ASSET")
-    confirm_strict "Track this program?" "$track_default" || { info "Cancelled."; return 1; }
+        info
+        info "${C_BLD}Ready to track:${C_RST}"
+        info "  Program:     ${name}   (id: ${id})"
+        info "  Repository:  ${W_REPO}"
+        local shown_file=$W_ASSET
+        if [[ -n $W_CHOICE_JSON ]]; then shown_file=$LATEST_NAME; fi   # the chosen release's own file
+        if [[ $W_KIND == binary ]] && is_archive_name "$shown_file"; then shown_file+="   (the program inside is unpacked when installing)"; fi
+        info "  File:        ${shown_file}"
+        if [[ -n $W_KIND_NOTE ]]; then info "               ${W_KIND_NOTE}"; fi
+        if [[ -n $choice ]]; then info "  Version:     ${choice}"; fi
+        info "${target}   [${status}]"
+        if [[ $installed == none && -n $W_LOOKED ]]; then info "  Looked in:   ${W_LOOKED}"; fi
+        for note in "${W_NOTES[@]}"; do warn "  Note: ${note}"; done
+        if [[ -n $signature ]]; then info "  Signature:   ${signature}"; fi
+        if [[ -n $sig ]]; then info "  Release:     ${sig}"; fi
+        if [[ $W_KIND == binary ]]; then
+            case ":${PATH}:" in *":${DEST_DIR:-$BIN_DIR}:"*) ;; *) warn "  Note: ${DEST_DIR:-$BIN_DIR} is not in your PATH." ;; esac
+        fi
+        file="${APPS_DIR}/${id}.conf"
+        if [[ -f $file ]]; then warn "  Note: ${id}.conf already exists and would be replaced."; fi
+        # A config under another name that already covers this file would make a near-duplicate entry.
+        track_default=y
+        while IFS=$'\t' read -r dup_id dup_name; do
+            [[ -n $dup_id && $dup_id != "$id" ]] || continue
+            warn "  Note: this file is already tracked as '${dup_name}' (${dup_id}.conf). Saving would track the same program twice."
+            track_default=n
+        done < <(tracking_configs "$W_REPO" "$prefix" "$W_ASSET")
+        rc=0; confirm_or_change "Track this program?" "$track_default" || rc=$?
+        case $rc in
+            0) break ;;
+            3) ;;
+            *) info "Cancelled."; return 1 ;;
+        esac
+        wizard_change_menu || return 1
+        case $W_CHANGE in
+            version) wizard_change_version || return 1 ;;
+            command) wizard_change_command || return 1 ;;
+            file)    wizard_change_file || return 1
+                     if [[ -n $W_ASSET_CHANGED ]]; then
+                         regex=$(build_asset_regex "$W_ASSET" "$version")
+                         wizard_versions "$prefix" "$regex" || return 1
+                     fi ;;
+        esac
+    done
     if [[ -f $file ]]; then
         confirm_strict "Replace the existing ${id}.conf?" n || { info "Cancelled."; return 1; }
     fi

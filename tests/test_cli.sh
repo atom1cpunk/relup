@@ -212,7 +212,7 @@ test_add_asks_again_after_invalid_number() {
     local r=acme/tool
     set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")" \
         "$(mk_release v1.0.0 "$(mk_asset $r v1.0.0 tool-1.0.0.AppImage "$(fake_elf 1)")")"
-    run cli add acme/tool <<< $'7\nabc\n1\ny\nn'      # the version choice: latest or previous
+    run cli add acme/tool <<< $'c\n1\n7\nabc\n1\ny\nn' # change, version: latest or previous
     assert_status 0
     assert_contains "Please enter a number from 1 to 2."
     assert_exists "$APPS/tool.conf"
@@ -224,7 +224,7 @@ test_add_recognises_existing_copy() {        # the Caligula case from the live t
         "$(mk_release v0.5.0 "$(mk_asset $r v0.5.0 caligula-x86_64-linux "$(fake_elf 0.5.0)")")" \
         "$(mk_release v0.4.0 --date 2026-01-01 "$(mk_asset $r v0.4.0 caligula-x86_64-linux "$(fake_elf 0.4.0)")")"
     printf %s "$(fake_elf 0.5.0)" > "$BIN/caligula"   # byte-identical to the release file
-    run cli add ifd3f/caligula <<< $'1\ny'      # latest, track (this machine's build is taken)
+    run cli add ifd3f/caligula <<< $'y'         # track (the latest, this machine's build: no questions)
     assert_status 0
     assert_contains "Installs to: $BIN/caligula   [installed: 0.5.0 (recognised from its checksum), since"
     assert_contains "-> up to date"
@@ -246,7 +246,7 @@ older_tool() {  # acme/tool v2.0.0 and v1.0.0, AppImages; <older-digest> for v1.
 
 test_add_older_release_installs_it_on_purpose() {
     older_tool
-    run cli add acme/tool <<< $'2\n1\ny\ny'             # previous versions, v1.0.0, track, proceed
+    run cli add acme/tool <<< $'c\n1\n2\n1\ny\ny'       # change, version, previous versions, v1.0.0, track, proceed
     assert_status 0
     assert_contains "Which version do you want to install?"
     assert_contains "   1) Latest: v2.0.0  (2026-11-20)"
@@ -273,12 +273,12 @@ test_add_older_release_installs_it_on_purpose() {
 
 test_add_version_lists_lead_back() {
     older_tool
-    run cli add acme/tool <<< $'2\n0\n1\ny\nn'          # previous versions, back, latest, track, don't install
+    run cli add acme/tool <<< $'c\n1\n2\n0\n1\ny\nn'    # change, version, previous versions, back, latest, track, don't install
     assert_status 0
     assert_contains "Version:     2.0.0 (the latest, released 2026-11-20)"
     assert_contains "Tool: not installed -> 2.0.0"
     assert_contains "Skipped tool."
-    run cli add acme/tool <<< $'2\n5\n1\ny\ny\nn'       # out of range asks again; (y = replace) don't install
+    run cli add acme/tool <<< $'c\n1\n2\n5\n1\ny\ny\nn' # out of range asks again; (y = replace) don't install
     assert_contains "Please enter a number from 0 to 1."
     assert_contains "Skipped tool. 'relup update tool' installs 2.0.0 whenever you like."
     assert_missing "$BIN/tool"
@@ -287,7 +287,7 @@ test_add_version_lists_lead_back() {
 
 test_add_older_release_checks_its_own_file() {
     older_tool "sha256:$(printf '0%.0s' {1..64})"        # v1.0.0's published digest is wrong
-    run cli add acme/tool <<< $'2\n1\ny\ny'
+    run cli add acme/tool <<< $'c\n1\n2\n1\ny\ny'
     assert_contains "CHECKSUM MISMATCH"
     assert_contains "tool: not updated."
     assert_missing "$BIN/tool"
@@ -297,7 +297,7 @@ test_add_older_release_never_downgrades() {
     older_tool
     mkdir -p "$STATE"; printf %s "$(fake_elf 1.5)" > "$BIN/tool"
     printf "VERSION='1.5.0'\nFILE='%s'\n" "$BIN/tool" > "$STATE/tool"   # relup installed 1.5.0
-    run cli -y add acme/tool <<< $'2\n1\ny'               # older than what is installed: nothing is installed,
+    run cli -y add acme/tool <<< $'c\n1\n2\n1\ny'               # older than what is installed: nothing is installed,
     assert_status 0                                       # not even the latest (-y answers "Proceed?")
     assert_contains "Tool 1.5.0 is installed, which is the same as or newer than 1.0.0 (the version you chose); relup never installs an older version over a newer one."
     assert_contains "The latest version, 2.0.0, is available; 'relup update tool' installs it."
@@ -327,7 +327,7 @@ pre_tool() {
 
 test_add_pre_release_one_off() {
     pre_tool
-    run cli add acme/tool <<< $'2\n1\nn\ny\ny'          # pre-releases, the beta, don't keep them, track, proceed
+    run cli add acme/tool <<< $'c\n1\n2\n1\nn\ny\ny'    # change, version, pre-releases, the beta, don't keep them, track, proceed
     assert_status 0
     assert_contains "   2) Pre-releases (1)"
     assert_contains "   3) Previous versions (1)"
@@ -352,7 +352,7 @@ test_add_pre_release_one_off() {
 
 test_add_pre_release_followed() {
     pre_tool
-    run cli add acme/tool <<< $'2\n1\ny\ny\ny'          # keep getting pre-releases
+    run cli add acme/tool <<< $'c\n1\n2\n1\ny\ny\ny'    # change, version, pre-releases, the beta, keep getting them, track, proceed
     assert_status 0
     assert_contains "Version:     2.1.0-beta.1 (pre-release; updates bring pre-releases too)"
     assert_contains "Tool: not installed -> 2.1.0-beta.1"
@@ -375,7 +375,7 @@ test_add_only_pre_releases() {
     set_releases $r \
         "$(mk_release v0.2.0-alpha --pre "$(mk_asset $r v0.2.0-alpha tool-0.2.0-alpha.AppImage "$(fake_elf a2)")")" \
         "$(mk_release v0.1.0-alpha --pre --date 2026-01-01 "$(mk_asset $r v0.1.0-alpha tool-0.1.0-alpha.AppImage "$(fake_elf a1)")")"
-    run cli add acme/tool <<< $'1\ny\nn'                # the newest alpha, track, don't install
+    run cli add acme/tool <<< $'y\nn'                   # the newest alpha (no question), track, don't install
     assert_status 0
     assert_contains "There are no final releases yet, only pre-releases"
     assert_not_contains "0) Back"
@@ -390,12 +390,12 @@ test_add_picks_product_in_shared_repo() {
         "$(mk_release photos-v1.2.0 --date 2026-11-25 "$(mk_asset $r photos-v1.2.0 ente-photos-1.2.0.AppImage "$(fake_elf p)")")" \
         "$(mk_release auth-v4.4.27 "$(mk_asset $r auth-v4.4.27 ente-auth-4.4.27-x86_64.AppImage "$(fake_elf a)")")" \
         "$(mk_release auth-v4.4.26 --date 2026-11-01 "$(mk_asset $r auth-v4.4.26 ente-auth-4.4.26-x86_64.AppImage "$(fake_elf a0)")")"
-    run cli add ente/ente <<< $'2\n1\ny\nn'             # product 2 (auth), latest, track, don't install
+    run cli add ente/ente <<< $'2\ny\nn'                # product 2 (auth), track, don't install
     assert_status 0
     assert_contains "ente/ente publishes several programs"
     assert_line '^ +1\) Ente Photos +newest: photos-v1\.2\.0'
     assert_line '^ +2\) Ente Auth +newest: auth-v4\.4\.27'
-    assert_contains "   2) Previous versions (1)"
+    assert_not_contains "Which version"
     assert_file_contains "$APPS/ente-auth.conf" "TAG_PREFIX='auth-v'"
     # "v1.0" and "1.0" tags are one product, not two
     r=acme/tool
@@ -494,7 +494,7 @@ jellyfin_like() {  # jellyfin_like <linux-file-name-in-pre-releases>
 
 test_add_takes_files_from_pre_release_when_final_has_none() {
     jellyfin_like jellyfin-desktop-vVER-linux-x86_64.AppImage   # as if the AppImage weren't zipped
-    run cli add jellyfin/jellyfin-desktop <<< $'1\ny\nn'      # the newest pre-release, track, don't install
+    run cli add jellyfin/jellyfin-desktop <<< $'y\nn'         # track (the newest pre-release), don't install
     assert_status 0
     assert_contains "The newest final release, v1.12.0, has no files relup can install; using v2.1.0-pre2 (a pre-release) to recognise the program's files."
     assert_contains "There are no final releases yet, only pre-releases"
@@ -661,4 +661,55 @@ test_add_lists_other_builds_when_none_fits_this_machine() {
     assert_contains "is built for x86_64 (this machine); showing every file relup could install."
     assert_contains "File number"
     assert_file_contains "$APPS/tool.conf" 'riscv64\.AppImage'
+}
+
+# 0.4.1: one question in the summary, "Track this program? [Y/n, c = change]"
+test_add_change_command_name() {
+    local r=acme/tool
+    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0-x86_64.AppImage "$(fake_elf 2)")")"
+    printf 'other\n' > "$SYSBIN/taken"
+    # change, command name (the only choice: one release, one file); refused names, then "mytool"
+    run cli add acme/tool <<< $'c\n1\ncd\nbad/name\n-x\ntaken\nmytool\ny\nn'
+    assert_status 0
+    assert_contains "Track this program? [Y/n, c = change]"
+    assert_contains "   1) Command name: tool"
+    assert_not_contains "Version: v2.0.0"            # nothing to choose: one release
+    assert_contains "'cd' is a shell command; pick another name."
+    assert_contains "Use letters, digits and . _ + - only, starting with a letter or digit."
+    assert_contains "'taken' is already a command ($SYSBIN/taken); pick another name."
+    assert_contains "Installs to: $BIN/mytool   [not installed]"
+    assert_file_contains "$APPS/tool.conf" "BIN_NAME='mytool'"
+    # Enter keeps the name; 0 goes back without changing anything
+    rm "$APPS/tool.conf"
+    run cli add acme/tool <<< $'c\n1\n\nc\n0\ny\nn'
+    assert_status 0
+    assert_file_contains "$APPS/tool.conf" "BIN_NAME='tool'"
+}
+
+test_add_change_file_to_the_other_kind() {
+    both_kinds_release
+    # change, file (the rpm has no command name to change), the x86_64 AppImage, track, don't install
+    run cli add acme/tool <<< $'c\n1\n3\ny\nn'
+    assert_status 0
+    assert_contains "   1) File: tool-2.0.0-1.x86_64.rpm"
+    assert_contains "   0) Keep tool-2.0.0-1.x86_64.rpm"
+    assert_contains "File:        tool-2.0.0-linux-x86_64.AppImage"
+    assert_file_contains "$APPS/tool.conf" "INSTALL='binary'"
+    assert_file_contains "$APPS/tool.conf" 'linux-x86_64\.AppImage'
+}
+
+test_add_nothing_to_change_and_ways_out() {
+    local r=acme/tool
+    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm "$(fake_rpm tool 2.0.0)")")"
+    run cli add acme/tool <<< $'c\ny\nn'
+    assert_status 0
+    assert_contains "There is nothing else to choose for this program."
+    assert_exists "$APPS/tool.conf"
+    rm "$APPS/tool.conf"
+    both_kinds_release
+    run cli add acme/tool <<< $'c\nq'                # q at the change menu
+    assert_contains "Cancelled."
+    assert_missing "$APPS/tool.conf"
+    run cli -y add acme/tool < /dev/null             # -y never answers the summary's question
+    assert_missing "$APPS/tool.conf"
 }

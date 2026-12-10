@@ -13,7 +13,7 @@ one_tool() {  # acme/tool v2.0.0 and v1.0.0, AppImages
 
 test_says_where_it_looked() {
     one_tool
-    run cli add acme/tool <<< $'1\ny\nn'                # latest, track, don't install
+    run cli add acme/tool <<< $'y\nn'                   # track, don't install
     assert_status 0
     assert_contains "[not installed]"
     assert_contains "Looked in:   ~/.local/bin/tool, your PATH, ~/Applications, $OPT, Flatpak apps"
@@ -23,7 +23,7 @@ test_says_where_it_looked() {
 test_copy_in_path_can_be_tracked() {
     one_tool
     printf %s "$(fake_elf 1)" > "$SYSBIN/tool"; chmod +x "$SYSBIN/tool"   # the v1.0.0 file, put there by hand
-    run cli add acme/tool <<< $'1\n1\ny\ny'             # latest, track that file, track, proceed
+    run cli add acme/tool <<< $'1\ny\ny'                # track that file, track, proceed
     assert_status 0
     assert_contains "Tool seems to be installed already: $SYSBIN/tool (version 1.0.0, recognised from its checksum)."
     assert_contains "1) Track that file: relup updates it where it is"
@@ -39,7 +39,7 @@ test_copy_in_path_can_be_tracked() {
 test_copy_in_path_left_alone_on_request() {
     one_tool
     printf 'not a release file' > "$SYSBIN/tool"; chmod +x "$SYSBIN/tool"
-    run cli add acme/tool <<< $'1\n2\ny\ny'             # install relup's own copy instead
+    run cli add acme/tool <<< $'2\ny\ny'                # install relup's own copy instead
     assert_status 0
     assert_contains "(version unknown)"
     assert_contains "Note: Another copy is at $SYSBIN/tool; installing adds a second one (whichever comes first in your PATH runs)."
@@ -53,7 +53,7 @@ test_appimage_in_applications_via_symlink() {
     mkdir -p "$HOME/Applications"
     printf %s "$(fake_elf 2)" > "$HOME/Applications/Tool-x86_64.AppImage"; chmod +x "$HOME/Applications/Tool-x86_64.AppImage"
     ln -s "$HOME/Applications/Tool-x86_64.AppImage" "$SYSBIN/tool"
-    run cli add acme/tool <<< $'1\n1\ny'                # latest, track that file, track
+    run cli add acme/tool <<< $'1\ny'                   # track that file, track
     assert_status 0
     assert_contains "Tool seems to be installed already: $SYSBIN/tool -> ~/Applications/Tool-x86_64.AppImage (version 2.0.0, recognised from its checksum)."
     assert_not_contains "Another copy"                  # the link and the file are one copy
@@ -67,7 +67,7 @@ test_file_from_a_package_is_only_mentioned() {
     printf %s "$(fake_elf 1)" > "$SYSBIN/tool"; chmod +x "$SYSBIN/tool"
     rpm_installed tool-bin 1.0.0
     printf '%s\ttool-bin\n' "$SYSBIN/tool" > "$MOCK_RPMDB/.owners"
-    run cli add acme/tool <<< $'1\ny\nn'
+    run cli add acme/tool <<< $'y\nn'
     assert_status 0
     assert_not_contains "seems to be installed already"
     assert_contains "Note: $SYSBIN/tool belongs to the package tool-bin (installed with dnf)."
@@ -77,14 +77,14 @@ test_file_from_a_package_is_only_mentioned() {
 test_folder_in_opt_is_only_mentioned() {
     one_tool
     mkdir -p "$OPT/Tool"
-    run cli add acme/tool <<< $'1\ny\nn'
+    run cli add acme/tool <<< $'y\nn'
     assert_contains "Note: Found the folder $OPT/Tool; relup doesn't manage it."
 }
 
 test_flatpak_copy_is_warned_about() {
     one_tool
     printf 'com.acme.Tool\tTool\t1.9.0\norg.other.Thing\tThing\t1.0\n' > "$MOCK_FLATPAK"
-    run cli add acme/tool <<< $'1\ny\nn'
+    run cli add acme/tool <<< $'y\nn'
     assert_status 0
     assert_contains "Note: A Flatpak of Tool is installed (com.acme.Tool 1.9.0). Installing from GitHub adds a second copy; the Flatpak keeps its own data in ~/.var/app/com.acme.Tool/."
     assert_not_contains "Thing"
@@ -138,7 +138,7 @@ test_file_inside_an_application_folder_is_not_offered() {
     mkdir -p "$OPT/tool"
     printf %s "$(fake_elf 1)" > "$OPT/tool/tool"; chmod +x "$OPT/tool/tool"; : > "$OPT/tool/libxul.so"
     ln -s "$OPT/tool/tool" "$SYSBIN/tool"
-    run cli add acme/tool <<< $'1\ny\nn'                # latest, track, don't install
+    run cli add acme/tool <<< $'y\nn'                   # track, don't install
     assert_status 0
     assert_not_contains "Track that file"
     assert_contains "Note: $SYSBIN/tool is part of the folder $OPT/tool (another installation); relup doesn't manage it."

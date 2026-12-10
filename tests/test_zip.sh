@@ -102,7 +102,7 @@ test_add_jellyfin_zipped_appimage() {
         "$(mk_release v1.12.0 --date 2025-03-20 \
             "$(mk_asset $r v1.12.0 jellyfin-media-player_1.12.0-noble.deb deb)" \
             "$(mk_asset $r v1.12.0 JellyfinMediaPlayer-1.12.0-windows-x64.exe exe)")"
-    run cli add jellyfin/jellyfin-desktop <<< $'1\ny\ny'      # the pre-release, track, proceed
+    run cli add jellyfin/jellyfin-desktop <<< $'y\ny'         # track (the pre-release), proceed
     assert_status 0
     assert_contains "using v2.1.0-pre2 (a pre-release) to recognise the program's files"
     assert_contains "File:        jellyfin-desktop-v2.1.0-pre2-linux-appimage-x86_64.zip   (the program inside is unpacked when installing)"
@@ -138,7 +138,7 @@ hand_installed_zip_tool() {
 test_wizard_asks_which_version_is_installed() {
     skip_without_unzip
     hand_installed_zip_tool
-    run cli add acme/tool <<< $'1\n2\ny\ny'             # latest, "it's v1.0.0", track, proceed
+    run cli add acme/tool <<< $'2\ny\ny'                # "it's v1.0.0", track, proceed
     assert_status 0
     # shellcheck disable=SC2088  # relup prints the ~ literally
     assert_contains "~/.local/bin/tool is already there, but relup can't tell its version (its checksum matches no file GitHub lists)."
@@ -156,7 +156,7 @@ test_wizard_asks_which_version_is_installed() {
 test_wizard_installed_version_unknown_by_default() {
     skip_without_unzip
     hand_installed_zip_tool
-    run cli add acme/tool <<< $'1\n\ny\nn'              # latest, Enter = don't know, track, don't replace
+    run cli add acme/tool <<< $'\ny\nn'                 # Enter = don't know, track, don't replace
     assert_status 0
     assert_contains "a copy relup didn't install is there; it matches no recent release, so the first update replaces it"
     assert_contains "Replace $BIN/tool with 2.0.0?"
