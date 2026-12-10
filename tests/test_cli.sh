@@ -117,10 +117,10 @@ test_add_rpm_program() {
     set_releases $r "$(mk_release v2.0.0 \
         "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm "$(fake_rpm tool-bin 2.0.0)")" \
         "$(mk_asset $r v2.0.0 tool-2.0.0-1.aarch64.rpm "$(fake_rpm tool-bin 2.0.0)")")"
-    # this machine's architecture, track it, don't install now (one release: no version question)
-    run cli add https://github.com/acme/tool/releases <<< $'1\ny\nn'
+    # track it, don't install now (this machine's build is taken; one release: no version question)
+    run cli add https://github.com/acme/tool/releases <<< $'y\nn'
     assert_status 0
-    assert_contains "Which build do you want?"
+    assert_not_contains "Which build"
     assert_contains "Package:     tool-bin   [not installed]"
     local f="$APPS/tool.conf"
     assert_exists "$f"
@@ -155,10 +155,12 @@ test_add_chooses_single_file_over_rpm() {
         "$(mk_asset $r v1.19.0 LocalSend-1.19.0-linux-x86-64.AppImage "$(fake_elf 1.19.0)")" \
         "$(mk_asset $r v1.19.0 LocalSend-1.19.0-linux-x86-64.tar.gz "tgz")" \
         "$(mk_asset $r v1.19.0 LocalSend-1.19.0-windows-x86-64.exe "exe")")"
-    # kind 2 (single file), this machine's architecture, track it, install now
-    run cli add localsend/localsend <<< $'2\n1\ny\ny'
+    # INSTALL_TYPE=binary: the single file without a question; track it, install now
+    echo "INSTALL_TYPE=binary" >> "$CONF_DIR/settings.conf"
+    run cli add localsend/localsend <<< $'y\ny'
     assert_status 0
-    assert_contains "This release has two kinds of files you could install"
+    assert_not_contains "two kinds of files"
+    assert_not_contains "Which build"
     local f="$APPS/localsend.conf"
     assert_file_contains "$f" "NAME='LocalSend'"
     assert_file_contains "$f" "ASSET_REGEX='^LocalSend-[0-9][0-9.]*([-.~_]?(alpha|beta|rc|pre|preview|dev|a|b)[0-9.]*)?-linux-x86-64\.AppImage\$'"
@@ -176,10 +178,11 @@ test_add_zen_browser_finds_appimage() {
     done
     args+=("$(mk_asset $r 1.24.3b zen-x86_64.AppImage "$(fake_elf 1.24.3b)")")
     set_releases $r "$(mk_release 1.24.3b "${args[@]}")"
-    # this machine's architecture, track it, don't install now
-    run cli add https://github.com/zen-browser/desktop/releases <<< $'1\ny\nn'
+    # track it, don't install now (this machine's build is taken without asking)
+    run cli add https://github.com/zen-browser/desktop/releases <<< $'y\nn'
     assert_status 0
-    assert_not_contains "No file in that release mentions that architecture"
+    assert_not_contains "is built for"
+    assert_not_contains "Which build"
     assert_not_contains ".mar"
     assert_contains "File: zen-x86_64.AppImage"
     assert_file_contains "$APPS/zen.conf" "ASSET_REGEX='^zen-x86_64\.AppImage\$'"
@@ -195,13 +198,11 @@ test_add_can_be_cancelled_at_every_question() {
         "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm "$(fake_rpm tool 2.0.0)")" \
         "$(mk_asset $r v2.0.0 tool-2.0.0-linux-x86_64.AppImage "$(fake_elf 2)")" \
         "$(mk_asset $r v2.0.0 tool-2.0.0-linux-arm64.AppImage "$(fake_elf 2)")")"
-    local answers
-    for answers in 'q' $'2\nq'; do                  # kind, architecture
-        run cli add acme/tool <<< "$answers"
-        assert_contains "(q to cancel)"
-        assert_contains "Cancelled."
-        assert_missing "$APPS/tool.conf"
-    done
+    echo "INSTALL_TYPE=ask" >> "$CONF_DIR/settings.conf"   # so the kind of file is asked
+    run cli add acme/tool <<< 'q'                  # kind
+    assert_contains "(q to cancel)"
+    assert_contains "Cancelled."
+    assert_missing "$APPS/tool.conf"
     run cli add <<< 'q'                            # the first question too
     assert_contains "Cancelled."
     assert_no_sudo
@@ -223,7 +224,7 @@ test_add_recognises_existing_copy() {        # the Caligula case from the live t
         "$(mk_release v0.5.0 "$(mk_asset $r v0.5.0 caligula-x86_64-linux "$(fake_elf 0.5.0)")")" \
         "$(mk_release v0.4.0 --date 2026-01-01 "$(mk_asset $r v0.4.0 caligula-x86_64-linux "$(fake_elf 0.4.0)")")"
     printf %s "$(fake_elf 0.5.0)" > "$BIN/caligula"   # byte-identical to the release file
-    run cli add ifd3f/caligula <<< $'1\n1\ny'   # release, architecture, track
+    run cli add ifd3f/caligula <<< $'1\ny'      # latest, track (this machine's build is taken)
     assert_status 0
     assert_contains "Installs to: $BIN/caligula   [installed: 0.5.0 (recognised from its checksum), since"
     assert_contains "-> up to date"
@@ -389,7 +390,7 @@ test_add_picks_product_in_shared_repo() {
         "$(mk_release photos-v1.2.0 --date 2026-11-25 "$(mk_asset $r photos-v1.2.0 ente-photos-1.2.0.AppImage "$(fake_elf p)")")" \
         "$(mk_release auth-v4.4.27 "$(mk_asset $r auth-v4.4.27 ente-auth-4.4.27-x86_64.AppImage "$(fake_elf a)")")" \
         "$(mk_release auth-v4.4.26 --date 2026-11-01 "$(mk_asset $r auth-v4.4.26 ente-auth-4.4.26-x86_64.AppImage "$(fake_elf a0)")")"
-    run cli add ente/ente <<< $'2\n1\n1\ny\nn'          # product 2 (auth), x86_64, latest, track, don't install
+    run cli add ente/ente <<< $'2\n1\ny\nn'             # product 2 (auth), latest, track, don't install
     assert_status 0
     assert_contains "ente/ente publishes several products"
     assert_line '^ +1\) photos-v +newest: photos-v1\.2\.0'
@@ -461,7 +462,7 @@ jellyfin_like() {  # jellyfin_like <linux-file-name-in-pre-releases>
 
 test_add_takes_files_from_pre_release_when_final_has_none() {
     jellyfin_like jellyfin-desktop-vVER-linux-x86_64.AppImage   # as if the AppImage weren't zipped
-    run cli add jellyfin/jellyfin-desktop <<< $'1\n1\ny\nn'   # architecture, the newest pre-release, track, don't install
+    run cli add jellyfin/jellyfin-desktop <<< $'1\ny\nn'      # the newest pre-release, track, don't install
     assert_status 0
     assert_contains "The newest final release, v1.12.0, has no files relup can install; using v2.1.0-pre2 (a pre-release) to recognise the program's files."
     assert_contains "There are no final releases yet, only pre-releases"
@@ -549,4 +550,83 @@ PY
     local left
     left=$(find "$TMPDIR" "$DL" -mindepth 1 2>/dev/null)
     [[ -z $left ]] || fail "left behind after Ctrl-C:\n$left"
+}
+
+# 0.4.1: the add wizard asks neither the kind of file nor the architecture when the choice is clear.
+both_kinds_release() {  # an rpm and an AppImage for x86_64, plus arm64 builds of both
+    local r=acme/tool
+    set_releases $r "$(mk_release v2.0.0 \
+        "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm "$(fake_rpm tool 2.0.0)")" \
+        "$(mk_asset $r v2.0.0 tool-2.0.0-1.aarch64.rpm "$(fake_rpm tool 2.0.0)")" \
+        "$(mk_asset $r v2.0.0 tool-2.0.0-linux-x86_64.AppImage "$(fake_elf 2)")" \
+        "$(mk_asset $r v2.0.0 tool-2.0.0-linux-arm64.AppImage "$(fake_elf 2)")")"
+}
+
+test_add_takes_the_systems_package_format_without_asking() {
+    both_kinds_release
+    run cli add acme/tool <<< $'y\nn'
+    assert_status 0
+    assert_not_contains "two kinds of files"
+    assert_not_contains "Which build"
+    assert_file_contains "$APPS/tool.conf" "INSTALL='rpm'"
+    assert_file_contains "$APPS/tool.conf" 'x86_64\.rpm'
+    # a system without dnf: the single file
+    rm "$APPS/tool.conf"
+    RELUP_NATIVE=binary run cli add acme/tool <<< $'y\nn'
+    assert_not_contains "two kinds of files"
+    assert_file_contains "$APPS/tool.conf" "INSTALL='binary'"
+    assert_file_contains "$APPS/tool.conf" 'linux-x86_64\.AppImage'
+}
+
+test_add_install_type_ask_keeps_the_question() {
+    both_kinds_release
+    echo "INSTALL_TYPE=ask" >> "$CONF_DIR/settings.conf"
+    run cli add acme/tool <<< $'2\ny\nn'
+    assert_contains "two kinds of files"
+    assert_file_contains "$APPS/tool.conf" "INSTALL='binary'"
+}
+
+test_add_without_an_rpm_says_it_takes_the_single_file() {
+    local r=acme/tool
+    # the rpm exists only for arm64, so on x86_64 the AppImage is the one that fits
+    set_releases $r "$(mk_release v2.0.0 \
+        "$(mk_asset $r v2.0.0 tool-2.0.0-1.aarch64.rpm "$(fake_rpm tool 2.0.0)")" \
+        "$(mk_asset $r v2.0.0 tool-2.0.0-linux-x86_64.AppImage "$(fake_elf 2)")")"
+    run cli add acme/tool <<< $'y\nn'
+    assert_status 0
+    assert_contains "No .rpm package for x86_64 in this release; the single-file program is installed instead."
+    assert_file_contains "$APPS/tool.conf" "INSTALL='binary'"
+    # INSTALL_TYPE=binary and only an rpm: the rpm, said so
+    set_releases $r "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0-1.x86_64.rpm "$(fake_rpm tool 2.0.0)")")"
+    echo "INSTALL_TYPE=binary" >> "$CONF_DIR/settings.conf"
+    rm "$APPS/tool.conf"
+    run cli add acme/tool <<< $'y\nn'
+    assert_contains "No single-file program in this release; the .rpm package is installed with dnf instead."
+    assert_file_contains "$APPS/tool.conf" "INSTALL='rpm'"
+}
+
+test_add_arch_setting_picks_another_build() {
+    both_kinds_release
+    printf 'ARCH=aarch64\nINSTALL_TYPE=binary\n' >> "$CONF_DIR/settings.conf"
+    run cli add acme/tool <<< $'y\nn'
+    assert_status 0
+    assert_not_contains "Which build"
+    assert_file_contains "$APPS/tool.conf" 'linux-arm64\.AppImage'
+    # a value that isn't a plain name counts as this machine
+    rm "$APPS/tool.conf"
+    printf 'ARCH=x86_64|.*\n' >> "$CONF_DIR/settings.conf"
+    run cli add acme/tool <<< $'y\nn'
+    assert_file_contains "$APPS/tool.conf" 'linux-x86_64\.AppImage'
+}
+
+test_add_lists_other_builds_when_none_fits_this_machine() {
+    local r=acme/tool
+    set_releases $r "$(mk_release v2.0.0 \
+        "$(mk_asset $r v2.0.0 tool-2.0.0-linux-arm64.AppImage "$(fake_elf 2)")" \
+        "$(mk_asset $r v2.0.0 tool-2.0.0-linux-riscv64.AppImage "$(fake_elf 2)")")"
+    run cli add acme/tool <<< $'2\ny\nn'
+    assert_status 0
+    assert_contains "is built for x86_64 (this machine); showing every file relup could install."
+    assert_contains "File number"
+    assert_file_contains "$APPS/tool.conf" 'riscv64\.AppImage'
 }

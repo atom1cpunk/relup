@@ -4,6 +4,9 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+- **The add wizard asks fewer questions.** It no longer asks which kind of file you want: it takes your system's own package format (`.rpm` on Fedora and relatives, where `dnf` is available) when the release has one, otherwise the AppImage or executable, and the summary says when it took the other kind. It no longer asks which architecture: it takes the build for this machine, and lists every build only when none is made for it. Two new settings change this: `INSTALL_TYPE` (`auto`, `rpm`, `binary` or `ask`, the old question) and `ARCH` (`auto` or a name such as `aarch64`). An older `settings.conf` gets both, commented out.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added

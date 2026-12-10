@@ -107,7 +107,7 @@ test_similar_rpm_package_is_mentioned() {
     rpm_installed brave-origin 1.85.118
     rpm_installed brave-keyring 1.19            # repository setup, not a copy of Brave
     rpm_installed bash 5.2
-    run cli add brave/brave-browser <<< $'1\ny\nn'    # architecture, track, don't install
+    run cli add brave/brave-browser <<< $'y\nn'       # track, don't install
     assert_status 0
     assert_contains "Package:     brave-origin-nightly   [not installed]"
     assert_contains "Looked in:   package brave-origin-nightly, your PATH"

@@ -19,6 +19,7 @@ setup_env() {
     # where relup looks for copies installed by other means (F3): never the real PATH, /opt or ~/Applications
     SYSBIN="$T/sysbin"; OPT="$T/opt"
     export RELUP_FIND_PATH="$BIN:$SYSBIN" RELUP_FIND_DIRS="$HOME/Applications:$OPT"
+    export RELUP_NATIVE=rpm   # behave as on Fedora (INSTALL_TYPE=auto means rpm), also on the Ubuntu CI runner
     DL="$T/dl"; STATE="$XDG_STATE_HOME/relup/installed"
     mkdir -p "$SYSBIN" "$OPT" "$HOME" "$TMPDIR" "$MOCK_GH/api" "$MOCK_GH/web" "$MOCK_RPMDB" "$DL" "$APPS" "$BIN"
     : > "$MOCK_LOG"; : > "$MOCK_SUDO_LOG"

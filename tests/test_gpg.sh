@@ -468,7 +468,7 @@ test_wizard_ignores_a_minisign_signature() {
     skip_without_gpg
     minisign_app
     rm -f "$APPS/tool.conf"
-    run cli add acme/tool <<< $'1\ny\nn'          # this machine's build, track, don't install
+    run cli add acme/tool <<< $'y\nn'             # track, don't install
     assert_status 0
     assert_not_contains "Trust this key"
     assert_not_contains "No key trusted"

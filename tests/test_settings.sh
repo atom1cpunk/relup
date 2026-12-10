@@ -10,7 +10,7 @@ test_new_settings_file_has_everything_commented_out() {
     assert_status 0
     assert_eq "$(active_settings)" "" "active lines in a new settings.conf"
     local key
-    for key in DOWNLOAD_DIR CLEAR_SCREEN BIN_DIR CACHE USE_GH_AUTH; do
+    for key in DOWNLOAD_DIR CLEAR_SCREEN BIN_DIR CACHE USE_GH_AUTH INSTALL_TYPE ARCH; do
         assert_file_contains "$CONF_DIR/settings.conf" "#${key}="
     done
     assert_not_contains "New settings were added"
@@ -22,7 +22,7 @@ test_commented_defaults_match_the_built_in_ones() {
     run cli list
     # the values shown after "#KEY=" must be the ones the script really uses
     local key shown
-    for key in DOWNLOAD_DIR CLEAR_SCREEN BIN_DIR CACHE USE_GH_AUTH; do
+    for key in DOWNLOAD_DIR CLEAR_SCREEN BIN_DIR CACHE USE_GH_AUTH INSTALL_TYPE ARCH; do
         shown=$(sed -n "s/^#${key}=//p" "$CONF_DIR/settings.conf")
         if [[ $shown == \~/* ]]; then shown="$HOME/${shown#\~/}"; fi
         assert_eq "$shown" "$(bash -c 'source "$1"; printf "%s" "${!2}"' _ "$RELUP" "$key")" "documented default of $key"
@@ -47,7 +47,7 @@ EOF
     before=$(cat "$CONF_DIR/settings.conf")
     run cli list
     assert_status 0
-    assert_contains "New settings were added to $CONF_DIR/settings.conf (commented out, nothing changed): BIN_DIR CACHE USE_GH_AUTH."
+    assert_contains "New settings were added to $CONF_DIR/settings.conf (commented out, nothing changed): BIN_DIR CACHE USE_GH_AUTH INSTALL_TYPE ARCH."
     [[ $(cat "$CONF_DIR/settings.conf") == "$before"* ]] || fail "existing lines were changed:\n$(cat "$CONF_DIR/settings.conf")"
     assert_eq "$(active_settings)" "DOWNLOAD_DIR=$DL"$'\n'"CLEAR_SCREEN=no" "active lines"
     assert_file_contains "$CONF_DIR/settings.conf" "# ---- Added by relup "
@@ -66,6 +66,8 @@ CLEAR_SCREEN=no
 BIN_DIR=$T/mybin
 CACHE=no
 USE_GH_AUTH=no
+INSTALL_TYPE=auto
+ARCH=auto
 EOF
     std_bin_app cli 1.2.0
     run cli update cli -n
@@ -80,6 +82,8 @@ CLEAR_SCREEN=no
 # BIN_DIR=/opt/bin
 #CACHE=no
 USE_GH_AUTH=no
+#INSTALL_TYPE=binary
+ARCH=auto
 EOF
     run cli list
     assert_not_contains "New settings were added"

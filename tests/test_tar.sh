@@ -146,7 +146,7 @@ ripgrep_like() {
 # The live case: ripgrep ships its Linux build only as a .tar.gz, and the command is "rg"
 test_add_ripgrep_installs_as_rg() {
     ripgrep_like
-    run cli add BurntSushi/ripgrep <<< $'1\ny\ny'          # x86_64, track, proceed
+    run cli add BurntSushi/ripgrep <<< $'y\ny'             # track, proceed
     assert_status 0
     assert_contains "File:        $RG_DIR.tar.gz   (the program inside is unpacked when installing)"
     assert_not_contains "darwin"
@@ -164,7 +164,7 @@ test_add_ripgrep_installs_as_rg() {
 test_add_keeps_name_when_command_exists() {
     ripgrep_like
     printf 'mine\n' > "$BIN/rg"
-    run cli add BurntSushi/ripgrep <<< $'1\ny\ny'
+    run cli add BurntSushi/ripgrep <<< $'y\ny'
     assert_status 0
     assert_contains "The program inside is called 'rg', but $BIN/rg already exists; installing it as ripgrep."
     assert_eq "$(cat "$BIN/rg")" "mine" "left alone"

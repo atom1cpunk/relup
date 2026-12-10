@@ -32,7 +32,9 @@ CLEAR_SCREEN="yes"
 BIN_DIR="$HOME/.local/bin"      # where single-file programs (AppImages, binaries, scripts) are installed
 CACHE="yes"                     # keep GitHub's answers between runs (ETag cache)
 USE_GH_AUTH="no"                # reuse the GitHub CLI's login for API requests
-SETTINGS_KEYS="DOWNLOAD_DIR CLEAR_SCREEN BIN_DIR CACHE USE_GH_AUTH"
+INSTALL_TYPE="auto"             # the add wizard's choice when a release has both: auto (this system's own package format), rpm, binary or ask
+ARCH="auto"                     # which build the add wizard takes: auto (this machine's) or a name such as x86_64 or aarch64
+SETTINGS_KEYS="DOWNLOAD_DIR CLEAR_SCREEN BIN_DIR CACHE USE_GH_AUTH INSTALL_TYPE ARCH"
 
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/${TOOL_NAME}"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/${TOOL_NAME}"
@@ -287,6 +289,16 @@ settings_doc() {  # settings_doc <KEY>
             "# Reuse your GitHub CLI login (\"gh auth login\") for API requests (yes or no)." \
             "# Logged-in requests have a much higher rate limit, and unchanged answers cost nothing." \
             "#USE_GH_AUTH=no" ;;
+        INSTALL_TYPE) printf '%s\n' \
+            "# What the add wizard installs when a release offers both a package and a single-file program:" \
+            "# auto (this system's own package format: rpm where dnf is available, otherwise the single file)," \
+            "# rpm, binary (AppImage or executable), or ask. When the preferred kind isn't in a release," \
+            "# the other one is used and the wizard's summary says so." \
+            "#INSTALL_TYPE=auto" ;;
+        ARCH) printf '%s\n' \
+            "# Which build the add wizard takes when a release has several: auto (this machine's)," \
+            "# or a name such as x86_64 or aarch64. Other builds are only listed when none fits." \
+            "#ARCH=auto" ;;
     esac
 }
 
@@ -640,11 +652,43 @@ is_packed_program() {
     is_linux_name "$stem" && [[ ! ${1,,} =~ $FOREIGN_OS_RE ]]
 }
 
-host_arch_re() {
-    case $(uname -m) in
-        x86_64)        printf 'x86[_-]64|amd64|x64' ;;
-        aarch64|arm64) printf 'aarch64|arm[_-]?64' ;;
-        *)             uname -m ;;
+# The architecture builds are chosen for: ARCH from settings.conf, or this machine's ("auto", or a
+# value that isn't a plain name, which never reaches a regex).
+target_arch() {
+    local a=${ARCH,,}
+    if [[ $a == auto || ! $a =~ ^[a-z0-9_]{1,20}$ ]]; then a=$(uname -m); fi
+    printf '%s' "$a"
+}
+# arch_label <arch>: how an architecture is written for people
+arch_label() {
+    case $1 in
+        x86_64|amd64|x64) printf 'x86_64' ;;
+        aarch64|arm64)    printf 'arm64 / aarch64' ;;
+        *)                printf '%s' "$1" ;;
+    esac
+}
+host_arch_re() {  # the ways file names write the target architecture
+    local a
+    a=$(target_arch)
+    case $a in
+        x86_64|amd64|x64) printf 'x86[_-]64|amd64|x64' ;;
+        aarch64|arm64)    printf 'aarch64|arm[_-]?64' ;;
+        *)                printf '%s' "$a" ;;
+    esac
+}
+
+# The package format this system installs natively, as an install method: rpm where dnf is there
+# (Fedora, RHEL and relatives), otherwise binary (relup has no other package method yet).
+# RELUP_NATIVE lets the tests decide.
+native_install_type() {
+    case ${RELUP_NATIVE:-} in rpm|binary) printf '%s' "$RELUP_NATIVE"; return 0 ;; esac
+    if command -v dnf >/dev/null 2>&1; then printf 'rpm'; else printf 'binary'; fi
+}
+# The install type the add wizard prefers: rpm, binary or ask
+preferred_install_type() {
+    case ${INSTALL_TYPE,,} in
+        rpm|binary|ask) printf '%s' "${INSTALL_TYPE,,}" ;;
+        *)              native_install_type ;;
     esac
 }
 
@@ -2454,52 +2498,61 @@ asset_rows() {
     done
 }
 
-wizard_pick_asset() {  # sets W_KIND, W_ASSET, W_ASSET_URL
-    local n_rpm n_bin n_arch host_label host_re other_label other_re re="" rows=() row name size url i=0
-    n_rpm=$(asset_rows rpm "" | grep -c . || true)
-    n_bin=$(asset_rows binary "" | grep -c . || true)
+# fitting_rows <rpm|binary>: the files of that kind built for the target architecture, or for none
+# in particular (no architecture in the name)
+fitting_rows() {
+    local row lname host_re
+    host_re=$(host_arch_re)
+    while IFS= read -r row; do
+        [[ -n $row ]] || continue
+        lname=${row%%$'\t'*}; lname=${lname,,}
+        if [[ $lname =~ $host_re || ! $lname =~ $ANY_ARCH_RE ]]; then printf '%s\n' "$row"; fi
+    done < <(asset_rows "$1" "")
+}
+
+# Nothing is asked when the choice is clear: the install type follows INSTALL_TYPE (this system's
+# own package format by default), and only builds for this machine (ARCH) are considered. A list
+# appears only when several files remain, or when nothing is built for this machine.
+W_KIND_NOTE=""
+wizard_pick_asset() {  # sets W_KIND, W_ASSET, W_ASSET_URL and W_KIND_NOTE (shown in the summary)
+    local n_rpm n_bin pref fit=1 label rows=() row name size url i=0
+    W_KIND_NOTE=""
+    label=$(arch_label "$(target_arch)")
+    n_rpm=$(fitting_rows rpm | grep -c . || true)
+    n_bin=$(fitting_rows binary | grep -c . || true)
+    if ((n_rpm == 0 && n_bin == 0)); then
+        fit=0
+        n_rpm=$(asset_rows rpm "" | grep -c . || true)
+        n_bin=$(asset_rows binary "" | grep -c . || true)
+        if ((n_rpm == 0 && n_bin == 0)); then
+            err "Nothing in ${W_TAGNAME} or the other recent releases can be installed by ${TOOL_NAME}. It handles .rpm packages and single-file programs (AppImage, executable, script, also one packed in a .zip, .tar.gz or .tar.xz archive), not other formats. Files in ${W_TAGNAME}:"
+            jq -r '.assets[] | "  " + .name' <<< "$W_RELEASE" >&2
+            if [[ -n $W_ARCHIVE_HINT ]]; then warn "$W_ARCHIVE_HINT"; fi
+            return 1
+        fi
+        warn "No file in ${W_TAGNAME} is built for ${label} (this machine); showing every file ${TOOL_NAME} could install."
+    fi
+    pref=$(preferred_install_type)
     if ((n_rpm > 0 && n_bin > 0)); then
-        info
-        info "This release has two kinds of files you could install:"
-        info "  1) System package (.rpm), installed with dnf"
-        info "  2) Single-file program (AppImage or executable), installed to ${BIN_DIR}"
-        ask_number "Choice" 2 1 || return 1
-        if [[ $ANSWER == 2 ]]; then W_KIND=binary; else W_KIND=rpm; fi
+        if [[ $pref == ask ]]; then
+            info
+            info "This release has two kinds of files you could install:"
+            info "  1) System package (.rpm), installed with dnf"
+            info "  2) Single-file program (AppImage or executable), installed to ${BIN_DIR}"
+            ask_number "Choice" 2 1 || return 1
+            if [[ $ANSWER == 2 ]]; then W_KIND=binary; else W_KIND=rpm; fi
+        else
+            W_KIND=$pref
+        fi
     elif ((n_rpm > 0)); then
         W_KIND=rpm
-    elif ((n_bin > 0)); then
-        W_KIND=binary
+        if [[ $pref == binary ]]; then W_KIND_NOTE="No single-file program in this release; the .rpm package is installed with dnf instead."; fi
     else
-        err "Nothing in ${W_TAGNAME} or the other recent releases can be installed by ${TOOL_NAME}. It handles .rpm packages and single-file programs (AppImage, executable, script, also one packed in a .zip, .tar.gz or .tar.xz archive), not other formats. Files in ${W_TAGNAME}:"
-        jq -r '.assets[] | "  " + .name' <<< "$W_RELEASE" >&2
-        if [[ -n $W_ARCHIVE_HINT ]]; then warn "$W_ARCHIVE_HINT"; fi
-        return 1
+        W_KIND=binary
+        if [[ $pref == rpm ]]; then W_KIND_NOTE="No .rpm package for ${label} in this release; the single-file program is installed instead."; fi
     fi
 
-    n_arch=$(asset_rows "$W_KIND" "$ANY_ARCH_RE" | grep -c . || true)
-    if ((n_arch > 0)); then   # only ask when the file names actually mention an architecture
-        case $(uname -m) in
-            x86_64)        host_label="x86_64";          host_re='x86[_-]64|amd64|x64'
-                           other_label="arm64 / aarch64"; other_re='aarch64|arm[_-]?64' ;;
-            aarch64|arm64) host_label="arm64 / aarch64"; host_re='aarch64|arm[_-]?64'
-                           other_label="x86_64";          other_re='x86[_-]64|amd64|x64' ;;
-            *)             host_label=$(uname -m);       host_re=$(uname -m)
-                           other_label="x86_64";          other_re='x86[_-]64|amd64|x64' ;;
-        esac
-        info
-        info "Which build do you want?"
-        info "  1) ${host_label} (this machine)"
-        info "  2) ${other_label}"
-        info "  3) Show every matching file in the release"
-        ask_number "Choice" 3 1 || return 1
-        case $ANSWER in 2) re=$other_re ;; 3) re="" ;; *) re=$host_re ;; esac
-    fi
-
-    mapfile -t rows < <(asset_rows "$W_KIND" "$re")
-    if ((${#rows[@]} == 0)) && [[ -n $re ]]; then
-        mapfile -t rows < <(asset_rows "$W_KIND" "")
-        if ((${#rows[@]})); then warn "No file in that release mentions that architecture; showing all matching files."; fi
-    fi
+    if ((fit)); then mapfile -t rows < <(fitting_rows "$W_KIND"); else mapfile -t rows < <(asset_rows "$W_KIND" ""); fi
     ((${#rows[@]})) || { err "No matching file found in this release."; return 1; }
     if ((${#rows[@]} == 1)); then
         IFS=$'\t' read -r name size url <<< "${rows[0]}"
@@ -2833,6 +2886,7 @@ add_program() {  # add_program [url|owner/repo]
     if [[ -n $W_CHOICE_JSON ]]; then shown_file=$LATEST_NAME; fi   # the chosen release's own file
     if [[ $W_KIND == binary ]] && is_archive_name "$shown_file"; then shown_file+="   (the program inside is unpacked when installing)"; fi
     info "  File:        ${shown_file}"
+    if [[ -n $W_KIND_NOTE ]]; then info "               ${W_KIND_NOTE}"; fi
     if [[ -n $choice ]]; then info "  Version:     ${choice}"; fi
     info "${target}   [${status}]"
     if [[ $installed == none && -n $W_LOOKED ]]; then info "  Looked in:   ${W_LOOKED}"; fi
