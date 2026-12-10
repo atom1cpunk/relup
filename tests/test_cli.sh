@@ -392,9 +392,9 @@ test_add_picks_product_in_shared_repo() {
         "$(mk_release auth-v4.4.26 --date 2026-11-01 "$(mk_asset $r auth-v4.4.26 ente-auth-4.4.26-x86_64.AppImage "$(fake_elf a0)")")"
     run cli add ente/ente <<< $'2\n1\ny\nn'             # product 2 (auth), latest, track, don't install
     assert_status 0
-    assert_contains "ente/ente publishes several products"
-    assert_line '^ +1\) photos-v +newest: photos-v1\.2\.0'
-    assert_line '^ +2\) auth-v +newest: auth-v4\.4\.27'
+    assert_contains "ente/ente publishes several programs"
+    assert_line '^ +1\) Ente Photos +newest: photos-v1\.2\.0'
+    assert_line '^ +2\) Ente Auth +newest: auth-v4\.4\.27'
     assert_contains "   2) Previous versions (1)"
     assert_file_contains "$APPS/ente-auth.conf" "TAG_PREFIX='auth-v'"
     # "v1.0" and "1.0" tags are one product, not two
@@ -403,7 +403,39 @@ test_add_picks_product_in_shared_repo() {
         "$(mk_release v2.0.0 "$(mk_asset $r v2.0.0 tool-2.0.0.AppImage "$(fake_elf 2)")")" \
         "$(mk_release 1.0.0 --date 2026-01-01 "$(mk_asset $r 1.0.0 tool-1.0.0.AppImage "$(fake_elf 1)")")"
     run cli add acme/tool <<< $'y\nn'
-    assert_not_contains "several products"
+    assert_not_contains "several programs"
+}
+
+# 0.4.1: products are named like the program, and only real choices are offered (the Zen live test)
+test_add_rolling_pre_release_product_is_not_a_choice() {
+    local r=zen-browser/desktop
+    set_releases $r \
+        "$(mk_release twilight-1 --pre --date 2026-12-09 --title "Twilight build - 1.27t (2026-12-09 at 23:42:30)" \
+            "$(mk_asset $r twilight-1 zen-x86_64.AppImage "$(fake_elf t)")")" \
+        "$(mk_release 1.25.1b --date 2026-12-04 --title "Release build - 1.25.1b (2026-12-04)" \
+            "$(mk_asset $r 1.25.1b zen-x86_64.AppImage "$(fake_elf 1.25.1b)")")"
+    run cli add zen-browser/desktop <<< $'y\nn'
+    assert_status 0
+    assert_not_contains "several programs"
+    assert_not_contains "(no prefix)"
+    assert_contains "zen-browser/desktop also publishes Zen Twilight (pre-releases only, newest twilight-1); it isn't offered here."
+    assert_file_contains "$APPS/zen.conf" "TAG_PREFIX=''"
+}
+
+test_add_offers_only_products_with_installable_files() {
+    local r=ente-io/ente
+    set_releases $r \
+        "$(mk_release locker-v1.0.14 --date 2026-12-08 "$(mk_asset $r locker-v1.0.14 ente-locker-v1.0.14.apk apk)")" \
+        "$(mk_release ente-cli-v0.4.8 --date 2026-12-07 "$(mk_asset $r ente-cli-v0.4.8 ente-cli-v0.4.8-linux-amd64 "$(fake_elf c)")")" \
+        "$(mk_release cli-v0.3.0 --date 2026-06-01 "$(mk_asset $r cli-v0.3.0 ente-cli-v0.3.0-linux-amd64 "$(fake_elf c0)")")" \
+        "$(mk_release auth-v4.4.27 "$(mk_asset $r auth-v4.4.27 ente-auth-4.4.27-x86_64.AppImage "$(fake_elf a)")")"
+    run cli add ente-io/ente <<< $'2\ny\nn'
+    assert_status 0
+    assert_line '^ +1\) Ente Cli +newest: ente-cli-v0\.4\.8'
+    assert_line '^ +2\) Ente Auth +newest: auth-v4\.4\.27'
+    assert_not_contains "Locker"           # Android only
+    assert_not_contains "cli-v0.3.0"       # the same program under its older tag
+    assert_file_contains "$APPS/ente-auth.conf" "TAG_PREFIX='auth-v'"
 }
 
 # A config under another name that already covers the same file would be a near-duplicate (0.3.1).

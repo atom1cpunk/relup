@@ -314,3 +314,14 @@ test_wrap_long_messages() {
     run info "$long$long"
     assert_eq "$output" "$long$long" "info output in a pipe"
 }
+
+# Release titles name products (0.4.1); they come from GitHub, so only plain words survive.
+test_title_words() {
+    load_relup
+    assert_eq "$(title_words "Twilight build - 1.27t (2026-12-09 at 23:42:30)" "Zen")" "Twilight" "Zen's Twilight title"
+    assert_eq "$(title_words "Release build - 1.25.1b (2026-12-04)" "Zen")" "" "Zen's release title"
+    assert_eq "$(title_words "zen nightly preview edition extra" "Zen")" "Nightly Preview Edition" "at most three words, the name left out"
+    local out
+    out=$(title_words $'\e[31mEvil\e]0;x\a ✓ Verified $(id) `id`' "")
+    [[ $out =~ ^[A-Za-z0-9._\ -]*$ ]] || fail "title_words kept unsafe characters: $(printf %q "$out")"
+}

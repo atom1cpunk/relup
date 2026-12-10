@@ -6,6 +6,7 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ### Changed
 - **The add wizard asks fewer questions.** It no longer asks which kind of file you want: it takes your system's own package format (`.rpm` on Fedora and relatives, where `dnf` is available) when the release has one, otherwise the AppImage or executable, and the summary says when it took the other kind. It no longer asks which architecture: it takes the build for this machine, and lists every build only when none is made for it. Two new settings change this: `INSTALL_TYPE` (`auto`, `rpm`, `binary` or `ask`, the old question) and `ARCH` (`auto` or a name such as `aarch64`). An older `settings.conf` gets both, commented out.
+- **Repositories with several programs are shown by name.** The question lists each program by its name (Ente Auth, Ensu), taken from its files or, when those are named alike, from its release titles, instead of the start of its release tags (`auth-v`, `(no prefix)`). Programs with nothing `relup` can install (Android-only builds) are left out, a program under an older tag (`cli-v` and `ente-cli-v`) counts once, and one that only publishes pre-releases is mentioned instead of offered when another has final releases: adding Zen Browser no longer asks about Twilight builds.
 
 ## [0.4.0] - 2026-12-09
 

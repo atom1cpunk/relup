@@ -526,6 +526,7 @@ github_releases() {  # github_releases <owner/repo> [page]
     json=$(gh_api "repos/$1/releases?${query}") || return 1
     jq -c '[ .[] | {
                 tag: .tag_name,
+                title: ((.name // "") | tostring | .[0:200]),
                 draft: (.draft // false),
                 prerelease: (.prerelease // false),
                 immutable: (.immutable == true),
@@ -2254,7 +2255,7 @@ wizard_find_repo() {  # wizard_find_repo <words>: sets W_REPO
 }
 
 wizard_pick_product() {  # sets W_RELEASES, W_RELEASE (the release the files are taken from) and W_TAGNAME
-    local releases rows=() row t d k i=0
+    local releases
     progress "Looking up releases of ${W_REPO}..."
     releases=$(get_releases "$W_REPO") || return 1
     W_RELEASES=$releases
@@ -2269,33 +2270,137 @@ wizard_pick_product() {  # sets W_RELEASES, W_RELEASE (the release the files are
         fi
         warn "Release '${W_TAG}' is not among the 100 most recent; using the newest instead."
     fi
-    # Some repositories publish several products, told apart by the text before the version in the
-    # tag (auth-v4.4.27, photos-v1.2.0). One row per product: its newest final release (or newest
-    # pre-release when it has no final one), newest product first. A leading "v" alone isn't a product.
+    wizard_choose_product || return 1
+    wizard_installable_release "$W_PRODUCT_KEY" "$W_PRODUCT_TAG"
+}
+
+# The products a repository publishes, told apart by the text before the version in the tag
+# (auth-v4.4.27, photos-v1.2.0; a trailing "v" alone isn't a product). Each is named the way the
+# project names the program: from its installable file (ente-auth-4.4.27-x86_64.AppImage -> Ente
+# Auth), with words from the release title added when two would get the same name (Zen's "Twilight
+# build - 1.27t" -> Zen Twilight). Products with nothing relup can install are left out, products
+# with the same name count as one (a renamed tag: cli-v, ente-cli-v), and products that only publish
+# pre-releases (nightly or rolling builds) are only mentioned when another one has final releases.
+# Fields are separated by \x1f, not tabs: "read" would merge two tabs around an empty product key.
+# The question is asked only when more than one product is left. Sets W_PRODUCT_KEY, W_PRODUCT_TAG.
+W_PRODUCT_KEY=""; W_PRODUCT_TAG=""
+wizard_choose_product() {
+    local rows=() row t d k pre title tag name extra i j n=0 keep
+    local -a p_tag=() p_date=() p_key=() p_pre=() p_title=() p_name=() pick=() later=()
+    # one row per product: its newest final release (or newest release when it has no final one);
+    # products with a final release first, then the newest first
     mapfile -t rows < <(jq -r '[ .[] | select(.draft | not) | select((.assets | length) > 0)
                                  | select(.tag | test("[0-9]"))
                                  | .key = (.tag | capture("^(?<p>[^0-9]*)").p | sub("[vV]$"; "")) ]
                                | group_by(.key)
                                | map((map(select(.prerelease | not)) | first) // first)
-                               | sort_by(.date) | reverse | .[]
-                               | [.tag, (if .date == "" then "-" else .date[0:10] end), .key] | @tsv' <<< "$releases")
+                               | sort_by([(if .prerelease then 0 else 1 end), .date]) | reverse | .[:15][]
+                               | [.tag, (if .date == "" then "-" else .date[0:10] end), .key,
+                                  (.prerelease | tostring), (.title // "")]
+                               | map(gsub("[[:cntrl:]]"; " ")) | join("\u001f")' <<< "$W_RELEASES")
     ((${#rows[@]})) || { err "No published releases with downloadable files in ${W_REPO}."; return 1; }
-    if ((${#rows[@]} > 1)); then
-        info
-        info "${W_REPO} publishes several products (told apart by their release tags). Which one do you want?"
-        for row in "${rows[@]:0:15}"; do
-            i=$((i + 1))
-            IFS=$'\t' read -r t d k <<< "$row"
-            k=${t%%[0-9]*}
-            printf '  %2d) %-20s newest: %s  (%s)\n' "$i" "${k:-(no prefix)}" "$t" "$d"
-        done
-        ask_number "Product" "$i" 1 || return 1
-        row=${rows[ANSWER-1]}
-    else
-        row=${rows[0]}
+    if ((${#rows[@]} == 1)); then
+        IFS=$'\x1f' read -r t d k pre title <<< "${rows[0]}"
+        W_PRODUCT_KEY=$k; W_PRODUCT_TAG=$t
+        return 0
     fi
-    IFS=$'\t' read -r t d k <<< "$row"
-    wizard_installable_release "$k" "$t"
+    for row in "${rows[@]}"; do
+        IFS=$'\x1f' read -r t d k pre title <<< "$row"
+        tag=$(product_installable_tag "$k" "$t") || continue
+        name=$(product_name "$tag" "$k")
+        p_tag+=("$t"); p_date+=("$d"); p_key+=("$k"); p_pre+=("$pre"); p_title+=("$title"); p_name+=("$name")
+        n=$((n + 1))
+    done
+    if ((n == 0)); then   # nothing installable anywhere: the newest product, whose files are listed later
+        IFS=$'\x1f' read -r t d k pre title <<< "${rows[0]}"
+        W_PRODUCT_KEY=$k; W_PRODUCT_TAG=$t
+        return 0
+    fi
+    # two products with the same name: tell them apart by their release titles
+    for ((i = 0; i < n; i++)); do
+        for ((j = 0; j < n; j++)); do
+            ((i != j)) && [[ ${p_name[i],,} == "${p_name[j],,}" ]] || continue
+            extra=$(title_words "${p_title[i]}" "${p_name[i]} ${p_key[i]}")
+            if [[ -n $extra ]]; then p_name[i]="${p_name[i]} ${extra}"; fi
+            break
+        done
+    done
+    # still the same name: the same program under an older tag; the first (final, newest) one counts
+    for ((i = 0; i < n; i++)); do
+        keep=1
+        for ((j = 0; j < i; j++)); do [[ ${p_name[i],,} == "${p_name[j],,}" ]] && keep=0; done
+        ((keep)) || continue
+        if [[ ${p_pre[i]} == true && ${p_pre[0]} == false ]]; then later+=("$i"); else pick+=("$i"); fi
+    done
+    for i in "${later[@]}"; do
+        info "${W_REPO} also publishes ${p_name[i]} (pre-releases only, newest ${p_tag[i]}); it isn't offered here."
+    done
+    if ((${#pick[@]} == 1)); then
+        W_PRODUCT_KEY=${p_key[pick[0]]}; W_PRODUCT_TAG=${p_tag[pick[0]]}
+        return 0
+    fi
+    info
+    info "${W_REPO} publishes several programs. Which one do you want?"
+    j=0
+    for i in "${pick[@]}"; do
+        j=$((j + 1))
+        printf '  %2d) %-24s newest: %s  (%s)\n' "$j" "${p_name[i]}" "${p_tag[i]}" "${p_date[i]}"
+    done
+    ask_number "Program" "$j" 1 || return 1
+    i=${pick[ANSWER-1]}
+    W_PRODUCT_KEY=${p_key[i]}; W_PRODUCT_TAG=${p_tag[i]}
+}
+
+# product_installable_tag <product-key> <newest-tag>: the newest of the product's releases (looking at
+# up to 10) with a file relup can install, quietly; fails when none has one
+product_installable_tag() {
+    local t saved=$W_RELEASE
+    while IFS= read -r t; do
+        [[ -n $t ]] || continue
+        W_RELEASE=$(jq -c --arg t "$t" '[.[] | select(.tag == $t)] | first // empty' <<< "$W_RELEASES")
+        if has_installable_files; then W_RELEASE=$saved; printf '%s' "$t"; return 0; fi
+    done < <(jq -r --arg k "$1" --arg t "$2" '[ .[] | select(.draft | not) | select((.assets | length) > 0)
+            | select(.tag | test("[0-9]"))
+            | select((.tag | capture("^(?<p>[^0-9]*)").p | sub("[vV]$"; "")) == $k) | .tag ]
+        | (index($t) // 0) as $i | [.[$i]] + .[:$i] + .[$i + 1:] | .[:10][]' <<< "$W_RELEASES")
+    W_RELEASE=$saved
+    return 1
+}
+
+# product_name <tag> <product-key>: the program's name, from the file that would be installed from
+# release <tag> (this system's preferred kind and this machine's build first)
+product_name() {
+    local saved=$W_RELEASE file pref other name
+    W_RELEASE=$(jq -c --arg t "$1" '[.[] | select(.tag == $t)] | first // empty' <<< "$W_RELEASES")
+    pref=$(preferred_install_type)
+    if [[ $pref == binary ]]; then other=rpm; else pref=rpm; other=binary; fi
+    file=$( { fitting_rows "$pref"; fitting_rows "$other"; asset_rows "$pref" ""; asset_rows "$other" ""; } | head -n 1)
+    W_RELEASE=$saved
+    file=${file%%$'\t'*}
+    if [[ -n $file ]]; then name=$(default_name_from_asset "$file"); fi
+    if [[ -z ${name// /} ]]; then
+        name=$(pretty_name "${W_REPO#*/}")
+        if [[ -n $2 ]]; then name+=" $(pretty_name "${2%[-_.]}")"; fi
+    fi
+    name=${name//[^A-Za-z0-9 ._+-]/}
+    printf '%s' "${name:0:40}"
+}
+
+# title_words <release title> <words to leave out>: up to three words of a release title that say
+# which product it is ("Twilight build - 1.27t (2026-12-09 at 23:42:30)" -> Twilight). Words with
+# digits, generic words and the words given are left out. Only letters, digits and ._- are kept.
+title_words() {
+    local w out=() skip=" ${2,,} "
+    for w in ${1//[^A-Za-z0-9._-]/ }; do
+        [[ $w =~ [0-9] || ${#w} -lt 2 ]] && continue
+        case ${w,,} in
+            release|releases|build|builds|version|stable|final|latest|official|at|on|the|and|for|of|new|v) continue ;;
+        esac
+        [[ $skip == *" ${w,,} "* ]] && continue
+        out+=("$(pretty_name "$w")")
+        ((${#out[@]} < 3)) || break
+    done
+    printf '%s' "${out[*]}"
 }
 
 has_installable_files() { [[ -n $(asset_rows rpm "") || -n $(asset_rows binary "") ]]; }
