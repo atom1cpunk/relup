@@ -4,7 +4,14 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
 ### Added
+- **OpenPGP (GPG) signatures.** When a release is signed, relup shows the signing key (name and fingerprint, fetched from keys.openpgp.org or keyserver.ubuntu.com, or from an address you give) and asks once whether to trust it; `-y` never answers this. The fingerprint is then pinned in the program's config (`SIGNING_KEY`), and every install is checked with `gpgv` against that key only. A bad signature, a signature only by other keys, or an expired or revoked trusted key blocks the install (a file signed by the trusted key and another one is accepted, and an expired spare subkey of the trusted key doesn't matter); a release with no signature any more asks first. Signatures of the file, of a checksum file, and clearsigned checksum lists are understood; `.sig` files in other formats (minisign, cosign) are ignored quietly, and another file's signed checksum file is skipped. Your own gpg keyring is never used; trusted keys are kept in `~/.local/share/relup/keys/`. Needs only `gpg`/`gpgv`, which every Fedora has.
+- **Immutable releases.** relup notices GitHub's immutable releases, whose files can't be changed after publishing. With the checksum check, that means the installed file is exactly what was published. No extra tools or API requests are needed.
+- **A warning when a project stops publishing immutable releases.** If earlier releases were immutable and the new one isn't, relup warns and asks before installing; `-y` never answers this. Once accepted, it isn't asked again until immutable releases return.
+- **`VERIFY_SIGNATURE`** per program: `auto` (default; also used for configs without the key), `required` (install only releases signed by the trusted key; until a key is trusted, immutable releases too) or `skip`. New configs written by the add wizard include it.
+- The add wizard and `update --dry-run` show "Signature" and "Release" lines, and `relup list` has a VERIFIED column (what was checked at relup's last install of each program, recorded in `~/.local/state/relup/verified/`).
 - **Choose which version to install.** The add wizard asks: 1) Latest (the default), Pre-releases (alpha, beta, rc; only listed when there are some newer than the latest final release) or Previous versions. Each list has `0` to go back. The chosen release is checked against its own checksum, signature and immutable flag, and relup never installs an older version over a newer one. After a previous version, the next update offers the latest again. If the newest final release has nothing relup can install (Jellyfin Desktop: only `.deb`, `.dmg` and `.exe`, with the Linux build in its pre-releases), the wizard takes the program's files from a newer pre-release or an older release instead. When the only Linux build is packed in a kind of archive relup can't unpack (`.tar.zst`, `.7z`), it says so.
 - **Pre-releases.** New per-program setting `PRERELEASES` (`no` by default, also for configs without it): `yes` makes updates bring the newest release, pre-release or final. When you choose a pre-release in the wizard, relup asks whether to keep getting them, and you can change it later with `relup edit`. File patterns made by the wizard now also match pre-release file names (`tool-2.1.0-beta.1.AppImage`).
 - **Finding a copy that is already installed.** When the program isn't where relup would put it, the add wizard looks in your `PATH`, `~/Applications` and `/opt` for a file named like it. It offers to track that file where it is (recognising its version by checksum when it can) or to install relup's own copy. Files that belong to an rpm package, folders in `/opt`, files inside another installation's folder (a link into `/opt/zen/`), installed packages with a similar name (`brave-origin` vs `brave-origin-nightly`) and Flatpak apps are mentioned as notes, since installing would add a second copy. When nothing is found, the summary says where relup looked. Nothing found is ever run.
@@ -26,13 +33,6 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 - The download progress bar could leave stray characters at its end (`1 MB / 1 MB B`) when its last line was shorter than an earlier one.
 - A final release now counts as newer than its own pre-release (`2.1.0` > `2.1.0-beta.1`). `sort -V` ranked them the other way round, so a pre-release would have stayed "up to date" for good.
 - The add wizard copied a build number after the version into the file pattern (`KeePassXC-2.8.0-1-x86_64.AppImage` became `…-1-x86_64…`), so a later release without it (or with `-2`) was never found and the program stayed "up to date" for good. That part is now optional (`(-[0-9]+)?`). Found in the first live test of signature checks. Configs made before this keep their old pattern; run the wizard again or edit `ASSET_REGEX`.
-
-### Added
-- **OpenPGP (GPG) signatures.** When a release is signed, relup shows the signing key (name and fingerprint, fetched from keys.openpgp.org or keyserver.ubuntu.com, or from an address you give) and asks once whether to trust it; `-y` never answers this. The fingerprint is then pinned in the program's config (`SIGNING_KEY`), and every install is checked with `gpgv` against that key only. A bad signature, a signature only by other keys, or an expired or revoked trusted key blocks the install (a file signed by the trusted key and another one is accepted, and an expired spare subkey of the trusted key doesn't matter); a release with no signature any more asks first. Signatures of the file, of a checksum file, and clearsigned checksum lists are understood; `.sig` files in other formats (minisign, cosign) are ignored quietly, and another file's signed checksum file is skipped. Your own gpg keyring is never used; trusted keys are kept in `~/.local/share/relup/keys/`. Needs only `gpg`/`gpgv`, which every Fedora has.
-- **Immutable releases.** relup notices GitHub's immutable releases, whose files can't be changed after publishing. With the checksum check, that means the installed file is exactly what was published. No extra tools or API requests are needed.
-- **A warning when a project stops publishing immutable releases.** If earlier releases were immutable and the new one isn't, relup warns and asks before installing; `-y` never answers this. Once accepted, it isn't asked again until immutable releases return.
-- **`VERIFY_SIGNATURE`** per program: `auto` (default; also used for configs without the key), `required` (install only releases signed by the trusted key; until a key is trusted, immutable releases too) or `skip`. New configs written by the add wizard include it.
-- The add wizard and `update --dry-run` show "Signature" and "Release" lines, and `relup list` has a VERIFIED column (what was checked at relup's last install of each program, recorded in `~/.local/state/relup/verified/`).
 
 ## [0.3.1] - 2026-11-30
 
@@ -111,7 +111,8 @@ First public release.
 - Interactive menu, `--help`, and plain-text per-program config files that are parsed as data, never executed.
 - Support for `.rpm` packages installed with `dnf`.
 
-[Unreleased]: https://github.com/atom1cpunk/relup/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/atom1cpunk/relup/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/atom1cpunk/relup/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/atom1cpunk/relup/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/atom1cpunk/relup/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/atom1cpunk/relup/compare/v0.2.0...v0.2.1

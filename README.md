@@ -6,7 +6,7 @@ An interactive Bash tool that keeps programs you installed by hand up to date, s
 
 If you download `.rpm` packages, AppImages or single executables from GitHub release pages instead of using a package repository, `relup` remembers where each one came from, tells you when a newer release exists, and updates one program or all of them in a single step. It can even keep itself up to date.
 
-> **Status:** early development (v0.3.1). It installs **`.rpm` packages via `dnf`** (Fedora, RHEL and relatives) and **single-file programs** (AppImages, executables, scripts, also when packed in a `.zip`, `.tar.gz` or `.tar.xz` archive). Other package formats are planned, see the [roadmap](#roadmap). GitHub is the only release source.
+> **Status:** early development (v0.4.0). It installs **`.rpm` packages via `dnf`** (Fedora, RHEL and relatives) and **single-file programs** (AppImages, executables, scripts, also when packed in a `.zip`, `.tar.gz` or `.tar.xz` archive). Other package formats are planned, see the [roadmap](#roadmap). GitHub is the only release source.
 
 ## Features
 
