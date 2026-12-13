@@ -4,10 +4,12 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-12
+
 ### Changed
 - **The add wizard asks fewer questions.** It no longer asks which kind of file you want: it takes your system's own package format (`.rpm` on Fedora and relatives, where `dnf` is available) when the release has one, otherwise the AppImage or executable. With `INSTALL_TYPE` set to `rpm` or `binary`, the summary says when the release had only the other kind. It no longer asks which architecture: it takes the build for this machine, and lists every build only when none is made for it. Two new settings change this: `INSTALL_TYPE` (`auto`, `rpm`, `binary` or `ask`, the old question) and `ARCH` (`auto` or a name such as `aarch64`). An older `settings.conf` gets both, commented out.
 - **Repositories with several programs are shown by name.** The question lists each program by its name (Ente Auth, Ensu), taken from its files or, when those are named alike, from its release titles, instead of the start of its release tags (`auth-v`, `(no prefix)`). Programs with nothing `relup` can install (Android-only builds) are left out, a program under an older tag (`cli-v` and `ente-cli-v`) counts once, and one that only publishes pre-releases is mentioned instead of offered when another has final releases: adding Zen Browser no longer asks about Twilight builds.
-- **One question before saving: "Track this program? [Y/n, c = change]".** The add wizard takes the latest final release without asking (the version menu came before the summary). `c` changes the version (latest, a pre-release or a previous version, as before), the command name of a single-file program (not a shell command or a command elsewhere on your PATH), or the file (any file `relup` could install from the release, of either kind and for any CPU), then shows the summary again. A command name you choose is kept on the first install of a program from an archive, which otherwise takes the name of the program inside.
+- **One question before saving, with `c = change`.** The add wizard takes the latest final release without asking (the version menu came before the summary). `c` changes the version (latest, a pre-release or a previous version, as before), the command name of a single-file program (not a shell command or a command elsewhere on your PATH), or the file (any file `relup` could install from the release, of either kind and for any CPU), then shows the summary again. A command name you choose is kept on the first install of a program from an archive, which otherwise takes the name of the program inside.
 - **Installing is part of that question.** For a program that isn't installed, the question is "Install and track this program?"; for an older installed version, "Track this program and update it to 2.0.0?". The "Proceed?" that used to follow it is gone. `c` also offers "Track only, don't install now" (and back). The questions that are always asked (no published checksum, replacing a copy relup didn't install whose version is unknown, trusting a signing key) still come.
 
 ### Fixed
@@ -120,7 +122,8 @@ First public release.
 - Interactive menu, `--help`, and plain-text per-program config files that are parsed as data, never executed.
 - Support for `.rpm` packages installed with `dnf`.
 
-[Unreleased]: https://github.com/atom1cpunk/relup/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/atom1cpunk/relup/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/atom1cpunk/relup/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/atom1cpunk/relup/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/atom1cpunk/relup/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/atom1cpunk/relup/compare/v0.2.1...v0.3.0
