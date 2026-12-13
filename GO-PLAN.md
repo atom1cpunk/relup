@@ -2,7 +2,7 @@
 
 The plan for relup 0.5.0: a new program in Go, designed from scratch, for Fedora, Debian, Ubuntu, Linux Mint and Arch. How to write it: `CLAUDE.md` ("Two versions, kept apart" and "Writing Go"). What it does: the decisions below, and whatever the feature review (§3) decides.
 
-**Status (2026-12-13):** the decisions in §1 are made. Next: the feature review (§3), starting with compatibility. No Go code before the review has covered what a stage needs. 0.4.x work continues on `main` in parallel.
+**Status (2026-12-13):** the decisions in §1 are made. Next: the feature review (§3, phase 0), starting with compatibility. No Go code before the whole review is done (§9). 0.4.x work continues on `main` in parallel.
 
 **Contents:** 1. Decided · 2. Bash as reference · 3. The feature review · 4. Technology · 5. Architecture (provisional) · 6. TUI · 7. Tests · 8. Building and releasing · 9. Phases · 10. Risks · 11. Open decisions · 12. Sources
 
@@ -73,13 +73,13 @@ Not offered: a second copy side by side. How watch only is stored: feature revie
 ### Verification and releases
 
 - **OpenPGP is checked inside relup** with ProtonMail `go-crypto`: no `gpg`/`gpgv` needed at runtime, the same behaviour on all five systems (`gpgv` may be missing on Debian 13, whose apt uses Sequoia's `sqv`), and RFC 9580 / v6 signatures (Syncthing) are readable. What is checked and when: feature review.
-- **relup's own releases are signed with the user's OpenPGP key:** created in phase 5 (self-update), kept on the user's machine only (never on GitHub or in CI), with a backup. Each release gets a `SHA256SUMS` signed locally before `gh release create`. relup has the fingerprint built in and refuses a self-update not signed by it. The fingerprint is published in the README; losing the key means a new key and one manual update.
+- **relup's own releases are signed with the user's OpenPGP key:** created before the first alpha (phase 5), so every published pre-release is signed; kept on the user's machine only (never on GitHub or in CI), with a backup. Each release gets a `SHA256SUMS` signed locally before `gh release create`. relup has the fingerprint built in and refuses a self-update not signed by it. The fingerprint is published in the README; losing the key means a new key and one manual update.
 
 ### Project
 
 - **Branches:** the Go code lives on `go` through pre-alpha, alpha and beta; `main` stays Bash 0.4.x until 0.5.0 is ready for a real release, then `go` is merged into `main` and takes over. No 0.4.x branch afterwards; the Bash version stays at its tag.
 - **Builds:** `linux/amd64` (x86_64) only for now; every piece arm64-ready (`CLAUDE.md`).
-- **The TUI** is designed from scratch, before phase 4. All earlier UI ideas are dropped.
+- **The TUI** is designed from scratch, at the start of phase 7 (§6). All earlier UI ideas are dropped.
 - **Style:** the Google Go Style Guide, `go-cmp` in tests, test-only `<pkg>test` packages, docs at each pre-release (`CLAUDE.md`).
 
 ## 2. Bash as reference
@@ -94,7 +94,7 @@ Not offered: a second copy side by side. How watch only is stored: feature revie
 
 ## 3. The feature review (phase 0)
 
-Before coding a stage, the features it needs are reviewed with the user, one at a time: **keep, change or drop**, and for each kept one, its rules written into §1 (or a new section here). Sources: what Bash does (its rules, code and tests), the ideas in `DESIGN.md`, the "Later" list, and new ideas. Start with compatibility, because it decides the most.
+The whole review is done before any Go code is written (decided 2026-12-13), so code isn't written unnecessarily or in the wrong direction. Features are reviewed with the user one at a time: **keep, change or drop**, and for each kept one, its rules written into §1 (or a new section here). Sources: what Bash does (its rules, code and tests), the ideas in `DESIGN.md`, the "Later" list, and new ideas. Start with compatibility, because it decides the most.
 
 1. **Compatibility with 0.4.x:** does 0.5.0 need to read 0.4.x's configs, state and keys, keep its commands and output, or start fresh (with a one-time import, or none)? This decides the config format, file locations, the state format, command names and exit codes, and how watch only is stored.
 2. **Configuration:** global settings and per-program settings; format; what's configurable at all.
@@ -137,11 +137,11 @@ Principles that hold whatever the review decides:
 - **Everything that can wait takes a `context.Context`**, so Ctrl-C stops it cleanly.
 - **One process,** no front end/back end split.
 
-A first sketch of the packages, to be confirmed after the review: `cmd/relup` (main, flags, commands), `internal/config`, `internal/github`, `internal/verify`, `internal/install`, `internal/ui`, plus test-only `internal/ui/uitest` and `internal/install/installtest`.
+A first sketch of the packages, to be confirmed at the end of the review: `cmd/relup` (main, flags, commands), `internal/config`, `internal/github`, `internal/verify`, `internal/install`, `internal/ui`, plus test-only `internal/ui/uitest` and `internal/install/installtest`.
 
 ## 6. TUI
 
-To be designed from scratch, before phase 4. All earlier UI ideas are dropped, including whether a line menu survives. The plain commands for scripts are part of the review (§3, item 10).
+The interaction model (which questions exist, what unattended runs may do, what is reported while working) is decided in the review (§3, item 9). The visual design is done from scratch at the start of phase 7, once the core works, and reviewed with the user through `vhs` screenshots. All earlier UI ideas are dropped, including whether a line menu survives. The plain commands for scripts are part of the review (§3, item 10).
 
 ## 7. Tests
 
@@ -161,30 +161,49 @@ To be designed from scratch, before phase 4. All earlier UI ideas are dropped, i
 
 ## 9. Phases
 
-| Phase | Content | Done when |
-|---|---|---|
-| 0. Feature review | §3, with the user; started 2026-12-13 with the decisions in §1 | every feature a stage needs is decided before that stage starts |
-| 1–3. Core | the reviewed features, in small stages (below), with plain prompts | the stages are planned after the review; published as `v0.5.0-alpha.N` once the core works end to end |
-| 4. TUI | the new TUI | live use for daily updates |
-| 5. Features | self-update and the other 0.5.0 features the review keeps | |
-| 6. Release | the user's live checklist on all five systems, README/CHANGELOG written, release signing | 0.5.0 released |
+Decided with the user 2026-12-13. The order follows six principles:
+1. **Decide before building:** the whole feature review comes first.
+2. **Prove risky assumptions before designing on them:** throwaway experiments (phase 0b).
+3. **Security before installing:** no code that installs anything exists before verification does.
+4. **All three package formats designed in from the start** (rpm, deb, pacman built together against fakes), live on Fedora first, then on the other systems.
+5. **The core before the TUI,** so the screens show real, working behaviour.
+6. **Every phase ends with something that runs, is tested, and can be checked.**
+
+| Phase | Goal | Contents | Done when |
+|---|---|---|---|
+| **0. Feature review** (no code) | every feature decided | §3, one area at a time with the user, compatibility first; for each kept feature its rules written and numbered as Go rules; the interaction model (§6); a live checklist per feature | every feature has a decision and rules; the package sketch (§5) confirmed or changed; the stages of phases 1–6 planned; the user approves |
+| **0b. Experiments** (alongside 0; scratchpad only, never merged) | confirm the facts the design relies on | `go-crypto` gives per-signature detail and reads real KeePassXC, Brave and Syncthing signatures; real output of `dnf repoquery … %{from_repo}`, `apt-cache policy`, `pacman -Qm`, `rpm -qf`/`dpkg -S`/`pacman -Qo`; `podman` with all four images; `sudo`/`doas`/`run0`; reading an ELF file's libraries and the FUSE check; the TUI library builds with Go 1.27 | each assumption confirmed or the design adjusted; results written here |
+| **1. Foundation** | an empty, production-grade skeleton | `go.mod`, the package layout, `golangci-lint` config, an edit hook for Go files; CI (the Go checks, an empty container matrix); the build with version information, `relup --version`; Ctrl-C through `context`, temp folders, exit codes and error output (clig.dev); test helpers: the fake GitHub server and fake system tools | CI green; a static binary builds; tests show Ctrl-C at any point leaves nothing behind |
+| **2. Read-only core** (first working slice) | say what's tracked and what's new, change nothing | configuration and data (as reviewed), the GitHub client (cache, token, rate limits, offline), choosing releases, comparing versions, the installed version through the system boundary; the list and check commands, plain output | correct results for the user's real programs; parsers fuzzed; only the cache is written |
+| **3. Verification** (security core) | everything that decides whether a download can be trusted, before anything can install | downloading to the run's temp folder; checksums; immutable releases; OpenPGP with `go-crypto` (finding signatures, trusting and pinning keys, judging signatures); the policies | every verification rule tested, with real signatures and tampered files; signature and key parsing fuzzed; xhigh `/code-review` of the phase |
+| **4. Installing** (rpm, deb, pacman against fakes; live on Fedora) | installing and updating, safely | system detection, getting root, recording installs; the "installed by a package manager" check and its three answers; single files; archives (`os.Root`); the dependency check; rpm, deb and pacman installs; updating and removing one program | on Fedora, one single file and one rpm updated live; every package-manager case tested per format; xhigh `/code-review` |
+| **5. Adding programs** (full lifecycle, Fedora) | add → install → check → update → remove, end to end, plain prompts | finding programs (`owner/repo`, URL, name search), choosing product and file, existing copies, updating everything, the import from 0.4.x if the review keeps it; **the release signing key created** (§1) | the lifecycle checklist passes live on Fedora; **`v0.5.0-alpha.1`**, signed |
+| **6. All five systems** | the same lifecycle on Debian, Ubuntu (LTS and newest), Mint and Arch | live runs in containers (Mint in a VM), fixes for what each system does differently, `doas`/`run0`, the PATH check, the Ubuntu AppImage warning; the container matrix in CI | the lifecycle checklist passes on every system; **`v0.5.0-alpha.N`** |
+| **7. TUI** | the new interface | the visual design from scratch (reviewed through `vhs` screenshots), then built on the same core; the plain commands stay for scripts | daily use for updates; works at 80×24 and wider; `NO_COLOR` and no-colour terminals handled; **`v0.5.0-beta.1`** |
+| **8. Remaining features** | what the review kept beyond the core | self-update, first-run setup, restore defaults, parallel checks, anything else kept | each with its tests and live check; **`v0.5.0-beta.N`** |
+| **9. Hardening** (feature freeze, on the last beta) | production quality, nothing new | xhigh `/code-review` of the whole codebase, longer fuzzing runs, `govulncheck`, a dependency review; failure testing (offline, rate limit, disk full, Ctrl-C at every step, a broken download, a missing package tool); every error message reviewed; start-up time and API usage; a reproducible build; README, docs, CHANGELOG and how to switch from 0.4.x | nothing open but cosmetics; published as the last **`v0.5.0-beta.N`** |
+| **10. Release** | 0.5.0 | the user's live checklist on all five systems with the last beta; signed `SHA256SUMS`; `go` fast-forwarded into `main` with the Bash files deleted in that commit; tag `v0.5.0`; release notes; the user's machine switched | 0.5.0 released and in use; 0.4.x retired (it stays at its tag) |
+
+No release-candidate stage: 0.5.0 isn't a 1.0 (decided 2026-12-13). Hardening happens on the last beta.
 
 ### Pre-release stages
 
 | Stage | Phases | Published |
 |---|---|---|
-| pre-alpha | 1–2 | no: local builds only |
-| alpha | 3 (the core works end to end, plain prompts) | GitHub pre-release `v0.5.0-alpha.N` from `go` |
-| beta | 4–5 (TUI, self-update, the remaining features) | GitHub pre-release `v0.5.0-beta.N` from `go` |
-| 0.5.0 | 6 | `go` merged into `main`, release `v0.5.0` |
+| pre-alpha | 1–4 | no: local builds only |
+| alpha | 5–6 (the core works end to end, plain prompts) | GitHub pre-release `v0.5.0-alpha.N` from `go`, signed |
+| beta | 7–9 (TUI, remaining features, hardening) | GitHub pre-release `v0.5.0-beta.N` from `go`, signed |
+| 0.5.0 | 10 | `go` merged into `main`, release `v0.5.0` |
 
-Pre-releases go through the real release path (checksums, immutable release, signed `SHA256SUMS` once the key exists) and are installed on the user's machine with relup itself, so that path is tested before 0.5.0. Release with `gh release create v0.5.0-alpha.N ... --target go --prerelease`. Published releases and tags are permanent.
+Pre-releases go through the real release path (checksums, immutable release, signed `SHA256SUMS`) and are installed on the user's machine with relup itself, so that path is tested long before 0.5.0. Release with `gh release create v0.5.0-alpha.N ... --target go --prerelease`. Published releases and tags are permanent.
 
-### Small stages, assembled as we go
+### Every phase
 
-The rewrite is done in very small stages that can each be checked easily (the user's direction), and assembled as it goes, not at the end (the problems sit in the joins): a thin working slice early (read-only: list what's tracked, check for updates), then one piece per stage, connected right away, so the program always runs.
-
-**Each stage:** one package or one part of one, a few hundred lines with its tests, reviewable in one sitting; its own branch off `go`, reviewed and fast-forwarded into `go`; the checks in `CLAUDE.md` pass; security stages get an xhigh `/code-review`.
+- **Small stages:** a few hundred lines, reviewable in one sitting; built on a branch off `go`, fast-forwarded into it; the checks in `CLAUDE.md` pass. Assembled as we go, not at the end (the problems sit in the joins): the program always runs.
+- **`GO-PLAN.md`** after each stage: status, what was decided and learned.
+- **0.4.x changes on `main`:** rebase `go`, add the change to §2 as a candidate for the review.
+- **Docs** at each pre-release; Go doc comments with every change.
+- **Security phases** (3, 4, 9) each end with an xhigh `/code-review`; security stages within any phase get one before merging.
 
 ## 10. Risks
 
@@ -193,7 +212,7 @@ The rewrite is done in very small stages that can each be checked easily (the us
 | A lesson from Bash is forgotten (security fixes, live-test cases) | the review goes through every Bash feature and the safety lessons explicitly (§3, item 15) |
 | Bash habits creep back in as unexamined rules | `CLAUDE.md` "Two versions, kept apart"; every Go rule comes from the review |
 | A security regression | security stages reviewed separately (xhigh `/code-review`); the scripted test fake records every question |
-| Doing too much at once | small stages; the TUI only after the core works |
+| Doing too much at once | the whole review first; small stages; the TUI only after the core works |
 | Learning Go while writing security code | start with the simplest pieces; vet, golangci-lint and the race detector catch a lot |
 | Five systems multiply the testing | one implementation per package format behind one boundary; the same container checklist on each; only current releases |
 | Overwriting a package manager's program | the check runs before every install; tests per case and system |
@@ -202,7 +221,7 @@ The rewrite is done in very small stages that can each be checked easily (the us
 ## 11. Open decisions
 
 - [ ] The feature review (§3), starting with compatibility with 0.4.x.
-- [ ] The TUI design, before phase 4.
+- [ ] The TUI's visual design, at the start of phase 7.
 
 ## 12. Sources
 
