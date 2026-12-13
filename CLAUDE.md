@@ -80,7 +80,14 @@ Live-confirmed: rpm and single-file installs/updates (Brave, Ente Auth, Bitwarde
 - Run `go doc fmt.Println` or `go doc net/http` to get exact, version-matched documentation for any package, including our dependencies. Use `go doc` to check APIs rather than guessing (from memory or from older Go versions).
 - Source material: the Go 1.27 release notes, https://go.dev/doc/go1.27 (what's new in this version: language, standard library, tools). Read them before relying on a 1.27 feature.
 - **Keep it simple (the user's rule, 2026-12-13): no over-engineering; efficient and effective.** Concretely:
-  - Layout per https://go.dev/doc/modules/layout ("command with supporting packages"): `main` at the root or in `cmd/relup`, helpers in `internal/`. A new package only when it has a clear boundary and its own tests; otherwise a new file in an existing package. Not a package per Bash section.
+  - Layout per https://go.dev/doc/modules/layout ("command with supporting packages"), 6 packages (decided 2026-12-13; details in `GO-PLAN.md`, Packages):
+    - `cmd/relup`: main, flags, the commands (list/check/update/remove/edit/config) and the add wizard.
+    - `internal/config`: settings.conf, apps.d (whitelist parser, writing), `installed/` and `verified/` state.
+    - `internal/github`: API client, ETag cache, token, rate limit; choosing a release, products, versions.
+    - `internal/verify`: checksums, immutable releases, policy, OpenPGP (gpgv).
+    - `internal/install`: `Method` interface, `Runner`; rpm, binary, archives, finding existing copies.
+    - `internal/ui`: `Asker` interface, plain prompts and output, a scripted `Asker` for tests; the TUI later.
+  - One file per topic inside a package (`install/rpm.go`, `verify/pgp.go`, `github/version.go`). A new package only when one gets hard to read or needs its own boundary (the wizard is the likeliest); ask first. Not a package per Bash section.
   - Style per https://go.dev/doc/effective_go (written for 2009, not updated: nothing on modules, generics, `%w`/`errors.Is`, or the Go 1.22 loop variable; the release notes and `go doc` win where they differ). Use: `gofmt`; short package names, no stutter (`version.Compare`, not `version.VersionCompare`); `Owner()` not `GetOwner()`; early return, happy path down the left; `defer` cleanup right after acquiring; a useful zero value; errors returned last, lower-case, never discarded, wrapped with `%w`.
   - Interfaces only where there are two real implementations or a test needs a fake (install `Method`, `Asker`, the HTTP client); accept interfaces, return concrete types. No frameworks, no dependency injection containers, no getters/setters, no goroutines where a loop will do.
   - https://go101.org (Go 101, current for Go 1.25) is a reference for language details when a question comes up (defer, `nil` interfaces, slices sharing a backing array, strings vs `[]byte`), not reading for every change. Optimizations 101 only after a measured problem.
