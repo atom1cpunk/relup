@@ -65,7 +65,7 @@ test_menu_add_back_and_quit() {
     assert_eq "$(menu_count)" 2 "menus shown"
     run cli <<< $'5\nacme/tool\nq'                  # quit at the wizard's confirmation
     assert_status 0
-    assert_contains "Track this program? [Y/n, c = change, b = menu, q = quit]"
+    assert_contains "Install and track this program? [Y/n, c = change, b = menu, q = quit]"
     assert_eq "$(ls "$APPS")" "tool.conf" "no new config"
 }
 
@@ -81,11 +81,11 @@ test_menu_version_lists_back_and_quit() {      # the version lists have the usua
     assert_not_contains "Press Enter"                  # straight back to the menu (shown once: no first-run menu before)
     assert_eq "$(menu_count)" 1 "menus shown"
     assert_missing "$APPS/tool.conf"
-    run cli <<< $'y\nacme/tool\nc\n1\n2\n1\ny\nq'   # change, version, previous versions, v1.0.0, track, quit at "Proceed?"
+    run cli <<< $'y\nacme/tool\nc\n1\n2\n1\ny\nq'   # change, version, previous versions, v1.0.0, install and track, quit
     assert_status 0
-    assert_contains "Proceed? [y/N, b = menu, q = quit]"
+    assert_not_contains "Proceed?"
     assert_exists "$APPS/tool.conf"
-    assert_missing "$BIN/tool"
+    assert_eq "$(cat "$BIN/tool")" "$(fake_elf 1)" "installed file"
 }
 
 test_menu_first_run_back() {

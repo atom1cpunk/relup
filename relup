@@ -1983,7 +1983,7 @@ install_chosen_release() {  # install_chosen_release <id> <release-json>; needs 
     if [[ $DRY_RUN -eq 1 ]]; then describe_plan "$installed"; return 0; fi
     if [[ $installed == unknown ]]; then
         replace_unknown_ok "$id" "$question" || return 0
-    elif ! confirm "$question" n; then
+    elif [[ $SKIP_UPDATE_CONFIRM -eq 0 ]] && ! confirm "$question" n; then
         if ((NO_INPUT)); then err "${id}: not installed (no answer to '${question}')."; return 0; fi
         if ((BACK_TO_MENU)); then return 0; fi
         info "Skipped ${id}. '${TOOL_NAME} update ${id}' installs ${ST_LATEST[$id]} whenever you like."
@@ -2939,15 +2939,22 @@ tracking_configs() {  # tracking_configs <owner/repo> <tag-prefix> <file-name>
 
 # "c = change" in the add wizard's summary: what can be changed, and how. Each returns 1 when the
 # user backs out (q, b in the menu, no input); 0 otherwise, also when nothing was changed.
-W_CHANGE=""; W_CMD_NAME=""; W_ASSET_CHANGED=""
+# W_WILL_INSTALL (set by the summary): 1 when saving would also install the chosen version.
+# W_TRACK_ONLY: the user chose "Track only, don't install now" (0.4.1).
+W_CHANGE=""; W_CMD_NAME=""; W_ASSET_CHANGED=""; W_WILL_INSTALL=0; W_TRACK_ONLY=0
 all_install_rows() { asset_rows rpm ""; asset_rows binary ""; }   # every file relup could install
-wizard_change_menu() {  # sets W_CHANGE: version, command, file or "" (back to the summary)
+wizard_change_menu() {  # sets W_CHANGE: version, command, file, install or "" (back to the summary)
     local opts=() labels=() i n_files
     W_CHANGE=""
     if ((W_N_PRE + W_N_OLD > 0)); then opts+=(version); labels+=("Version: ${W_CHOICE_TAG}"); fi
     if [[ $W_KIND == binary ]] && ((W_TRACK_FOUND == 0)); then opts+=(command); labels+=("Command name: ${BIN_NAME}"); fi
     n_files=$(all_install_rows | grep -c . || true)
     if ((n_files > 1)); then opts+=(file); labels+=("File: ${W_ASSET}"); fi
+    if ((W_TRACK_ONLY)); then
+        opts+=(install); labels+=("Install it now as well (now: track only)")
+    elif ((W_WILL_INSTALL)); then
+        opts+=(install); labels+=("Track only, don't install now")
+    fi
     if ((${#opts[@]} == 0)); then
         info "There is nothing else to choose for this program."
         return 0
@@ -3052,7 +3059,8 @@ add_program() {  # add_program [url|owner/repo]
     # depends on the file and the command name (the package name, copies already installed) is only
     # worked out again when one of those changed.
     local key="" last_key="" rc=0 assumed="" known_json sig signature sig_found note dup_id dup_name track_default
-    W_CMD_NAME=""
+    local chosen_ver question
+    W_CMD_NAME=""; W_TRACK_ONLY=0
     while true; do
         key="${W_KIND}|${W_ASSET}|${W_CMD_NAME}"
         if [[ $key != "$last_key" ]]; then
@@ -3104,10 +3112,11 @@ add_program() {  # add_program [url|owner/repo]
                 if [[ $W_KIND == rpm && $DETECT_SURE -eq 0 ]]; then status+="; name is a guess and will be double-checked on install"; fi
         fi   # end of what depends on the file and the command name
         # What the chosen release offers beyond a checksum (read from the list already fetched)
-        sig=""; signature=""; sig_found=""; choice=""
+        sig=""; signature=""; sig_found=""; choice=""; chosen_ver=""
         VERIFY_SIGNATURE="auto"; SIGNING_KEY=""; W_SIGNING_KEY=""
         if [[ -n $W_CHOICE_JSON ]]; then
             parse_latest "$W_CHOICE_JSON"
+            chosen_ver=$LATEST_VER
             sig=$(describe_release); signature=$(describe_signature); sig_found=$(find_signature)
             case $W_CHOICE in
                 latest) choice="${LATEST_VER} (the latest${LATEST_DATE:+, released ${LATEST_DATE}})" ;;
@@ -3147,7 +3156,26 @@ add_program() {  # add_program [url|owner/repo]
             warn "  Note: this file is already tracked as '${dup_name}' (${dup_id}.conf). Saving would track the same program twice."
             track_default=n
         done < <(tracking_configs "$W_REPO" "$prefix" "$W_ASSET")
-        rc=0; confirm_or_change "Track this program?" "$track_default" || rc=$?
+        # Tracking a program that isn't installed (or is older than the version chosen) means
+        # installing it too: one question for both, and no "Proceed?" afterwards (0.4.1). A copy
+        # relup didn't install, whose version is unknown, is still only replaced after its own
+        # question (replace_unknown_ok).
+        W_WILL_INSTALL=0; question="Track this program?"
+        case $installed in
+            none)    W_WILL_INSTALL=1; question="Install and track this program?" ;;
+            unknown) W_WILL_INSTALL=1 ;;
+            *)       if [[ -n $chosen_ver ]] && ! version_ge "$installed" "$chosen_ver"; then
+                         W_WILL_INSTALL=1; question="Track this program and update it to ${chosen_ver}?"
+                     fi ;;
+        esac
+        if ((W_TRACK_ONLY)); then
+            if ((W_WILL_INSTALL)); then
+                question="Track this program (without installing it now)?"
+            else
+                W_TRACK_ONLY=0   # nothing would be installed anyway (e.g. the file or version changed)
+            fi
+        fi
+        rc=0; confirm_or_change "$question" "$track_default" || rc=$?
         case $rc in
             0) break ;;
             3) ;;
@@ -3155,6 +3183,7 @@ add_program() {  # add_program [url|owner/repo]
         esac
         wizard_change_menu || return 1
         case $W_CHANGE in
+            install) W_TRACK_ONLY=$((1 - W_TRACK_ONLY)) ;;
             version) wizard_change_version || return 1 ;;
             command) wizard_change_command || return 1 ;;
             file)    wizard_change_file || return 1
@@ -3239,10 +3268,20 @@ CONF
 
     refresh_status "$id"
     info "Installed: ${ST_INSTALLED[$id]}   Latest: ${ST_LATEST[$id]} (released ${ST_RELEASED[$id]})   -> ${ST_STATE[$id]}"
-    if [[ $W_CHOICE != latest ]] && install_chosen_release "$id" "$W_CHOICE_JSON"; then return 0; fi
+    if ((W_TRACK_ONLY)); then
+        case ${ST_STATE[$id]} in
+            "not installed"|"update available") info "Not installed now, as you chose. '${TOOL_NAME} update ${id}' installs it whenever you like." ;;
+        esac
+        return 0
+    fi
+    # The summary's question already asked about installing: no "Proceed?" now. Questions that
+    # always ask (no checksum, replacing a copy relup didn't install, ...) still do.
+    SKIP_UPDATE_CONFIRM=1
+    if [[ $W_CHOICE != latest ]] && install_chosen_release "$id" "$W_CHOICE_JSON"; then SKIP_UPDATE_CONFIRM=0; return 0; fi
     case ${ST_STATE[$id]} in
         "not installed"|"update available") update_app "$id" || true ;;
     esac
+    SKIP_UPDATE_CONFIRM=0
 }
 
 W_SIGNING_KEY=""

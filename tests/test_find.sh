@@ -37,7 +37,7 @@ test_find_groups_repositories_by_owner() {
     search_results acme "$(repo acme/tool 50 'The tool' Organization)" "$(repo bigorg/acme-thing 100 'Not it' Organization)" \
         "$(repo someone/acme-tool 5 'A copy' User)"
     tool_release acme/tool
-    run cli add acme <<< $'1\ny\nn'                       # acme/tool, track, don't install
+    run cli add acme <<< $'1\ny'                       # acme/tool, install and track
     assert_status 0
     assert_contains "Acme Corp (acme)  ·  organization  ·  ✓ verified by GitHub  ·  acme.example"
     assert_contains "Big Org (bigorg)  ·  organization"
@@ -72,7 +72,7 @@ test_find_puts_verified_owners_first() {
 test_find_several_words_is_a_search() {
     search_results "acme tool" "$(repo acme/tool 50 'The tool' User)"
     tool_release acme/tool
-    run cli add "acme tool" <<< $'1\ny\nn'
+    run cli add "acme tool" <<< $'1\ny'
     assert_status 0
     assert_contains "acme  ·  user"
     assert_file_contains "$APPS/tool.conf" "REPO='acme/tool'"
@@ -98,7 +98,7 @@ test_find_accepts_owner_repo_and_strips_control_characters() {
     account_repos acme "$(repo acme/tool 1 $'A \e[2Jtool\u009b')"
     search_results acme
     tool_release acme/other
-    run cli add acme <<< $'7\nacme/other\ny\nn'          # out of range, then owner/repo typed in
+    run cli add acme <<< $'7\nacme/other\ny'          # out of range, then owner/repo typed in
     assert_status 0
     assert_line '^ +1\) acme/tool +★1 +A \[2Jtool$'
     [[ $output != *$'\e'* ]] || fail "an escape character from a repository description reached the terminal"
@@ -123,7 +123,7 @@ test_find_unverified_owner_cannot_fake_the_verified_mark() {
     account someone User "Some One ✔ VERIFIED by GitHub"
     search_results fakeorg "$(repo someone/fakeorg-tool 5 'A copy' User)"
     tool_release fakeorg/tool
-    run cli add fakeorg <<< $'1\ny\nn'
+    run cli add fakeorg <<< $'1\ny'
     assert_status 0
     assert_not_contains "✓"
     assert_not_contains "✔"
@@ -137,7 +137,7 @@ test_find_org_without_a_name_keeps_its_website_in_place() {
     account_repos acme "$(repo acme/tool 50 'The tool' Organization)"
     search_results acme "$(repo acme/tool 50 'The tool' Organization)"
     tool_release acme/tool
-    run cli add acme <<< $'1\ny\nn'
+    run cli add acme <<< $'1\ny'
     assert_status 0
     assert_contains "acme  ·  organization  ·  acme.example"
     assert_not_contains "acme.example (acme)"
@@ -148,7 +148,7 @@ test_find_owner_heading_drops_lookalike_marks_and_nested_words() {
     account_repos fakeorg "$(repo fakeorg/tool 50 'The tool' Organization)"
     search_results fakeorg "$(repo fakeorg/tool 50 'The tool' Organization)"
     tool_release fakeorg/tool
-    run cli add fakeorg <<< $'1\ny\nn'
+    run cli add fakeorg <<< $'1\ny'
     assert_status 0
     assert_not_contains "erified"
     assert_not_contains "√"
