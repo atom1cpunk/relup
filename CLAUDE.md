@@ -74,6 +74,14 @@ Live-confirmed: rpm and single-file installs/updates (Brave, Ente Auth, Bitwarde
 - Release: bump `TOOL_VERSION`, update the README status line and CHANGELOG, commit and push, then `gh release create vX.Y.Z relup --target main --title "relup X.Y.Z" --notes-file <notes>`.
 - Explain things plainly. Ask before large or irreversible changes, and say what you ran and what happened.
 
+## Writing Go (rules for Claude, for the 0.5.0 work)
+
+- This project uses Go 1.27.5 (see `go.mod`, once the Go code exists; until then the installed toolchain, `/usr/bin/go` from Fedora). `GOTOOLCHAIN=local`: Go never downloads another toolchain, so the `go` line in `go.mod` must stay at 1.27 or lower.
+- Run `go doc fmt.Println` or `go doc net/http` to get exact, version-matched documentation for any package, including our dependencies. Use `go doc` to check APIs rather than guessing (from memory or from older Go versions).
+- Source material: the Go 1.27 release notes, https://go.dev/doc/go1.27 (what's new in this version: language, standard library, tools). Read them before relying on a 1.27 feature.
+- Generic methods and `encoding/json/v2` are available (both checked on this machine 2026-12-13; `jsonv2` is on by default in this build, no `GOEXPERIMENT` needed).
+- Run `go vet ./...` and `go test ./...` before finishing.
+
 ## Roadmap and standing decisions
 
 - **0.5.0 = look and feel, as a rewrite in Go** (the user's decision 2026-12-06; confirmed 2026-12-13 after looking at Rust and at staying in Bash with `gum`, both rejected). Don't start the Go work, or shape Bash code for it, before 0.4.x is done. Contents so far: UI redesign (sketches in `DESIGN.md`; the user picks first), relup updating itself (offer, never force), first-run settings wizard and restore-defaults.
