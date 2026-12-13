@@ -2,7 +2,7 @@
 
 The plan for relup 0.5.0: a rewrite in Go with a new TUI, for Fedora, Debian, Ubuntu, Linux Mint and Arch. The rules every version follows are in `CLAUDE.md` (its design rules are the specification for the rewrite); open feature notes (F4, F5, F7, F8, F10, F11) are in `DESIGN.md`.
 
-**Status (2026-12-13):** decided, except the TUI design (§11). No Go work starts before 0.4.x is done.
+**Status (2026-12-13):** decided, except the TUI design (§11). 0.4.x work continues on `main` in parallel with the Go work here (decided 2026-12-13).
 
 **Contents:** 1. Goals and non-goals · 2. What must not change · 3. What there is to port · 4. Technology choices · 5. Architecture · 6. TUI design · 7. Tests · 8. Building and releasing · 9. Phases · 10. Risks · 11. Open decisions · 12. Sources
 
@@ -132,6 +132,9 @@ The Bash version (0.4.1): 3,488 lines, 184 functions; tests 3,896 lines, 256 tes
 | interactive | 84 | `ui` (TUI, phase 4) | replaced by the TUI |
 | main | 65 | `cmd/relup` | |
 
+**0.4.x changes after 0.4.1 (to port):** 0.4.x keeps going on `main` while Go is built here, so the spec moves. After each change on `main`, rebase `go` onto it and add a line here; tick it once the Go version has it.
+- (none yet)
+
 Rough size of the Go version: 6,000–8,000 lines plus tests (Go is longer per feature than Bash because of error handling, but each piece is simpler).
 
 ## 4. Technology choices
@@ -252,7 +255,7 @@ Each phase ends with something that runs and is tested. The TUI comes **after** 
 
 | Phase | Content | Done when |
 |---|---|---|
-| 0. Preparation | 0.4.x finished; rule checklist (R1...) from `CLAUDE.md`; create the `go` branch | checklist written |
+| 0. Preparation | rule checklist (R1...) from `CLAUDE.md` (the `go` branch exists) | checklist written |
 | 1. Skeleton, read-only | `go.mod`, CI, `config` (settings, apps.d, state), `github` (cache, token, rate limit, releases, versions); `relup list`, `relup check` | output and exit codes match Bash on your real configs; nothing written |
 | 2. Verify and install | checksums, immutable, OpenPGP, system detection and getting root, rpm, deb, pacman and binary methods, the "already installed" check, archives; `relup update`, `remove` | all update/verification tests ported and passing; live update of 2–3 real programs |
 | 3. Add wizard and detection | wizard logic, products, detection of existing copies, `edit`, `config`; plain `Asker` | Go binary = Bash 0.4.x, with plain prompts; published as `v0.5.0-alpha.N` |
