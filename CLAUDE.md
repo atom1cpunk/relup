@@ -14,7 +14,7 @@ A single-file Bash tool (`relup`) that keeps programs installed by hand up to da
 ## Files
 
 - `relup`: the whole program.
-- `README.md`, `CHANGELOG.md` (Keep a Changelog format), `LICENSE` (GPLv3), `docs/*.png` (README screenshots).
+- `README.md` (short: pitch, install, quick start, commands, `-y` rules, safety summary; split 2026-12-12 at the user's request), `docs/*.md` (the detail: `using-relup`, `adding-programs`, `single-file-programs`, `verification`, `configuration`), `CONTRIBUTING.md` (tests), `CHANGELOG.md` (Keep a Changelog format), `LICENSE` (GPLv3), `docs/*.png` (screenshots). Each rule is stated in one place and linked from the others (the "always asks, even with `-y`" list lives in the README).
 - `tests/`: `run.sh` (runner, plain Bash, no bats), `lib.sh` (fresh fake HOME per test, fixture builders, assertions), `test_*.sh`, and `mocks/` with fake `curl` (pretend GitHub served from files, ETags, rate limit, offline, `$MOCK_GH/slow` to interrupt relup mid-request), `rpm` (pretend rpm database; `-qf` owners in `$MOCK_RPMDB/.owners`), `sudo` (fake `dnf`; anything else runs as the user) and `flatpak` (lists `$MOCK_FLATPAK`, so tests never see real Flatpaks). Only these four are mocked; the real `jq` is used. `setup_env` points `RELUP_FIND_PATH`/`RELUP_FIND_DIRS` at fake folders (`$SYSBIN`, `$OPT`), so tests never search the real PATH or `/opt`.
 - `.claude/settings.json` + `.claude/hooks/check-relup.sh`: a Claude Code hook that runs `bash -n` and `shellcheck` (minus the 5 known notes) after every edit of `relup` and reports problems back to Claude.
 - `.github/workflows/tests.yml`: GitHub Actions runs `bash -n`, shellcheck and `tests/run.sh` on every push and pull request (Ubuntu runner; its shellcheck may be older than Fedora's).
@@ -66,7 +66,7 @@ An xhigh `/code-review` (findings 1–17) and a check of every design rule again
 
 - Run `bash -n relup`, `shellcheck relup`, `shellcheck -x tests/run.sh tests/lib.sh tests/test_*.sh tests/mocks/*` (CI checks the tests too) and `tests/run.sh` after changes, and add a test for each fix or new behaviour. `shellcheck relup` currently reports only known, harmless kinds of notes: SC2088 (3, tildes meant literally in messages), SC2034 (4: `og`/`date`/`time` read but unused in `archive_entries`, and one more), SC2018/SC2019 once each, and SC2174 once per `mkdir -p -m` (4 now). Counts as of 2026-12-12. The hook and CI exclude exactly these codes.
 - Never commit tokens. Never move or delete a published tag, and don't overwrite assets on an existing release.
-- Update `README.md` and `CHANGELOG.md` whenever behaviour changes.
+- Update `README.md`, the matching `docs/*.md` page and `CHANGELOG.md` whenever behaviour changes; the README stays short, details go in `docs/`.
 - Release steps: bump `TOOL_VERSION`, update the README status line and the CHANGELOG, commit and push, then `gh release create vX.Y.Z relup --target main --title "relup X.Y.Z" --notes-file <notes>`.
 - Explain things plainly. Ask before large or irreversible changes, and say what you ran and what the result was.
 
