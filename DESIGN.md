@@ -1,6 +1,6 @@
 # relup: design notes
 
-Feature notes (F4, F5, ...) for ideas still being shaped. The plan for 0.5.0 (the Go rewrite) is in `GO-PLAN.md`; the rules the code follows and the roadmap are in `CLAUDE.md`; what has shipped is in `CHANGELOG.md` and `docs/`. A feature leaves this file once it's built.
+Feature ideas (F4, F5, ...) written in the Bash era. **They are input for the 0.5.0 feature review (`GO-PLAN.md` §3), not decisions:** they assume Bash-era details (`settings.conf`, `confirm_strict`, setting names) that the review may change or drop. Each idea leaves this file once the review decides it (into `GO-PLAN.md`) or once it's built.
 
 **Contents:** [F4. First-run setup wizard](#f4-first-run-setup-wizard) · [F5. Restore default settings](#f5-restore-default-settings) · [F7. Logging](#f7-logging) · [F8. Check several programs at the same time](#f8-check-several-programs-at-the-same-time) · [F10. Clean up a program's data](#f10-clean-up-a-programs-data-when-uninstalling) · [F11. relup updates itself](#f11-relup-updates-itself) · [Extra files and icons](#extra-files-and-icons)
 
