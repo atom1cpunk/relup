@@ -81,6 +81,13 @@ Live-confirmed: rpm and single-file installs/updates (Brave, Ente Auth, Bitwarde
 - Source material: the Go 1.27 release notes, https://go.dev/doc/go1.27 (what's new in this version: language, standard library, tools). Read them before relying on a 1.27 feature.
 - Generic methods and `encoding/json/v2` are available (both checked on this machine 2026-12-13; `jsonv2` is on by default in this build, no `GOEXPERIMENT` needed).
 - Run `go vet ./...` and `go test ./...` before finishing.
+- **Use these (chosen 2026-12-13):**
+  - `os.Root` for unpacking archives and any other file work confined to one folder: the OS refuses paths that escape it, on top of relup's own entry-name checks.
+  - Fuzz the parsers with `go test -fuzz`: config parsing, version comparison, archive entry names, gpg status lines, GitHub JSON.
+  - A `golangci-lint` config (installed, 2.15.0) with at least `gosec`, `errcheck`, `bodyclose`, `errorlint`, `noctx`, `staticcheck`, `govet`; run `golangci-lint run ./...` alongside `go vet` and `go test`.
+  - Command Line Interface Guidelines (https://clig.dev) as the design reference for output, errors, colour, prompts and scripting; honour `NO_COLOR` (https://no-color.org).
+  - Later: `charm.land/glamour/v2` to show release notes (Markdown from GitHub is untrusted: sanitise).
+- **TUI tools (installed from Fedora 2026-12-13): `vhs` 0.12.1 and `ttyd` 1.7.7** (vhs needs ttyd and `ffmpeg`). `vhs <file>.tape` drives a terminal from a script and saves images: use it for the `docs/*.png` screenshots, to check layouts at 80×24 and wider, and to look at a screen (read the PNG). In a tape, `Screenshot x.png` saves one image; `Output x.png` saves a folder of frames. Keep tapes and output in the scratchpad unless they are docs. For text-only checks, drive the program in `tmux` (`send-keys`, `capture-pane`).
 
 ## Roadmap and standing decisions
 
