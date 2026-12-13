@@ -3344,11 +3344,41 @@ edit_settings() {
     ok "Settings reloaded."
 }
 
+# The programs (ids) whose config pins the key <fpr>, except <id>. The config keys are declared
+# local here, so parse_conf fills these and not the loaded program's settings; the fingerprint is
+# written the way load_app reads it.
+key_users() {  # key_users <fpr> <id>
+    local fpr=$1 skip=$2 other k
+    # shellcheck disable=SC2086 # the list of config keys, split on purpose
+    local $APP_KEYS
+    while IFS= read -r other; do
+        [[ $other != "$skip" ]] || continue
+        SIGNING_KEY=""
+        parse_conf "${APPS_DIR}/${other}.conf" "$APP_KEYS" 2>/dev/null
+        k=${SIGNING_KEY^^}; k=${k// /}
+        if [[ $k == "$fpr" ]]; then printf '%s\n' "$other"; fi
+    done < <(list_app_ids)
+    return 0
+}
+
+# After a program's config is deleted: its trusted key goes too, unless another program uses it.
+# Trust lives in the config's SIGNING_KEY, so the file alone was never trusted; this only tidies up.
+forget_signing_key() {  # forget_signing_key <fpr> <id>; SIGNING_KEY was checked by load_app
+    local fpr=$1 users
+    [[ $fpr =~ ^[0-9A-F]{40}$ && -f $(key_file "$fpr") ]] || return 0
+    users=$(key_users "$fpr" "$2")
+    if [[ -n $users ]]; then
+        info "Kept the signing key: $(paste -sd, <<< "$users" | sed 's/,/, /g') still uses it."
+    elif rm -f "$(key_file "$fpr")"; then
+        info "Removed the signing key (no other program uses it)."
+    fi
+}
+
 remove_app() {
     local id=$1 installed
     load_app "$id" || return 1
     installed=$(get_installed_version) || installed="?"
-    info "${C_BLD}${NAME}${C_RST} (${id}) — $("describe_target_${INSTALL}"), installed version: ${installed}"
+    info "${C_BLD}${NAME}${C_RST} (${id}), $("describe_target_${INSTALL}"), installed version: ${installed}"
     info "  1) Uninstall the program AND delete its ${TOOL_NAME} config"
     info "  2) Only delete the ${TOOL_NAME} config (stop tracking; program stays installed)"
     if ! ask_number "Choice" 2; then
@@ -3365,11 +3395,13 @@ remove_app() {
             fi
             rm -f "${APPS_DIR}/${id}.conf" "$(verify_state_file)"
             ok "Removed ${id}."
+            forget_signing_key "$SIGNING_KEY" "$id"
             ;;
         2)
             confirm_strict "Delete ${APPS_DIR}/${id}.conf?" n || { info "Cancelled."; return 0; }
             rm -f "${APPS_DIR}/${id}.conf" "$(verify_state_file)"
             ok "No longer tracking ${id}."
+            forget_signing_key "$SIGNING_KEY" "$id"
             ;;
     esac
     STATUS_FRESH=0

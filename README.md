@@ -177,7 +177,7 @@ Files live in `~/.config/relup/` (or `$XDG_CONFIG_HOME/relup/`):
     └── ente-auth.conf   one file per tracked program
 ```
 
-More folders hold data that `relup` can recreate: `~/.cache/relup/` (saved GitHub answers), `~/.local/state/relup/installed/` (what was installed, for single-file programs) and `~/.local/state/relup/verified/` (what was verified at each program's last install). The signing keys you chose to trust are kept in `~/.local/share/relup/keys/` (honours `XDG_DATA_HOME`); if that folder is lost, `relup` fetches each key again by the fingerprint in the program's config. Both honour `XDG_CACHE_HOME` and `XDG_STATE_HOME`.
+More folders hold data that `relup` can recreate: `~/.cache/relup/` (saved GitHub answers), `~/.local/state/relup/installed/` (what was installed, for single-file programs) and `~/.local/state/relup/verified/` (what was verified at each program's last install). The signing keys you chose to trust are kept in `~/.local/share/relup/keys/` (honours `XDG_DATA_HOME`); if that folder is lost, `relup` fetches each key again by the fingerprint in the program's config. `relup remove` deletes a program's key along with its config, unless another tracked program uses the same key. Both honour `XDG_CACHE_HOME` and `XDG_STATE_HOME`.
 
 ### Program config
 

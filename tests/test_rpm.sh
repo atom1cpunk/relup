@@ -247,6 +247,31 @@ test_remove_stop_tracking_keeps_program() {
     assert_no_sudo
 }
 
+# A trusted key goes with the last config that pins it; the file alone was never trusted (0.4.1).
+test_remove_forgets_a_signing_key_no_one_else_uses() {
+    local fpr=0123456789ABCDEF0123456789ABCDEF01234567 keys="$XDG_DATA_HOME/relup/keys"
+    std_rpm_app tool 2.0.0; rpm_installed tool 2.0.0
+    std_rpm_app other 1.0.0
+    echo "SIGNING_KEY='$fpr'" >> "$APPS/tool.conf"
+    echo "SIGNING_KEY='0123 4567 89ab cdef 0123 4567 89ab cdef 0123 4567'" >> "$APPS/other.conf"   # same key, written differently
+    mkdir -p "$keys"; echo key > "$keys/$fpr.gpg"; echo key > "$keys/FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF.gpg"
+    run cli remove tool <<< $'1\ny'
+    assert_status 0
+    assert_contains "tool (tool), package tool, installed version: 2.0.0"
+    assert_contains "Kept the signing key: other still uses it."
+    assert_exists "$keys/$fpr.gpg"
+    run cli remove other <<< $'2\ny'                 # stop tracking only: the key goes too
+    assert_status 0
+    assert_contains "Removed the signing key (no other program uses it)."
+    assert_not_contains "$fpr"
+    assert_missing "$keys/$fpr.gpg"
+    assert_exists "$keys/FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF.gpg"   # another program's key is left alone
+    # no key pinned, or cancelled: nothing said about keys
+    std_rpm_app tool 2.0.0
+    run cli remove tool <<< $'2\ny'
+    assert_not_contains "signing key"
+}
+
 # rpm writes a pre-release as 2.1.0~beta.1 (it can't use "-"); the tag says 2.1.0-beta.1.
 test_rpm_pre_release_written_with_a_tilde_is_up_to_date() {
     local r=acme/tool

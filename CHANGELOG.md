@@ -10,6 +10,9 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 - **One question before saving: "Track this program? [Y/n, c = change]".** The add wizard takes the latest final release without asking (the version menu came before the summary). `c` changes the version (latest, a pre-release or a previous version, as before), the command name of a single-file program (not a shell command or a command elsewhere on your PATH), or the file (any file `relup` could install from the release, of either kind and for any CPU), then shows the summary again. A command name you choose is kept on the first install of a program from an archive, which otherwise takes the name of the program inside.
 - **Installing is part of that question.** For a program that isn't installed, the question is "Install and track this program?"; for an older installed version, "Track this program and update it to 2.0.0?". The "Proceed?" that used to follow it is gone. `c` also offers "Track only, don't install now" (and back). The questions that are always asked (no published checksum, replacing a copy relup didn't install whose version is unknown, trusting a signing key) still come.
 
+### Fixed
+- `relup remove` left the program's trusted signing key in `~/.local/share/relup/keys/`. It now deletes it with the config (both choices) and says "Removed the signing key", unless another tracked program uses the same key, which keeps it. The key was never trusted without the config, so this only tidies up.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
