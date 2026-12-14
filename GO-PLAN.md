@@ -2,7 +2,7 @@
 
 The plan for relup 0.5.0: a new program in Go, designed from scratch, for Fedora, Debian, Ubuntu, Linux Mint and Arch. How to write it: `CLAUDE.md` ("Two versions, kept apart" and "Writing Go"). What it does: the decisions below, and whatever the feature review (§3) decides.
 
-**Status (2026-12-13):** the decisions in §1 are made. Next: the feature review (§3, phase 0), starting with compatibility. No Go code before the whole review is done (§9). 0.4.x work continues on `main` in parallel.
+**Status (2026-12-13):** the feature review's 15 items are decided (§1). Next, to finish phase 0: confirm the package sketch (§5), plan the stages of phases 1–6, draft the live checklist, the user's approval; the experiments of phase 0b alongside. No Go code before phase 0 is done (§9). 0.4.x work continues on `main` in parallel.
 
 **Contents:** 1. Decided · 2. Bash as reference · 3. The feature review · 4. Technology · 5. Architecture (provisional) · 6. TUI · 7. Tests · 8. Building and releasing · 9. Phases · 10. Risks · 11. Open decisions · 12. Sources
 
@@ -19,6 +19,349 @@ Decided with the user, 2026-12-13, for Go. Each still gets its details written a
 - No sandboxed apps: no Flatpak, no Snap, not even a warning about an existing copy. AppImages are not sandboxed and are in scope.
 - No support for older releases (RHEL and its rebuilds included), and no workarounds for them in the code.
 - No `--json` output (nothing needs it; add it when a real need appears).
+
+### Compatibility with 0.4.x: none, a fresh start (review item 1)
+
+0.5.0 assumes relup has never been on the machine. It doesn't look for, read, import or migrate anything from 0.4.x: no import command, no compatibility code. The user tests 0.5.0 with the same programs, added by hand, so 0.5.0 creates all its own settings and configs.
+
+Consequences:
+- Config format, file names and locations, command names and exit codes are free; the review decides them (items 2, 10).
+- While both versions are installed on the user's machine, 0.5.0's files and its command must not clash with 0.4.x's (`~/.local/bin/relup`, `~/.config/relup/...`): decided with configuration (item 2) and installing (item 7).
+- Programs already installed (by 0.4.x, or by hand) are found by the general features for existing copies and packages installed from a file (item 8), not by migration.
+
+### Configuration (review item 2)
+
+**Format and editing (2a):** JSON, managed only through relup (the user's idea). Every setting is changed through the TUI or a plain command (the commands are decided in item 10); both use the same checks, so a bad value is never saved. No dependency (JSON is built into Go). Files are written safely (a temporary file, then a rename), carry a format version, and are never meant for editing by hand. A damaged file is detected at start: relup says which file, still starts, and offers to reset it, keeping the damaged one as a backup (ties in with restore defaults, F5). Every setting must earn its place, since each needs a UI: fewer settings, good automatic defaults.
+
+**Files and folders (2b):** the standard XDG folders, following `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`:
+- `~/.config/relup/config.json`: the user's choices: settings, tracked programs, and the signing keys the user trusted (stored with the program that uses them; no keys folder).
+- `~/.local/state/relup/state.json`: what relup did: what it installed, where, which version, how it was verified.
+- `~/.cache/relup/`: GitHub answers and unfinished downloads; can be deleted at any time.
+
+One config file: one safe write, one format version; the previous good copy is kept. A lock makes a second relup run wait instead of overwriting the first one's changes. None of these names is used by 0.4.x (`settings.conf`, `apps.d/`, `installed/`, `verified/`, `keys/`), so both versions can share the folders while the user tests (0.4.x's 30-day cache cleanup may delete 0.5.0 cache files; harmless).
+
+**Which settings exist (2c):** decided in the review item each belongs to; configuration only fixes how settings work. A setting is added only for a concrete need, with a good default. Not carried over from 0.4.x: a download folder (downloads go to the cache and are cleaned up), clearing the screen (the TUI handles it), turning the cache off, overriding the architecture (read from the system; tests set it without a setting). Decided since: where single files go (item 7: `~/.local/bin`, no setting), the GitHub token (item 3, a token file), overriding native-first (item 4: per program only, no setting).
+
+### GitHub access (review item 3)
+
+**Token (3a):** optional; relup works without one (60 API requests an hour). For higher limits the user creates a GitHub fine-grained token with no permissions (it can only read public data, all relup needs); the docs show how. relup never asks `gh` for its token (that one usually has write access).
+- Entered once, in the TUI or by a command that asks with hidden input (never as a command-line argument, so it's not in the shell history or the process list).
+- Stored in its own file, `~/.config/relup/token`, created readable only by the user (`0600`), not in `config.json` (so showing, copying or exporting the config never leaks it). If the file's permissions are looser, relup warns. Removed by a command or in the TUI.
+- `GITHUB_TOKEN` is honoured when it's set, and wins over the file for that run. relup never sets it and never touches shell files.
+- The token is sent only to `api.github.com` over HTTPS: never to download hosts (redirects to other hosts drop it), never printed or logged.
+
+**Caching, limits, offline (3b):**
+1. Always ask GitHub, cheaply: every check is a conditional request against the saved answer (an unchanged answer doesn't count against the limit), so results are never stale; within one run each request is made once.
+2. Rate limit reached: use the saved answers and say so, with their age and when the limit resets (GitHub reports it); suggest a token if there is none.
+3. Token rejected (expired, revoked): say so plainly and how to replace it; carry on without the token for that run.
+4. Offline: checks show saved answers marked with their age; anything that needs a download stops with a clear message. Nothing is ever installed on saved data alone.
+5. Saved answers unused for 30 days are deleted; the cache can be cleared at any time.
+
+### Finding programs (review item 4)
+
+**One input (4a):** like github.com's search box, one input takes anything typed or pasted; no modes. Read in order:
+1. a `github.com` link (any page of a repository, including a release page): that repository;
+2. something shaped like `owner/repo`: that repository directly (one request); if it doesn't exist, a search instead, so a typo still finds something;
+3. anything else: a search.
+
+Unlike github.com, relup looks only for programs it can install or track: archived repositories are left out (forks are already left out by GitHub's search), and each shown result says whether its latest release has a file for this system (checked for the top results only, about 10, one request each; the rest marked "not checked yet"). Results that can be installed here rank first (ranking: 4b).
+
+**Ranking and display (4b):**
+1. Order: installable here first; within that, exact matches (repository or account name equals the query), then organizations verified by GitHub, then GitHub's own relevance order; results not checked yet come last, in GitHub's order.
+2. Each row: `owner/repo`, "✓ verified" (word and symbol, never colour alone), stars, the latest version and its date, whether it installs here, and a short description cleaned of control characters (text from GitHub is untrusted).
+3. Enter has a default only when the top result is clearly the one: an exact match from a verified organization or the exact account. Otherwise no default, so a look-alike is never picked by accident.
+4. Cost: a first search is up to about 20 requests (1 search, about 10 release checks, up to 10 organization checks; verification is cached for weeks); repeats are mostly free. Without a token that's 2–3 fresh searches an hour, and relup says so when limited (3b).
+5. **Tunable in the backend, not by the user:** searching and checking produce plain facts per result; one pure function (no network, no output) turns facts into the order and the Enter default. Tuning after live tests changes only that function. Its table tests are built from real search results: each bad ranking found live becomes a test case, so later tuning can't undo an earlier fix. No user setting for ranking.
+
+**Several products in one repository (4c):** e.g. `ente-io/ente` (`auth-v…`, `photos-v…`, `cli-v…`), `zen-browser/desktop` (releases plus the rolling `twilight`).
+1. Products are told apart by tag prefix (no prefix is a product too), among the repository's recent releases.
+2. Only products with a file for this system among their recent releases count.
+3. Ask only when more than one is left; one is chosen silently.
+4. Readable names from release titles or file names ("Ente Auth", "Ente CLI"); the raw tag prefix only as a last resort.
+5. Rolling and pre-release-only builds (Zen Twilight, nightlies, products never released as final) aren't equal choices: mentioned underneath ("also publishes: Zen Twilight (rolling build)") and pickable through "change".
+6. The chosen product is remembered in the program's config; later checks look only at its releases.
+7. Like ranking: one pure function over collected facts, tunable in the backend, table tests from real repositories (Ente, Zen).
+
+**Choosing the file in a release (4d):**
+1. Never a program here: Windows and macOS files, source archives, checksums and signatures (used for verifying, not installed), debug symbols.
+2. Processor: only files for this machine (`x86_64`, also `amd64`/`x64`; later `aarch64`/`arm64`) or files naming no processor. Nothing fits: say so, install nothing.
+3. Kind: the system's package format first; otherwise a single file, preferring a plain program, then an AppImage, then an archive (the order is tunable).
+4. Ask only when truly unclear (two different programs such as `app-cli` and `app-gui`; builds whose difference matters, e.g. `gnu` versus `musl`, where `musl` needs no libraries and may be preferred automatically). Otherwise silent, and shown in the summary.
+5. Overridable per program through "change" (another file, or a single file even when a package exists). No global setting to override native-first.
+6. Future releases: relup remembers a pattern made from the chosen file name with the version left variable (`ripgrep-{version}-x86_64-unknown-linux-musl.tar.gz`). A release with no matching file (the project renamed its files): say so and ask to choose again; never guess silently.
+7. One pure, tunable function over the file names, with table tests from real releases.
+
+### Releases and versions (review item 5)
+
+**Which releases count (5a):**
+1. Drafts never.
+2. Pre-releases (GitHub's flag) off by default; each program can opt in through "change". No global setting.
+3. Rolling builds (a tag with no version, e.g. `twilight`, `nightly`) are their own product (4c), never "the newest version" of a normal product.
+4. The version comes from the tag, without the product prefix and a leading `v` (`auth-v4.4.27` → `4.4.27`); if the tag gives none, the release title is tried; otherwise the release is skipped.
+5. Releases are read newest first (by date), 100 a page; on the first page that has a matching file for the product, the **highest version** among the matching releases is taken (not the first by date: a backport `1.9.5` can be published after `2.0.0`). After 3 pages (300 releases) relup gives up and says so.
+
+**Comparing versions (5b):**
+1. Numbers compared part by part as numbers (`1.10` > `1.9`); date versions (`2026.12.01`) the same way.
+2. Pre-release words are older than the final: `alpha` < `beta` < `rc` < final. Other letters compare as text after the numbers (`1.25b` < `1.25c`).
+3. The version decides the order, not the release date.
+4. Never downgrade automatically: if the installed version is newer than the newest release, say so and do nothing.
+5. The installed version comes from the package manager for packages (`rpm`, `dpkg`, `pacman`), from `state.json` for single files; both sides are normalised the same way before comparing (rpm `1.2.3~beta1` = tag `v1.2.3-beta.1`).
+6. Two versions that can't be compared reliably: say so and ask; never guess.
+7. The release date is used for: detecting a numbering reset (the "newest" version is much older than releases published after it, e.g. `2024.5` then `1.0`): say so and ask, never get stuck silently; breaking ties (the same version published twice: the newer release wins); showing both dates when asking (point 6); display ("released 3 days ago").
+8. One pure function, table tests from real tags, fuzzed (tags come from outside).
+
+**Version control (5c):** all three, per program:
+1. **Pin:** hold a program at its installed version; no updates offered. Set through "change"; `check` always shows it ("pinned (2.4.1; 2.5.0 available)"), so it's never forgotten.
+2. **Skip one version:** when an update is offered, "skip 2.5.0": that version isn't offered again, the next one is.
+3. **Install an older version:** chosen from a list of releases, only when asked, with a confirmation; verified like any install; packages downgraded with each system's own tool. Afterwards the program is pinned automatically (so the broken version isn't offered again), and relup says so.
+
+### Verification (review item 6)
+
+**Checksums (6a):**
+1. GitHub's digest (SHA-256, given per file by the API) is always checked when present. A mismatch **blocks**, no override.
+2. The project's checksum file is checked when the release has one listing the chosen file (`SHA256SUMS`, `file.sha256`, SHA-512 variants). A mismatch **blocks**, no override. MD5 and SHA-1 are ignored, never trusted.
+3. A missing digest or checksum file doesn't block on its own; what missing proof means is the policy (6c).
+4. Checks run on the file in relup's own temp folder before anything is installed or moved; the checked file is the installed file (no re-download, no gap).
+5. The checksum-file parser is fuzzed.
+6. The summary shows what was checked ("GitHub digest ✓, SHA256SUMS ✓, signature: none").
+
+**Signatures (6b):** trust a key once, then pin it.
+1. Found as a signature file next to the chosen file (`.asc`, `.sig`, `.gpg`) or as a signed checksum file (`SHA256SUMS.asc`) that lists it.
+2. Where the key comes from is shown: from outside the release (`keys.openpgp.org` by the signature's fingerprint, or the project's website if the user gives the link; stronger), or a key file in the same release (said plainly: it proves nothing today, it only protects future updates).
+3. First use: relup shows owner, fingerprint, source and creation date and asks; no default. The docs show how to compare the fingerprint with the project's website.
+4. Then the key is pinned to the program (in `config.json`); every later update must be signed by it.
+5. **Block, no override:** a bad signature; a signature by a key other than the pinned one; a revoked key; a signature made after the key expired; a pinned program whose new release has no signature.
+6. Pass: a good signature by the pinned key; if the key has expired since, but signed while valid, it passes with a note.
+7. Key change: blocked as in 5; relup explains, shows the new key (and whether the old key signed it), and the user can trust it deliberately, as on first use. **Once the release has verified with the new key, the old key is removed** from the program's config: no keys kept that nothing uses.
+8. In-process with `go-crypto`; the user's GPG keyring is never read or changed. Key and signature parsing fuzzed.
+
+**Policy (6c):** like a package manager: checks are silent unless something is wrong; the user is informed by brief labels, not warnings.
+1. **Signed** (good signature by the pinned key): install; the summary shows `verified: signed by <key owner>`.
+2. **Checksummed** (digest and/or checksum file matched, no signature): install, no warning; the summary shows `verified: checksum` as a plain fact (no warning colour, no advice, nothing repeated on updates).
+3. A signature exists but no key is trusted yet: the first-use question (6b), asked once when adding the program.
+4. **Unverified** (no digest, no checksum, no signature): the only case that interrupts, with one short question, every time, default no, no setting to turn it off: `No checksum or signature for app-1.2.tar.gz. Install anyway? [y/N]`.
+5. Blocks (mismatch, bad signature, wrong or revoked key, missing signature for a pinned program): short and clear, what failed and that nothing was installed. The only red messages.
+6. A pinned key means signatures are required. Immutable releases are shown as a fact (`immutable ✓`), not required.
+7. Unattended runs never answer a security question: anything that would ask is skipped and reported.
+8. One pure function: the facts (digest, checksum, signature result, pinned key, immutable) in, block / install / ask out; every combination tested.
+
+### Installing (review item 7)
+
+**Single files (7a):**
+1. Per user, in `~/.local/bin`: no root, nothing system-wide. (Packages are always system-wide: that's how `dnf`/`apt`/`pacman` work.)
+2. No setting for the folder (0.4.x's `BIN_DIR` dropped); one fixed place keeps PATH, removal and existing-copy detection simple.
+3. AppImages go there too, as one file named after the command (`~/.local/bin/localsend`), the same name across updates.
+4. **Menu entries and icons** for graphical programs (AppImages; archives with a `.desktop` file), offered as part of the install: the program's own `.desktop` file, its start command pointed at `~/.local/bin/<name>`, written to `~/.local/share/applications/`; its icon to `~/.local/share/icons/hicolor/<size>/apps/<name>.png` (or `scalable/…svg`). Refreshed on every update, removed with the program; no icon means the desktop's generic one.
+5. **Read in-process, never by running the download:** an AppImage's `.desktop` file, icon (and libraries, for the dependency check) are read from its squashfs by relup itself, confined with `os.Root`, fuzzed. Needs a squashfs library (candidate `github.com/CalebQ42/squashfs`), reviewed before it's added. Never `--appimage-extract`.
+6. Never overwrite a file relup didn't install: an unknown `~/.local/bin/<name>` is an existing copy (item 8).
+7. Written next to the destination under a temporary name, then renamed into place: a running program keeps working, a failure leaves no half file.
+8. While both versions are on the user's machine: 0.4.x keeps `~/.local/bin/relup`; the 0.5.0 build under test runs from where it's built (or as `~/.local/bin/relup-next`, for the testing period only); never installed over 0.4.x. At 0.5.0 it takes the normal name.
+
+**Archives (7b):**
+1. Formats: `.tar.gz`, `.tar.bz2`, `.zip` (standard library); `.tar.xz`, `.tar.zst` with `github.com/ulikunitz/xz` and `github.com/klauspost/compress/zstd`, reviewed before they're added. Anything else: unsupported, said so.
+2. Unpacked in relup's temp folder, confined with `os.Root`: entries leading outside (`../`, absolute paths, symlinks out) rejected; device files rejected; setuid/setgid bits stripped; limits on total size, file count and compression ratio (archive bombs); parsers fuzzed.
+3. The program inside: executable files for this machine's processor (checked to be real programs, not just files marked executable). One: chosen. Several: the one matching the program's name preferred; asked only when unclear (`app` and `app-helper`). Remembered as a pattern for future releases (as in 4d).
+4. **One program or a whole folder:** a program with only docs or a licence beside it: just the program into `~/.local/bin`. A program that needs its folder (libraries, resources): the whole folder to `~/.local/share/relup/apps/<name>/`, with `~/.local/bin/<name>` a link to the program inside. Updates replace the folder as a unit (new one in place first, then the old one removed); removal deletes it. Menu entry and icon from the archive (7a).
+5. The command name comes from the program's file name; changeable through "change".
+
+**Packages (7c):** relup keeps the whole screen; the package tool works behind it, consistent on every system.
+1. The checked file is handed to the system's tool by its local path:
+
+   | System | Install or update | Older version (5c) | Remove |
+   |---|---|---|---|
+   | Fedora | `dnf install ./app.rpm` | `dnf downgrade ./app.rpm` | `dnf remove <package>` |
+   | Debian, Ubuntu, Mint | `apt install ./app.deb` | the same, with `--allow-downgrades` | `apt remove <package>` |
+   | Arch | `pacman -U app.pkg.tar.zst` | the same | `pacman -R <package>` |
+
+2. **Plan first:** relup asks the tool what it would do (a dry run: `dnf install --assumeno`, `apt-get install -s`, `pacman -U --print`) and shows it in its own interface ("also installs: libsecret (1 MB)"): one question, the same on every system. Then it runs the tool with its question answered (`-y`). If the real run would differ from the plan, the tool stops; nothing unexpected is installed silently. The plan parsers are tested against real output (phase 0b) and fuzzed.
+3. **Output captured:** nothing from the tool is printed to the terminal. relup shows its own progress, the same steps on every system: Downloading → Verifying → Installing → Finishing (exact for relup's own work; for installing, exact where the tool reports it (`APT::Status-Fd`), otherwise "n of m packages" read from the tool's output). On failure: a short message, and the full output saved to a log, viewable in the interface.
+4. **Root:** once, before the work starts, relup briefly hands the screen to the system's own prompt (`sudo`/`doas` in the terminal, `run0` usually the desktop's dialog), then takes it back; relup never handles the password. One prompt per session of work (`sudo` remembers it for a few minutes).
+5. The package name is read from the file before installing (`rpm -qp`, `dpkg-deb -f`, `pacman -Qip`) and recorded.
+6. relup never changes the system's trust settings (no importing keys into rpm's database; no switches that turn off the tool's checks unless the tool requires one for a local file).
+7. Unattended runs never install packages; they report what's available.
+8. Packages that add their own repository (a file into `/etc/yum.repos.d/` or `/etc/apt/sources.list.d/`): found in the package's file list before installing and said plainly ("after installing, dnf will keep it up to date"); after installing, the program becomes watch only, changeable through "change".
+9. **One adapter per tool** (dnf, apt, pacman) behind one interface, so a PackageKit adapter can be added later (Later list) without changing anything above it: progress is reported as events (step; n of m; percentage or unknown); getting root belongs to the adapter (PackageKit would use polkit); plan, install, remove, errors and log have the same shape for every adapter.
+
+**Install records (7d):** in `state.json`, per program, the current install only:
+1. What: version, release, source file, kind (package, single file, AppImage, folder).
+2. Every path relup put on disk (program, folder, link, menu entry, icon). Removal deletes exactly these; nothing else is ever touched.
+3. Packages: the package name; the package manager stays the truth for version and files.
+4. Single files: the SHA-256 of what was installed. Before an update: unchanged, update silently; changed (replaced by the user or another tool), ask before overwriting.
+5. How it was verified: the level (signed, checksum, unverified as answered) and the key fingerprint if signed; shown in the program's details.
+6. When: the install time.
+7. No history (rollback is on the Later list; the format version (2a) makes adding it safe).
+8. Written only after a successful install, safely (temp file, then rename); a failed install leaves the previous record unchanged.
+
+### Existing copies (review item 8)
+
+**Single files installed by hand (8a):**
+1. Looked for when adding: the command on PATH, and AppImages in the usual places (`~/Applications`, `~/.local/bin`). Each one found is checked with the package manager first; if a package owns it, the §1 rules apply.
+2. **The user can point to it:** when nothing is found, the add screen also offers to choose its location (a path field and a file browser in the TUI; wording to be settled in phase 7), besides "not installed". relup checks the choice: it exists; it's a program, an AppImage, or a program in a folder; no package owns it.
+3. The version is recognised without running it: its SHA-256 against the digests of the project's recent releases ("installed: 1.2.0 (recognised)"); no match: "version unknown", and the first update installs the newest.
+4. In `~/.local/bin`: adopted in place (recorded with its checksum; updated there).
+5. **Elsewhere** (found or chosen): tracked in place. On the first update relup asks: replace it where it is, or install the new version in relup's location (`~/.local/bin`, then offering to delete the old copy). **The answer is remembered per program**, changeable through "change".
+6. Replacing in place only where the user can write without root (single files never need root, 7a). In a system folder (e.g. `/usr/local/bin`), only relup's location is offered, and the command to delete the old copy is shown, never run.
+7. If the old copy would still win (earlier in PATH), relup says so (checked, not assumed). Menu entries pointing to an old copy are mentioned, never edited.
+8. Nothing is moved, replaced or deleted without asking.
+
+**Packages installed from a downloaded file (8b):** known to the package manager, but no repository provides them, so nothing else updates them (e.g. the user's rpm programs installed by 0.4.x).
+1. Detected: Fedora, `dnf` origin `@commandline`; Debian, Ubuntu, Mint, `apt-cache policy` lists no repository, only the local install; Arch, `pacman -Qm` (foreign; AUR builds look the same, point 3).
+2. Confirmed as this project's package by the package name read from the release's package file (after downloading and verifying it); a similar-looking name isn't enough.
+3. **Arch, AUR detection without asking where possible:** the installed package's build information (`pacman -Qi`: packager, build date, version) identical to the release file's (`pacman -Qip`): it is that file, take-over defaults to yes. A `yay` or `paru` build folder for the package (`~/.cache/yay/<package>`, `~/.cache/paru/clone/<package>`; folder names only, no network): from the AUR, the helper likely updates it; relup says so and the default is to leave it alone (watch only offered). Neither clear: relup asks once, when adding: "Was this installed from the AUR?"
+4. Take-over is offered once, when adding: "Bitwarden 2026.11.0 was installed from a downloaded file; no repository updates it. Let relup keep it up to date?" Default yes (Fedora, Debian, Ubuntu, Mint, and Arch when identified as the GitHub file): nothing else manages it.
+5. Taken over: treated exactly like a package relup installed (updates and removal through the tool (7c), the version from the package manager).
+6. Checked on every run: if a repository later provides the package, the §1 rules apply (leave alone, hand-over, watch only), and relup says so.
+7. Declined: left alone; can be tracked as watch only.
+
+### Questions and unattended use (review item 9)
+
+**Rules for every question (9a):**
+1. Two kinds. **Security questions**, never answered automatically: trusting a key or a new key (6b), installing an unverified file (6c), overwriting a file changed since relup installed it (7d), deleting an old copy (8a), taking over an AUR-built package against the default (8b). **Ordinary questions:** everything else (which product, which file, take-over with its default, confirming an update).
+2. Every question has a visible default, chosen by Enter, and it is always the safe answer: pressing Enter repeatedly never does anything risky.
+3. A way out of every question: Esc (or `q`) cancels the whole action cleanly, nothing half-done, back where it started; Ctrl-C the same anywhere, even mid-download.
+4. "Yes to all" only when updating several programs, and only for ordinary questions; security questions are still asked one by one.
+5. No person present (a script, no terminal, a future scheduled check): ordinary questions take their default; security questions aren't asked, that program is skipped and reported; the exit code tells a script something was skipped; packages aren't installed at all (7c).
+6. Questions up front where possible: "update all" collects every question first, then does the work without interrupting.
+
+**Unattended runs and reporting (9b):** scripts mainly automate updating programs already set up and verified; anything needing a person is skipped and logged.
+1. No person present: no terminal for input or output (a pipe, a script, a scheduled job), detected by relup itself.
+2. `--yes` answers ordinary questions with yes (like `apt -y`), for scripts. Never security questions (those programs are skipped and reported); packages still aren't installed unattended (root needs a person).
+3. While working: in the TUI, progress bars per program and step (7c) and a live list (done, working, waiting, skipped); in plain output (piped), one line per step, no bars, animation or colour. Errors to stderr, results to stdout (clig.dev).
+4. Always a summary at the end: updated (old → new version, verification label), skipped (and why, e.g. "needs your answer: new signing key"), failed (short reason, where the log is). The exit code reflects the worst outcome (fine, skipped, failed); exact codes in item 10.
+
+### Commands and output (review item 10)
+
+**Commands (10a):** `relup` alone opens the TUI (in a terminal; without one, short help). The commands serve scripts, quick tasks and the time before the TUI; each does one thing on the same core as the TUI; clig.dev (`--help` everywhere, flags `--word-word`).
+
+| Command | What it does |
+|---|---|
+| `relup` | the TUI (in a terminal); otherwise short help |
+| `relup add <anything>` | adds a program: a link, `owner/repo` or a name (4a); asks its questions, then offers to install |
+| `relup list` | tracked programs: installed and newest version, status (pinned, watch only…), verification label |
+| `relup check` | asks GitHub what's new; changes nothing |
+| `relup update [program…]` | updates the named programs, or all; never relup itself |
+| `relup update <program> --version <v>` | a specific (older) version, then pinned (5c) |
+| `relup remove <program>` | removes a program and everything relup installed for it |
+| `relup pin <program>`, `relup unpin <program>` | holds or releases a program's version (5c) |
+| `relup skip <program> <version>` | skips one version (5c) |
+| `relup log [program]` | the history (13c) |
+| `relup changelog` | relup's own changelog, built in (13e) |
+| `relup info <program>` | everything about one program: location, file pattern, pinned key, verification level, last install |
+| `relup config`, `relup config set <name> <value>` | shows or changes settings (2a) |
+| `relup token set`, `relup token remove` | the GitHub token, hidden input (3a) |
+| `relup self-update` | updates relup itself: only a release signed by the built-in key; refuses (and names the tool) if a package manager installed relup; details in item 13 (F11) |
+| `relup --version`, `relup --help` | the usual |
+
+- Programs are named by their short name (`localsend`) or `owner/repo`.
+- Global flags: `--yes` (9b), `--no-color` (as well as `NO_COLOR`), `--quiet` (only errors and the final summary), `--debug` (decision trace into the run details, 13c).
+- `check`, `list` and the TUI say when a new relup exists ("relup 0.5.1 is available: run `relup self-update`").
+- Per-program choices in "change" not covered above (product, file, pre-releases, location, take-over) are TUI-only at first; a command is added when a script needs one.
+
+**Exit codes, output for scripts, colour (10b):**
+
+| Code | Meaning |
+|---|---|
+| `0` | success, or nothing to do |
+| `1` | something failed (the summary says what) |
+| `2` | wrong usage (unknown command, bad flag, missing argument) |
+| `3` | finished, but something was skipped because it needs a person (9a) |
+| `4` | `check` only: updates are available (`relup check \|\| …`, like `dnf check-update`) |
+| `5` | relup update required, nothing done (13e) |
+| `130` | stopped with Ctrl-C |
+
+Several outcomes in one run: the worst wins (failed over skipped over success).
+- In a terminal: readable, aligned tables, colour where helpful. Piped: `list` and `check` print one program per line, tab-separated fields, no header, no colour; the field order is documented and stable within 0.5.x. Messages and errors to stderr.
+- Colour only to a terminal, without `NO_COLOR`, `--no-color` or `TERM=dumb`. Never the only signal (`✓ verified`, `✗ failed`, `skipped`). Red only for failures and blocks.
+
+### Updating (review item 11)
+
+**The update flow (11a):**
+1. Opening the TUI checks automatically (unchanged answers are free, 3b). Plain commands check only when asked.
+2. "Update all" in three stages: questions first (9a); then every file downloaded and verified, nothing installed yet (a program failing verification is dropped from the run and reported, the others continue); then installing: single files and folders (no root), then packages one after another, after one password moment (7c).
+3. Each program on its own: one failure never stops the rest or leaves a program half-updated (single file: the old stays until the new is renamed in; folder: new in place first, then the old removed; package: **one transaction per package**).
+4. **A failed dependency fails the program:** a package dependency that can't be installed fails that transaction; a single file's missing library that can't be installed (or is declined) means the new version isn't installed, since it wouldn't run. Either way: marked failed, the old version stays, the cause logged, and the summary says which dependency ("Bitwarden: dependency libsecret couldn't be installed"). Unattended: skipped instead (installing libraries needs root and a person).
+5. Running programs: relup sees which updated programs are running and says "restart LocalSend to use 1.17.1"; it never closes anything.
+6. The summary (9b): updated, skipped, failed.
+
+### Removing (review item 12)
+
+**Removing a program (12a):**
+1. Two choices, asked once: "Uninstall and stop tracking" or "Stop tracking, leave it installed". Default no; `--yes` works (removing is a deliberate command).
+2. Uninstalling removes exactly what relup recorded (7d): program or folder, link, menu entry, icon; nothing else. Packages through the tool, with its plan shown first (7c), since it may also remove packages that depend on it. Libraries installed for a single file stay (§1).
+3. A copy tracked in place that relup didn't install (8a): deleting it is a security question (default no).
+4. The pinned key, the program's config and its record go with it; cached GitHub answers expire on their own (3b).
+5. **Leftover data (F10)**, offered afterwards as a security question (default no, never `--yes`): folders named after the program (command, repository, product name, the app ID from its menu entry) in `~/.config`, `~/.local/share`, `~/.local/state`, `~/.cache`, each listed with its size; the user ticks which. **Moved to the desktop's trash, not deleted** (the freedesktop.org trash, so they can be restored). Never outside the home folder, never relup's own folders, never a folder matching another tracked program. Nothing found: nothing asked.
+6. Watch-only programs just stop being tracked.
+
+### Planned features (review item 13)
+
+**First run (13a, F4):** a welcome, no wizard (there are almost no settings to ask about).
+1. The first time the TUI opens with nothing tracked: one sentence on what relup does, a prominent "Add your first program" (the search, 4a), and a short line on the optional GitHub token (`relup token set` and its how-to).
+2. Problems shown on it, only if there are any: `~/.local/bin` not on PATH (with the fix), no `sudo`/`doas`/`run0` (packages can't be installed), the Ubuntu AppImage note if it applies.
+3. No questions before starting. Files are created on first save; opening relup writes nothing.
+4. Scripts and plain commands see no welcome.
+5. The same checks are available any time as a **system check** (in the TUI, and `relup info` without a program).
+
+**Restore defaults (13b, F5): dropped.** Each setting shows its default and has "use default" (in the TUI; `relup config set` in commands). A damaged config keeps its reset (2a), and the previous good copy is kept (2b). If settings grow, a `relup config reset` (backup first, asks) can be added then.
+
+**Logging (13c, F7):**
+1. **History** (`~/.local/state/relup/history.jsonl`, JSON lines, the last 12 months): one entry per event: time, program, what happened (installed, updated, removed, failed, skipped, key trusted, key changed, take-over), versions (old → new), verification label, a short reason for failures and skips; **the method** (package via `dnf`/`apt`/`pacman`, single file, AppImage, folder, adopted in place, taken over) and **every path created, replaced or deleted** (program, folder, link, menu entry, icon; package name and the extra packages the tool installed or removed; folders moved to the trash with their original path and size; old copies deleted). A folder app is logged as its folder, not its contents. It survives uninstalling: a complete record of every change relup made.
+2. **Run details** (`~/.local/state/relup/runs/<time>.log`, plain text, the last 30 runs that changed something): the package tool's captured output, errors in full, the files downloaded and checked. Opened by "show details" after a failure.
+3. **`--debug`**: adds the decision trace to that run's details: why a file was chosen (4d), why a result ranked first (4b), product detection (4c), GitHub requests and cache hits, policy decisions (6c). Never on screen, never by default.
+4. Read with `relup log` (`relup log <program>` for one) and the TUI's history view.
+5. Never logged, even with `--debug`: the token or anything secret. Text from GitHub cleaned of control characters before it's written.
+6. Old entries removed automatically; no setting for how much is logged.
+7. Tests can check history entries (the paths and method an install used).
+
+**Parallel lookups (13d, F8):** the time is spent waiting on the network, so a loop isn't enough here.
+1. Network lookups (checking programs for updates; a search's per-result checks, 4b) run **up to 4 at once**: one named constant, passed in to the one function that runs lookups, never assumed elsewhere. Tuning means changing the constant; a setting could be added later (a new `config.json` field, missing means the default) without changing that function. No setting now.
+2. Results always in a fixed order (the program list, or the ranking), never arrival order.
+3. Cache-safe: each saved answer is its own file, written safely (temp file, then rename).
+4. Downloads one at a time (bandwidth is the limit, not waiting).
+5. The same number of requests, just sooner; Ctrl-C stops all of them (through `context`). `--debug` records how long lookups took.
+6. Standard library only.
+
+**Self-update and offline mode (13e, F11):** relup's self-update is separate from how it tracks other programs. relup must be up to date before it handles the user's files and programs.
+1. **Every newer release is required** (no optional or security labels).
+2. **TUI:** the self-check is the first thing at start-up. An update: "relup 0.5.1 is available. Enter to update and restart"; relup updates and restarts itself in place (same terminal).
+3. **Read-only commands** (`check`, `list`, `info`, `log`) work without updating and mention that an update is required.
+4. **Commands that change things** (`add`, `update`, `remove`, `pin`, `skip`, `config set`…) first check silently. Current: carry on. Not current:
+   - with `--yes`: update silently, restart with the same command, finish the work; the summary starts with "relup updated 0.5.0 → 0.5.1";
+   - in a terminal without `--yes`: ask "relup 0.5.1 is required first. Update and continue? [Y/n]" (default yes; nothing to decide); no: nothing done;
+   - in a script without `--yes`: nothing done, "relup update required: run `relup self-update` or use `--yes`", **exit code `5`** (relup update required).
+   - A loop guard: if the restarted relup still sees itself as outdated, it stops.
+5. **Verification, refused with no override if anything is missing:** `SHA256SUMS` and `SHA256SUMS.asc` signed by the user's key, **whose public key is built in** (no keyserver; relup never creates keys: the user creates the release key once and signs each release); relup's binary listed with a matching checksum; GitHub's digest too when present; immutable shown as a fact. **A release that fails verification doesn't count** (a publishing mistake, or an attack such as a hijacked GitHub account): that update is refused, the current version stays, a loud warning, logged; **other tasks carry on** (blocking would let an attacker stop relup).
+6. **Replacing itself:** the new file next to the running one, the old one kept as a backup; renamed into place; the new binary run once (`--version`) to make sure it starts; if not, the old one is restored and the user told; otherwise the backup removed. Never a downgrade. Logged in the history (13c). It updates the file it runs from: not writable without root, say so and stop (no root for itself); owned by a package manager, refuse and name the tool.
+7. **After restarting from a self-update, the new version's changelog is shown, dismissible** (the TUI shows it once; with commands the summary says how to see it, `relup changelog`). The changelog is built into the binary, so it's covered by the signature and available offline; it shows every entry between the old and the new version.
+8. **Offline mode:** the TUI shows one status line and greys out what needs the network, with the reason: no internet ("Offline"); GitHub not responding; the rate limit reached, with a countdown to the reset (GitHub reports it). Still available: browsing, `list`, `info`, `log`, settings, pin/unpin/skip, and **remove** (it downloads nothing). Unavailable: search/add, check, update, self-update. Everything re-enables by itself when the connection returns or the limit resets. When the self-check can't be made for these reasons, relup proceeds in offline mode instead of blocking.
+9. **Development builds** (version `dev`, not from a release) skip the self-check.
+10. **Testing:** automated tests against a fake GitHub (`httptest`) with releases signed by a test key made in the test (newer release, bad signature, wrong key, missing `.asc`, a new binary that won't start, the restart with the same arguments, the loop guard); the code receives the current version, public key and GitHub address as inputs. A separate test build (a Go build tag) accepts a local fake server and a test key for trying it by hand; **release builds can never be pointed elsewhere** (GitHub's address and the key are fixed at compile time). The real test: pre-release to pre-release on the user's machine.
+11. **Pre-releases:** a pre-release build requires the newest pre-release or final; a final build only finals. **Self-update is in alpha.1** (decided 2026-12-13): built in phase 5, next to the signing key, so it's tested in real use for the whole alpha and beta period. alpha.1 is installed by hand; every later pre-release and 0.5.0 arrive by self-update.
+
+**Man pages and shell completions (13f):** installed automatically when an archive contains them, in the standard user places: `~/.local/share/man/man1/`, `~/.local/share/bash-completion/completions/`, `~/.local/share/zsh/site-functions/`, `~/.local/share/fish/vendor_completions.d/`. Recorded, refreshed on update, removed (7d, 12a) and logged (13c). Recognised by the usual names and folders (`*.1`, `complete/`, `completions/`, `_app`, `app.fish`) in a small tunable function. Nothing else from an archive is installed and no scripts are run. If zsh doesn't search that folder, the system check (13a) says how to add it. No per-program folder for extra files: the standard places work everywhere without setup.
+
+### The Later list (review item 14)
+
+- **In 0.5.0: release notes before updating.** GitHub sends them with the release info relup already fetches (no extra request): shown on the update screen in the TUI ("what's new", collapsible) and in `relup info`, cleaned of control characters like all GitHub text.
+- **Later (after 0.5.0):** scheduled checks with a notification (a systemd user timer and desktop notifications; the groundwork is decided: 9b, 10b); rollback ("an older version + pin" (5c) covers the need; true rollback needs history in `state.json`, left out in 7d); export/import of the setup (easy with the versioned JSON config); minisign (when a tracked program needs it; 6c has room); the PackageKit adapter (7c).
+- **No second release source** (GitLab and others) for 0.5.0: confirmed. Every decision is GitHub-shaped (API, digests, immutable releases).
+
+### Safety rules (review item 15)
+
+Bash's safety lessons checked against items 1–14; these close the gaps:
+1. **Names from GitHub are validated before reaching a path or URL:** `owner/repo`, product names, command names, icon names, app IDs: no `/`, `..`, leading `-`, control characters, or empty names.
+2. **No shadowing:** a command name in `~/.local/bin` must not shadow an existing command or shell builtin (`~/.local/bin` usually comes first on PATH); refused, and another name asked for.
+3. **Removal checks its records:** before deleting, every recorded path must lie inside the places relup installs to (`~/.local/bin`, its apps folder, menu entries, icons, man pages, completions); anything else is refused and reported (a damaged or tampered `state.json` can't point removal elsewhere).
+4. **relup writes its own menu entries:** only safe fields are taken from a program's `.desktop` file (name, comment, icon, categories, file types, window class); never `[Desktop Action]` commands, `TryExec`, D-Bus activation; the file is never copied as it is.
+5. **Size limits** on checksum files, signatures, keys and API answers.
+6. **GitHub text can't imitate relup's labels:** a `✓` or "verified" in a name, description or release notes is shown neutralised.
+7. **Installs are confirmed afterwards:** after the package tool reports success, the installed version is queried again; not the new one means failed, whatever the tool said.
+8. **One path, one program:** two tracked programs never manage the same path; adding one that would is refused, naming the other.
+9. **Network:** HTTPS only; API requests only to `api.github.com`, downloads only from GitHub's hosts (`github.com` and its download servers); redirects anywhere else refused.
+10. **Temp files:** one private temp folder per run (`0700`), removed on exit, Ctrl-C and errors; one left by a crashed run is cleaned at the next start.
+11. **What counts as a program:** a single file must be an ELF program for this processor, an AppImage, or a script with a `#!` line; anything else is refused.
+12. **GitHub's attestations are deliberately not used:** they need extra tooling and ultimately trust GitHub itself, which the signature check doesn't.
+13. **Immutability lost** (a program's releases were immutable, a new one isn't): a short note in the summary ("no longer an immutable release") and a log entry; no question (checksums and signatures still apply).
 
 ### Supported systems
 
@@ -73,7 +416,7 @@ Not offered: a second copy side by side. How watch only is stored: feature revie
 ### Verification and releases
 
 - **OpenPGP is checked inside relup** with ProtonMail `go-crypto`: no `gpg`/`gpgv` needed at runtime, the same behaviour on all five systems (`gpgv` may be missing on Debian 13, whose apt uses Sequoia's `sqv`), and RFC 9580 / v6 signatures (Syncthing) are readable. What is checked and when: feature review.
-- **relup's own releases are signed with the user's OpenPGP key:** created before the first alpha (phase 5), so every published pre-release is signed; kept on the user's machine only (never on GitHub or in CI), with a backup. Each release gets a `SHA256SUMS` signed locally before `gh release create`. relup has the fingerprint built in and refuses a self-update not signed by it. The fingerprint is published in the README; losing the key means a new key and one manual update.
+- **relup's own releases are signed with the user's OpenPGP key:** created before the first alpha (phase 5), so every published pre-release is signed; kept on the user's machine only (never on GitHub or in CI), with a backup. Each release gets a `SHA256SUMS` signed locally before `gh release create`. relup has the public key built in and refuses a self-update not signed by it (13e). The fingerprint is published in the README; losing the key means a new key and one manual update.
 
 ### Project
 
@@ -94,23 +437,23 @@ Not offered: a second copy side by side. How watch only is stored: feature revie
 
 ## 3. The feature review (phase 0)
 
-The whole review is done before any Go code is written (decided 2026-12-13), so code isn't written unnecessarily or in the wrong direction. Features are reviewed with the user one at a time: **keep, change or drop**, and for each kept one, its rules written into §1 (or a new section here). Sources: what Bash does (its rules, code and tests), the ideas in `DESIGN.md`, the "Later" list, and new ideas. Start with compatibility, because it decides the most.
+The whole review is done before any Go code is written (decided 2026-12-13), so code isn't written unnecessarily or in the wrong direction. Features are reviewed with the user one at a time: **keep, change or drop**, and for each kept one, its rules written into §1 (or a new section here). Sources: what Bash does (its rules, code and tests), the Bash-era design notes (`DESIGN.md`, deleted once all were decided), the "Later" list, and new ideas. Done 2026-12-13.
 
-1. **Compatibility with 0.4.x:** does 0.5.0 need to read 0.4.x's configs, state and keys, keep its commands and output, or start fresh (with a one-time import, or none)? This decides the config format, file locations, the state format, command names and exit codes, and how watch only is stored.
-2. **Configuration:** global settings and per-program settings; format; what's configurable at all.
-3. **GitHub access:** API use, caching, rate limits, token (environment, `gh`), offline behaviour.
-4. **Finding programs:** by `owner/repo`, URL or name; search and ranking; products in shared repos; choosing the file (kind, architecture).
-5. **Releases and versions:** which releases count (drafts, pre-releases, tag formats), comparing versions, never downgrading, choosing an older or pre-release version, pinning or skipping.
-6. **Verification:** checksums (GitHub's digest, checksum files), immutable releases, OpenPGP (where signatures are found, trusting and pinning keys, judging signatures, policies), what blocks and what asks.
-7. **Installing:** packages per system, single files, archives (formats, which file inside, safety limits, naming the command), where single files go, getting root, recording installs, dependencies, programs installed by a package manager.
-8. **Existing copies:** finding programs installed by hand, recognising them (by checksum), tracking in place or replacing.
-9. **Questions and unattended use:** which questions exist, which are security questions that nothing answers automatically, a "yes to all" option, no input, a way out of every question, progress.
-10. **Commands and output:** the command set, output for scripts, exit codes, colour.
-11. **Updating:** check, update one, update all, offering updates, what an unattended run may do.
-12. **Removing:** uninstalling, keys, data left behind (F10).
-13. **Planned features (`DESIGN.md`):** first-run setup (F4), restore defaults (F5), logging (F7), parallel checks (F8), data cleanup (F10), self-update (F11), extra files and icons.
-14. **Later list:** scheduled checks with a notification, release notes before updating, export/import, pin/skip, rollback, `.desktop` entries for AppImages, minisign, `--json`; and whether "no second release source" still holds.
-15. **Safety lessons from Bash,** checked against the list above so none is lost: untrusted data from GitHub, temporary files and interrupts, never running an unknown program, archive entries that try to escape, a checksum mismatch always blocking.
+1. ~~**Compatibility with 0.4.x**~~ decided: none, a fresh start (§1).
+2. ~~**Configuration**~~ decided (§1).
+3. ~~**GitHub access**~~ decided (§1).
+4. ~~**Finding programs**~~ decided (§1).
+5. ~~**Releases and versions**~~ decided (§1).
+6. ~~**Verification**~~ decided (§1).
+7. ~~**Installing**~~ decided (§1).
+8. ~~**Existing copies**~~ decided (§1).
+9. ~~**Questions and unattended use**~~ decided (§1).
+10. ~~**Commands and output**~~ decided (§1).
+11. ~~**Updating**~~ decided (§1).
+12. ~~**Removing**~~ decided (§1).
+13. ~~**Planned features** (the Bash-era design notes)~~ decided (§1).
+14. ~~**Later list**~~ decided (§1). Later, after 0.5.0: scheduled checks with a notification, rollback, export/import, minisign, a **PackageKit adapter** (native integration, the desktop's password dialog, full progress; dnf/apt/pacman as fallback; decided after an experiment on each system).
+15. ~~**Safety lessons from Bash**~~ decided (§1).
 
 ## 4. Technology
 
@@ -143,6 +486,9 @@ A first sketch of the packages, to be confirmed at the end of the review: `cmd/r
 
 The interaction model (which questions exist, what unattended runs may do, what is reported while working) is decided in the review (§3, item 9). The visual design is done from scratch at the start of phase 7, once the core works, and reviewed with the user through `vhs` screenshots. All earlier UI ideas are dropped, including whether a line menu survives. The plain commands for scripts are part of the review (§3, item 10).
 
+**Wording to settle with the user in phase 7** (the user isn't happy with the working phrase):
+- Pointing to an existing copy relup didn't find (8a, point 2); working phrase "It's already installed somewhere: choose its location".
+
 ## 7. Tests
 
 - **Go tests** per `CLAUDE.md`: table-driven, `go-cmp`, no assertion libraries; fuzz every parser of outside data.
@@ -172,15 +518,15 @@ Decided with the user 2026-12-13. The order follows six principles:
 | Phase | Goal | Contents | Done when |
 |---|---|---|---|
 | **0. Feature review** (no code) | every feature decided | §3, one area at a time with the user, compatibility first; for each kept feature its rules written and numbered as Go rules; the interaction model (§6); a live checklist per feature | every feature has a decision and rules; the package sketch (§5) confirmed or changed; the stages of phases 1–6 planned; the user approves |
-| **0b. Experiments** (alongside 0; scratchpad only, never merged) | confirm the facts the design relies on | `go-crypto` gives per-signature detail and reads real KeePassXC, Brave and Syncthing signatures; real output of `dnf repoquery … %{from_repo}`, `apt-cache policy`, `pacman -Qm`, `rpm -qf`/`dpkg -S`/`pacman -Qo`; `podman` with all four images; `sudo`/`doas`/`run0`; reading an ELF file's libraries and the FUSE check; the TUI library builds with Go 1.27 | each assumption confirmed or the design adjusted; results written here |
+| **0b. Experiments** (alongside 0; scratchpad only, never merged) | confirm the facts the design relies on | `go-crypto` gives per-signature detail and reads real KeePassXC, Brave and Syncthing signatures; real output of `dnf repoquery … %{from_repo}`, `apt-cache policy`, `pacman -Qm`, `rpm -qf`/`dpkg -S`/`pacman -Qo`; `podman` with all four images; `sudo`/`doas`/`run0`; reading an ELF file's libraries and the FUSE check; the TUI library builds with Go 1.27; added by the review: the dry-run output of `dnf install --assumeno`, `apt-get install -s`, `pacman -U --print`, and `APT::Status-Fd` progress (7c); reading an AppImage's squashfs in-process with the candidate library (7a); `pacman -Qi`/`-Qip` build information and AUR helper folders (8b); `run0` and its password dialog (7c); `go-crypto` reading Syncthing's newer OpenPGP format | each assumption confirmed or the design adjusted; results written here |
 | **1. Foundation** | an empty, production-grade skeleton | `go.mod`, the package layout, `golangci-lint` config, an edit hook for Go files; CI (the Go checks, an empty container matrix); the build with version information, `relup --version`; Ctrl-C through `context`, temp folders, exit codes and error output (clig.dev); test helpers: the fake GitHub server and fake system tools | CI green; a static binary builds; tests show Ctrl-C at any point leaves nothing behind |
 | **2. Read-only core** (first working slice) | say what's tracked and what's new, change nothing | configuration and data (as reviewed), the GitHub client (cache, token, rate limits, offline), choosing releases, comparing versions, the installed version through the system boundary; the list and check commands, plain output | correct results for the user's real programs; parsers fuzzed; only the cache is written |
 | **3. Verification** (security core) | everything that decides whether a download can be trusted, before anything can install | downloading to the run's temp folder; checksums; immutable releases; OpenPGP with `go-crypto` (finding signatures, trusting and pinning keys, judging signatures); the policies | every verification rule tested, with real signatures and tampered files; signature and key parsing fuzzed; xhigh `/code-review` of the phase |
 | **4. Installing** (rpm, deb, pacman against fakes; live on Fedora) | installing and updating, safely | system detection, getting root, recording installs; the "installed by a package manager" check and its three answers; single files; archives (`os.Root`); the dependency check; rpm, deb and pacman installs; updating and removing one program | on Fedora, one single file and one rpm updated live; every package-manager case tested per format; xhigh `/code-review` |
-| **5. Adding programs** (full lifecycle, Fedora) | add → install → check → update → remove, end to end, plain prompts | finding programs (`owner/repo`, URL, name search), choosing product and file, existing copies, updating everything, the import from 0.4.x if the review keeps it; **the release signing key created** (§1) | the lifecycle checklist passes live on Fedora; **`v0.5.0-alpha.1`**, signed |
+| **5. Adding programs** (full lifecycle, Fedora) | add → install → check → update → remove, end to end, plain prompts | finding programs (`owner/repo`, URL, name search), choosing product and file, existing copies, updating everything, **self-update** (13e) and **the release signing key created** (§1) | the lifecycle checklist passes live on Fedora; **`v0.5.0-alpha.1`**, signed |
 | **6. All five systems** | the same lifecycle on Debian, Ubuntu (LTS and newest), Mint and Arch | live runs in containers (Mint in a VM), fixes for what each system does differently, `doas`/`run0`, the PATH check, the Ubuntu AppImage warning; the container matrix in CI | the lifecycle checklist passes on every system; **`v0.5.0-alpha.N`** |
 | **7. TUI** | the new interface | the visual design from scratch (reviewed through `vhs` screenshots), then built on the same core; the plain commands stay for scripts | daily use for updates; works at 80×24 and wider; `NO_COLOR` and no-colour terminals handled; **`v0.5.0-beta.1`** |
-| **8. Remaining features** | what the review kept beyond the core | self-update, first-run setup, restore defaults, parallel checks, anything else kept | each with its tests and live check; **`v0.5.0-beta.N`** |
+| **8. Remaining features** | what the review kept beyond the core | the remaining features from the review (§3, items 13 and anything else kept) | each with its tests and live check; **`v0.5.0-beta.N`** |
 | **9. Hardening** (feature freeze, on the last beta) | production quality, nothing new | xhigh `/code-review` of the whole codebase, longer fuzzing runs, `govulncheck`, a dependency review; failure testing (offline, rate limit, disk full, Ctrl-C at every step, a broken download, a missing package tool); every error message reviewed; start-up time and API usage; a reproducible build; README, docs, CHANGELOG and how to switch from 0.4.x | nothing open but cosmetics; published as the last **`v0.5.0-beta.N`** |
 | **10. Release** | 0.5.0 | the user's live checklist on all five systems with the last beta; signed `SHA256SUMS`; `go` fast-forwarded into `main` with the Bash files deleted in that commit; tag `v0.5.0`; release notes; the user's machine switched | 0.5.0 released and in use; 0.4.x retired (it stays at its tag) |
 
@@ -220,7 +566,9 @@ Pre-releases go through the real release path (checksums, immutable release, sig
 
 ## 11. Open decisions
 
-- [ ] The feature review (§3), starting with compatibility with 0.4.x.
+- [x] The feature review (§3): all 15 items decided, 2026-12-13.
+- [ ] Finish phase 0: the package sketch (§5), the stage plan for phases 1–6, the live checklist, approval.
+- [ ] Phase 0b experiments.
 - [ ] The TUI's visual design, at the start of phase 7.
 
 ## 12. Sources
