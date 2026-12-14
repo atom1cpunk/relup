@@ -7,7 +7,7 @@ Read this at the start of every session and keep it current as decisions change.
 relup installs the newest versions of programs straight from their GitHub releases, without waiting for the distribution's package manager or software store. It checks each download, then hands a package to the system's own tool or puts a single file in place. It is not a package manager. Author: Dmitry Goldshmidt, GPLv3. Repo: `atom1cpunk/relup`. The user is relup's only user.
 
 - **0.4.x, Bash, branch `main`:** one file, `relup`; Fedora only. Current version **0.4.1** (released 2026-12-12). Next: a 0.4.2 (candidates in `TODO.md`).
-- **0.5.0, Go, branch `go`:** a new program, designed from scratch, for Fedora, Debian, Ubuntu, Linux Mint and Arch. Plan: `GO-PLAN.md`. Next: the feature review (phase 0), starting with whether 0.5.0 needs to read 0.4.x's data at all.
+- **0.5.0, Go, branch `go`:** a new program, designed from scratch, for Fedora, Debian, Ubuntu, Linux Mint and Arch. Plan: `GO-PLAN.md`. The feature review is done (2026-12-13); next: finishing phase 0 (package layout, stage plan, live checklist, approval) and the phase 0b experiments.
 - The name may change: never hard-code it.
 
 ## Two versions, kept apart
@@ -19,7 +19,7 @@ relup installs the newest versions of programs straight from their GitHub releas
 ## Files
 
 - On `main` (and, through rebasing, on `go`): `relup`, `README.md` (short), `docs/*.md` (`using-relup`, `adding-programs`, `single-file-programs`, `verification`, `configuration`), `CHANGELOG.md` (Keep a Changelog), `CONTRIBUTING.md` (Bash tests and Bash rules), `LICENSE`, `docs/*.png`, `tests/`, `.claude/hooks/check-relup.sh` (`bash -n` and `shellcheck` after every edit of `relup`), `.github/workflows/tests.yml`.
-- Only on `go` (they reach `main` with 0.5.0): `GO-PLAN.md` (the 0.5.0 plan, its decisions and the feature review) and `DESIGN.md` (feature ideas from the Bash era, input for the review). Public: no personal details or machine-specific notes.
+- Only on `go` (they reach `main` with 0.5.0): `GO-PLAN.md` (the 0.5.0 plan, its decisions and the feature review). Public: no personal details or machine-specific notes.
 - Not committed: `TODO.md` (the user's notes; at the start of a session sort its Inbox with the user: decisions into this file or `GO-PLAN.md`, finished items out), `LANGUAGE-SURVEY.md`, `GO-VS-RUST.md` (background only).
 
 ## Working rules
@@ -35,7 +35,7 @@ relup installs the newest versions of programs straight from their GitHub releas
 - **Style: the Google Go Style Guide** (https://google.github.io/styleguide/go/): the Guide and Decisions are binding, Best Practices is the default. It assumes Effective Go (2009; background only). Not adopted (Google-internal): underscore flag names (use `--word-word`, per https://clig.dev), `google/subcommands`/cobra (the standard `flag` package and a small command switch), glog/`log.Exit`, Bazel, protobuf.
 - **Our additions:**
   - Keep it simple (the user's rule): least mechanism; no frameworks, no dependency-injection containers, no goroutines where a loop will do. Every dependency is reviewed before it's added; `go.sum` is committed.
-  - Layout per https://go.dev/doc/modules/layout: `cmd/relup` plus few packages under `internal/`, one file per topic; shared test fakes in test-only `<pkg>test` packages. The package list in `GO-PLAN.md` is provisional until the feature review; ask before adding a package.
+  - Layout per https://go.dev/doc/modules/layout: `cmd/relup` plus few packages under `internal/`, one file per topic; shared test fakes in test-only `<pkg>test` packages. The package list in `GO-PLAN.md` is provisional until phase 0 confirms it; ask before adding a package.
   - Interfaces only where Google's guide allows (two real implementations, or a fake the tests need at a system boundary); defined by the consumer. No interface around the HTTP client: tests point the real client at an `httptest` server.
   - Anything that can wait (network, package tools, downloads) takes a `context.Context` first, so Ctrl-C stops it cleanly; never stored in a struct.
   - No package-level mutable state; dependencies are passed explicitly.
@@ -50,5 +50,5 @@ relup installs the newest versions of programs straight from their GitHub releas
 ## Standing decisions (both versions)
 
 - **Security work is top priority** (the user's rule).
-- **No second release source** (GitLab etc.) for now (2026-11-30); don't propose one. To be confirmed for Go in the feature review.
+- **No second release source** (GitLab etc.) for now (2026-11-30; confirmed for 0.5.0 in the feature review, 2026-12-13); don't propose one.
 - The 0.5.0 decisions (systems, packages, verification, releases, branches, UI) are in `GO-PLAN.md`; that is their one place.
