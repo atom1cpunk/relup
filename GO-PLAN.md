@@ -2,7 +2,7 @@
 
 The plan for relup 0.5.0: a new program in Go, designed from scratch, for Fedora, Debian, Ubuntu, Linux Mint and Arch. How to write it: `CLAUDE.md` ("Two versions, kept apart" and "Writing Go"). What it does: the decisions below.
 
-**Status (2026-12-15):** the feature review's 15 items are decided (§1). Next, to finish phase 0: confirm the package sketch (§5), plan the stages of phases 1–6, draft the live checklist, the user's approval; the two experiments of phase 0b before phase 1 (the rest at the start of the phase that uses them, §9). The plan audit (2026-12-14/15) and the independent audit (2026-12-15) are done: every finding decided and written in where it belongs. The third-party audit (2026-12-15, 50 findings) is being decided in five batches before phase 0 is finished (§11). No Go code before phase 0 is done (§9). 0.4.x is feature-frozen at 0.4.1 (2026-12-14): `main` takes security fixes only.
+**Status (2026-12-15):** the feature review's 15 items are decided (§1). Next, to finish phase 0: confirm the package sketch (§5), plan the stages of phases 1–6, draft the live checklist, the user's approval; the two experiments of phase 0b before phase 1 (the rest at the start of the phase that uses them, §9). The plan audit (2026-12-14/15), the independent audit and the third-party audit (both 2026-12-15) are done: every finding decided and written in where it belongs. No Go code before phase 0 is done (§9). 0.4.x is feature-frozen at 0.4.1 (2026-12-14): `main` takes security fixes only.
 
 **Contents:** 1. Decided · 2. Bash as reference · 3. The feature review · 4. Technology · 5. Architecture (provisional) · 6. TUI · 7. Tests · 8. Building and releasing · 9. Phases · 10. Risks · 11. Open decisions · 12. Sources
 
@@ -644,7 +644,7 @@ Pre-releases go through the real release path (checksums, immutable release, sig
 - [ ] With the stage plan: a feature → phase table (plan audit, 2026-12-15). Features with no phase yet: logging and history (13c; needed by phases 4–5), parallel lookups (13d), skip (5c.2), existing copies in detail (8a, 8b), menu entries and icons (7a.4), leftover data (12a.5), release notes (14); phase 8's "items 13 and anything else kept" made exact (13a is the TUI, 13e phase 5).
 - [x] The plan audit (2026-12-14/15): every finding decided and written in where it belongs, marked "(plan audit, …)"; details in the commits "Go plan: …" up to `6820ee1`.
 - [x] The independent audit (2026-12-15): every finding decided and written in where it belongs, marked "(independent audit, …)"; details in the commits "Go plan: … (independent audit …)", `a6f481d` to `375c0ea`.
-- [ ] The third-party audit (2026-12-15, 50 findings): decided with the user in five batches and written in where each belongs, marked "(third-party audit, …)". Done: batch 1, verification and trust (findings 1–8, 10, 48); batch 2, packages (11–18, 20); batch 3, files, paths and recovery (9, 19, 22–30); batch 4, GitHub, choosing releases and commands (21, 31–41); batch 5, self-update, releases, tests and phases (42–47, 49, 50).
+- [x] The third-party audit (2026-12-15, 50 findings): every finding decided with the user in five batches and written in where it belongs, marked "(third-party audit, …)"; details in the commits "Go plan: … (third-party audit, batch N)", `e61477e` to `91e7b96`.
 - [ ] The TUI's visual design, at the start of phase 7.
 
 ## 12. Sources
