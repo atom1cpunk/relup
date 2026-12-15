@@ -2,7 +2,7 @@
 
 The plan for relup 0.5.0: a new program in Go, designed from scratch, for Fedora, Debian, Ubuntu, Linux Mint and Arch. How to write it: `CLAUDE.md` ("Two versions, kept apart" and "Writing Go"). What it does: the decisions below.
 
-**Status (2026-12-15):** the feature review's 15 items are decided (§1). Next, to finish phase 0: plan the stages of phases 1–6, draft the live checklist, the user's approval (the packages are confirmed, §5); the two experiments of phase 0b before phase 1 (the rest at the start of the phase that uses them, §9). The plan audit (2026-12-14/15), the independent audit and the third-party audit (both 2026-12-15) are done: every finding decided and written in where it belongs. No Go code before phase 0 is done (§9). 0.4.x is feature-frozen at 0.4.1 (2026-12-14): `main` takes security fixes only.
+**Status (2026-12-15):** the feature review's 15 items are decided (§1). Next, to finish phase 0: draft the live checklist, the user's approval (the packages, §5, and the stage plan, §9, are confirmed); the two experiments of phase 0b before phase 1 (the rest at the start of the phase that uses them, §9). The plan audit (2026-12-14/15), the independent audit and the third-party audit (both 2026-12-15) are done: every finding decided and written in where it belongs. No Go code before phase 0 is done (§9). 0.4.x is feature-frozen at 0.4.1 (2026-12-14): `main` takes security fixes only.
 
 **Contents:** 1. Decided · 2. Bash as reference · 3. The feature review · 4. Technology · 5. Architecture · 6. TUI · 7. Tests · 8. Building and releasing · 9. Phases · 10. Risks · 11. Open decisions · 12. Sources
 
@@ -610,7 +610,7 @@ Decided with the user 2026-12-13. The order follows six principles:
 | **5b. Searching by name** | add by name | name search and ranking (4a–4b), tuned against real searches; arrives by self-update | the search checks pass live; **`v0.5.0-alpha.2`**, signed |
 | **6. All five systems** | the same lifecycle on Debian, Ubuntu (LTS and newest), Mint and Arch | live runs in containers as a normal user (15.14; Mint in a VM), fixes for what each system does differently, `doas`/`run0`, the PATH check, the Ubuntu AppImage warning; the container matrix in CI | the lifecycle checklist passes on every system; **`v0.5.0-alpha.N`** |
 | **7. TUI** | the new interface | the visual design from scratch (reviewed through `vhs` screenshots), then built on the same core; the offer to install a single file's missing library (Fedora first; missing dependencies); the plain commands stay for scripts | daily use for updates; works at 80×24 and wider; `NO_COLOR` and no-colour terminals handled; **`v0.5.0-beta.1`** |
-| **8. Remaining features** | what the review kept beyond the core | the remaining features from the review (§3, items 13 and anything else kept) | each with its tests and live check; **`v0.5.0-beta.N`** |
+| **8. Daily use** (decided with the stage plan, 2026-12-15: every feature has an earlier phase) | fixes from daily use of beta.1 | no new features: what daily use finds | each fix with its test; **`v0.5.0-beta.N`** |
 | **9. Hardening** (feature freeze, on the last beta) | production quality, nothing new | xhigh `/code-review` of the whole codebase, longer fuzzing runs, `govulncheck`, a dependency review; failure testing (offline, rate limit, disk full, Ctrl-C at every step, a broken download, a missing package tool); every error message reviewed; start-up time and API usage; a reproducible build; README, docs, CHANGELOG and how to switch from 0.4.x | nothing open but cosmetics; published as the last **`v0.5.0-beta.N`** |
 | **10. Release** | 0.5.0 | the user's live checklist on all five systems with the last beta; signed `SHA256SUMS`; `go` fast-forwarded into `main` with the Bash files deleted in that commit; tag `v0.5.0`; release notes; the user's machine switched | 0.5.0 released and in use; 0.4.x retired (it stays at its tag) |
 
@@ -623,13 +623,62 @@ Decided with the user 2026-12-13. The order follows six principles:
 
 No release-candidate stage: 0.5.0 isn't a 1.0 (decided 2026-12-13). Hardening happens on the last beta.
 
+### Stages of phases 1–6
+
+Decided with the user, 2026-12-15. Stages are numbered S + phase + number (`5a.1` is a rule in §1). Each is a few hundred lines, reviewable in one sitting, built on a branch off `go` (Every phase, below). A phase starts with its experiments (above).
+
+- **Phase 1, foundation** (no network, nothing changed on the system):
+  - **S1.1** Module and checks: `go.mod`, the `golangci-lint` config, an edit hook for Go files, CI running the Go checks; `relup --version` from the build information (development builds recognised, 13e.9) and `--help`.
+  - **S1.2** The command line: the command switch, flags anywhere with `--` split off once, the global flags through one helper, exit codes and their order, errors to stderr, refusing to run as root (15.14).
+  - **S1.3** Stopping: signals into a `context`, change steps that put off the stop and finish (9a.3), exits `130`, `143`, `129`; tested with a sleeping fake step stopped at every point.
+  - **S1.4** `store` basics: XDG paths, modes, safe writes, the lock, the run's temp folder and cleaning leftovers under the lock.
+  - **S1.5** `githubtest`, the fake GitHub server: fixtures, ETags and `304`, rate limits, slow and failing answers.
+- **Phase 2, read-only core:**
+  - **S2.1** `version` (5b): parsing and comparing, the equal forms, package versions; fuzzed.
+  - **S2.2** `safetext` (15.6); in `store`, `config.json` and `state.json` (format versions, damaged files, previous good copies) and the token file.
+  - **S2.3** `fetch`: the HTTP client by 15.9.
+  - **S2.4** `github`: releases by repository ID in pages, the cache with conditional requests, the owner from URLs, rate limits, a rejected token, offline (3b, 4a).
+  - **S2.5** `system`, read-only: `/etc/os-release` (Mint and LMDE), the package format, the architecture, installed versions with their status, the runner with the fixed environment (15.1).
+  - **S2.6** The choosing functions in `core`: products (4c), files (4d), releases (5a); table tests from real releases.
+  - **S2.7** The plain front end and the read-only commands: `list`, `check` (exit `4`; offline exit `1`), a basic `info`, the minimal `add` (relup's own repository refused), `remove` of a program relup hasn't installed, `token set` and `token remove`.
+- **Phase 3, verification:**
+  - **S3.1** Downloads in `fetch`: into the run's temp folder, the declared size, free space, stalls.
+  - **S3.2** Digests and checksum lists (6a); fuzzed.
+  - **S3.3** Signatures (6b.1, 6b.8): finding them, go-crypto's result for each, binary versus text, signed checksum lists; `verifytest`.
+  - **S3.4** Keys (6b.2–4, 6b.10–11): sources, the first-use facts, the trusted key, refresh and merge saved at once, keys without a name, revocations.
+  - **S3.5** The policy (6c): the release's date, the date floor, an outcome table and a loop over all combinations; the verification details in `info`.
+  - **S3.6** Verification as a step in `core`: the first-use question through `core.UI`; a scripted test that no security question is ever answered automatically.
+- **Phase 4, installing** (live on Fedora):
+  - **S4.1** `system`: the root tool (asked up front, the fallback), tools in their own process group, never killed, a second Ctrl-C passed on (7c.4, 7c.11); `systemtest`.
+  - **S4.2** The dnf, apt and pacman adapters against fakes: headers (name, version, `Replaces`), plans with explicit fields, installs and removals, current providers; dnf by replay or the fallback (phase 0b); parsers fuzzed.
+  - **S4.3** The package flow in `core`: the judge (7c.2), the plan question with the label, the after-check (15.7), the rules for programs a package manager installed (§1).
+  - **S4.4** Single files and AppImages in `install` (7a): putting them in place, what counts as a program, names, shadowing, menu entries and icons, the library and FUSE checks.
+  - **S4.5** Archives and folder apps (7b): unpacking by every rule of 7b.2 (the xz and zstd libraries reviewed first), the link or wrapper, running programs, the list of folders to remove; fuzzed.
+  - **S4.6** Records and recovery: install records (7d), the pending entry and its one commit point, history and run logs (13c), `relup log`.
+  - **S4.7** The commands: installing at `add`, updating one program, `remove` (its checks, the forget-key question, leftover data listed, 12a.5), `pin`, `unpin`, `skip`, `pin <program> <version>`; then phase 4's live Fedora check.
+- **Phase 5a, adding programs:**
+  - **S5a.1** Existing copies (8a), the question for a copy of unknown version.
+  - **S5a.2** Taking over packages installed from a file (8b); the provider check on every run.
+  - **S5a.3** "Update all" (11a): the two question rounds, downloads first, packages one by one; lookups up to 4 at once (13d).
+  - **S5a.4** `relup change`, the AppImage menu-entry question (7a.4), the system check (`relup info`, 13a.5).
+  - **S5a.5** `selfupdate` (13e), the release key created (§1), §8's release steps, release notes in `info` and after a self-update (14).
+  - **S5a.6** Docs, the live lifecycle checklist on Fedora, `v0.5.0-alpha.1`.
+- **Phase 5b, search:** **S5b.1** search and ranking (4a–4b), tuned against real searches; `v0.5.0-alpha.2`.
+- **Phase 6, the other systems:**
+  - **S6.1** Containers (a normal user, tiny test packages built in each) and the CI container matrix.
+  - **S6.2** apt live: Debian and both Ubuntus.
+  - **S6.3** pacman live: Arch.
+  - **S6.4** Mint and LMDE in a VM; doas and run0; the PATH check; the Ubuntu AppImage warning; the alpha notes stop saying "Fedora only".
+
+**Where each feature goes:** everything in §1 has its phase in the table or a stage above. Placed with the stage plan: logging and history (13c) S4.6; skip (5c.2) S4.7; leftover data (12a.5) S4.7, as part of removing; menu entries and icons (7a.4) S4.4; existing copies and take-over (8a, 8b) S5a.1–2; parallel lookups (13d) S5a.3; release notes (14) S5a.5, and the TUI's update screen in phase 7. Phases 7–10 get their stages when they start.
+
 ### Pre-release stages
 
 | Stage | Phases | Published |
 |---|---|---|
 | pre-alpha | 1–4 | no: local builds only |
 | alpha | 5a–6 (the core works end to end, plain prompts; alpha.1 after 5a, alpha.2 after 5b) | GitHub pre-release `v0.5.0-alpha.N` from `go`, signed |
-| beta | 7–9 (TUI, remaining features, hardening) | GitHub pre-release `v0.5.0-beta.N` from `go`, signed |
+| beta | 7–9 (TUI, daily use, hardening) | GitHub pre-release `v0.5.0-beta.N` from `go`, signed |
 | 0.5.0 | 10 | `go` merged into `main`, release `v0.5.0` |
 
 Pre-releases go through the real release path (checksums, immutable release, signed `SHA256SUMS`) and are installed on the user's machine with relup itself, so that path is tested long before 0.5.0. Released by §8's steps, ending with `gh release create v0.5.0-alpha.N ... --verify-tag --prerelease`. Alpha release notes say "Fedora only" until phase 6 passes (third-party audit, 2026-12-15). Published releases and tags are permanent.
@@ -658,9 +707,9 @@ Pre-releases go through the real release path (checksums, immutable release, sig
 ## 11. Open decisions
 
 - [x] The feature review (§3): all 15 items decided, 2026-12-13.
-- [ ] Finish phase 0: the stage plan for phases 1–6, the live checklist, approval. The packages: confirmed 2026-12-15 (§5).
+- [ ] Finish phase 0: the live checklist, approval. The packages (§5) and the stage plan (§9): confirmed 2026-12-15.
 - [ ] Phase 0b experiments (two, before phase 1).
-- [ ] With the stage plan: a feature → phase table (plan audit, 2026-12-15). Features with no phase yet: logging and history (13c; needed by phases 4–5), parallel lookups (13d), skip (5c.2), existing copies in detail (8a, 8b), menu entries and icons (7a.4), leftover data (12a.5), release notes (14); phase 8's "items 13 and anything else kept" made exact (13a is the TUI, 13e phase 5).
+- [x] The stage plan for phases 1–6, with a phase for every feature (§9, 2026-12-15); phase 8 became daily use.
 - [x] The plan audit (2026-12-14/15): every finding decided and written in where it belongs, marked "(plan audit, …)"; details in the commits "Go plan: …" up to `6820ee1`.
 - [x] The independent audit (2026-12-15): every finding decided and written in where it belongs, marked "(independent audit, …)"; details in the commits "Go plan: … (independent audit …)", `a6f481d` to `375c0ea`.
 - [x] The third-party audit (2026-12-15, 50 findings): every finding decided with the user in five batches and written in where it belongs, marked "(third-party audit, …)"; details in the commits "Go plan: … (third-party audit, batch N)", `e61477e` to `91e7b96`.

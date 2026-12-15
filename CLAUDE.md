@@ -7,7 +7,7 @@ Read this at the start of every session and keep it current as decisions change.
 relup installs the newest versions of programs straight from their GitHub releases, without waiting for the distribution's package manager or software store. It checks each download, then hands a package to the system's own tool or puts a single file in place. It is not a package manager. Author: Dmitry Goldshmidt, GPLv3. Repo: `atom1cpunk/relup`. The user is relup's only user.
 
 - **0.4.x, Bash, branch `main`:** one file, `relup`; Fedora only. Current version **0.4.1** (released 2026-12-12). Feature-frozen (2026-12-14): no new work; security fixes only, released as 0.4.x.
-- **0.5.0, Go, branch `go`:** a new program, designed from scratch, for Fedora, Debian, Ubuntu, Linux Mint and Arch. Plan: `GO-PLAN.md`. The feature review is done (2026-12-13); the plan audits are done (2026-12-15) and the package layout is confirmed (`GO-PLAN.md` §5); next: finishing phase 0 (stage plan, live checklist, approval) and the two phase 0b experiments.
+- **0.5.0, Go, branch `go`:** a new program, designed from scratch, for Fedora, Debian, Ubuntu, Linux Mint and Arch. Plan: `GO-PLAN.md`. The feature review is done (2026-12-13); the plan audits are done (2026-12-15); the package layout and the stage plan are confirmed (`GO-PLAN.md` §5, §9); next: finishing phase 0 (live checklist, approval) and the two phase 0b experiments.
 - The name may change: never hard-code it.
 
 ## Two versions, kept apart
