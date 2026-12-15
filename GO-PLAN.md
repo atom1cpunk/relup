@@ -117,7 +117,7 @@ Unlike github.com, relup looks only for programs it can install or track: archiv
 **Version control (5c):** all three, per program:
 1. **Pin:** hold a program at its installed version; no updates offered. Set through "change"; `check` always shows it ("pinned (2.4.1; 2.5.0 available)"), so it's never forgotten.
 2. **Skip one version:** when an update is offered, "skip 2.5.0": that version isn't offered again, the next one is.
-3. **Install an older version:** chosen from a list of releases, only when asked, with a confirmation; verified like any install; packages downgraded with each system's own tool. Afterwards the program is pinned automatically (so the broken version isn't offered again), and relup says so.
+3. **Install an older version:** chosen from a list of releases (TUI) or named with `relup pin <program> <version>` (10a), only when asked, with a confirmation; verified like any install; packages downgraded with each system's own tool. Afterwards the program is pinned automatically (so the broken version isn't offered again), and relup says so.
 
 ### Verification (review item 6)
 
@@ -258,9 +258,8 @@ Unlike github.com, relup looks only for programs it can install or track: archiv
 | `relup list` | tracked programs: installed and newest version, status (pinned, watch only…), verification label |
 | `relup check` | asks GitHub what's new; changes nothing |
 | `relup update [program…]` | updates the named programs, or all; never relup itself |
-| `relup update <program> --version <v>` | a specific (older) version, then pinned (5c) |
 | `relup remove <program>` | removes a program and everything relup installed for it |
-| `relup pin <program>`, `relup unpin <program>` | holds or releases a program's version (5c) |
+| `relup pin <program> [version]`, `relup unpin <program>` | holds or releases a program's version (5c); with a version, installs that version first (verified like any install, after a confirmation) and holds it there (5c.3) |
 | `relup skip <program> <version>` | skips one version (5c) |
 | `relup log [program]` | the history (13c) |
 | `relup changelog` | relup's own changelog, built in (13e) |
@@ -272,6 +271,7 @@ Unlike github.com, relup looks only for programs it can install or track: archiv
 
 - Programs are named by their short name (`localsend`) or `owner/repo`.
 - Global flags: `--yes` (9b), `--no-color` (as well as `NO_COLOR`), `--quiet` (only errors and the final summary), `--debug` (decision trace into the run details, 13c).
+- **Flags go anywhere** (decided in the plan audit, 2026-12-14): `relup update --yes localsend` = `relup update localsend --yes` (clig.dev). The standard `flag` package stops at the first argument, so the command switch parses again after each one (a small loop, no library); `--` ends the flags. The global flags work before or after the command: every command's flag set registers them through one shared helper. `--version` means only relup's own version. Tests cover every position.
 - `check`, `list` and the TUI say when a new relup exists ("relup 0.5.1 is available: run `relup self-update`").
 - Per-program choices in "change" not covered above (product, file, pre-releases, location, take-over) are TUI-only at first; a command is added when a script needs one.
 
@@ -483,7 +483,7 @@ The whole review is done before any Go code is written (decided 2026-12-13), so 
 | OpenPGP | ProtonMail `go-crypto` | check with `go doc` whether `openpgp` or `openpgp/v2` gives the per-signature detail needed |
 | Archives (if kept) | `archive/zip`, `archive/tar`, `compress/gzip`, `compress/bzip2` (standard); `.xz` via `github.com/ulikunitz/xz` | `.zst` via a library would also be possible |
 | Package tools | call `rpm`/`dnf`, `dpkg`/`apt`, `pacman` through one small runner, with `sudo`/`doas`/`run0` | reading package headers in Go only if a tool can't read a downloaded file |
-| Command line | standard `flag` with a small hand-written command switch | |
+| Command line | standard `flag` with a small hand-written command switch; flags anywhere through a small re-parse loop (10a) | |
 | TUI | chosen with the new design (§6); Bubble Tea v2 (Charm) is the obvious candidate | |
 | Test comparisons | `github.com/google/go-cmp` (tests only) | |
 | Config format | decided in the review (§3, items 1–2) | |
@@ -544,7 +544,7 @@ Decided with the user 2026-12-13. The order follows six principles:
 | **1. Foundation** | an empty, production-grade skeleton | `go.mod`, the package layout, `golangci-lint` config, an edit hook for Go files; CI (the Go checks, an empty container matrix); the build with version information, `relup --version`; Ctrl-C through `context`, with deferred change steps (9a.3), temp folders, exit codes and error output (clig.dev); test helpers: the fake GitHub server and fake system tools | CI green; a static binary builds; tests show Ctrl-C at any point leaves nothing behind and nothing half-done |
 | **2. Read-only core** (first working slice) | say what's tracked and what's new, change nothing | configuration and data (as reviewed), the GitHub client (cache, token, rate limits, offline), choosing releases, comparing versions, the installed version through the system boundary; the list and check commands, plain output; **a minimal `relup add`** (`owner/repo` or a GitHub URL; no name search or ranking; product and file chosen by the 4c/4d functions, a plain prompt only when unclear) and removing a program relup hasn't installed (its config entry only), so real programs can be tracked (plan audit, 2026-12-14) | correct results for the user's real programs, added with `relup add`; parsers fuzzed; only relup's own config and cache are written, never the system. Single files installed by 0.4.x show "installed version unknown" until phase 5 (8a); rpms show their version (read from rpm) |
 | **3. Verification** (security core) | everything that decides whether a download can be trusted, before anything can install | downloading to the run's temp folder; checksums; immutable releases; OpenPGP with `go-crypto` (finding signatures, trusting and pinning keys, judging signatures); the policies | every verification rule tested, with real signatures and tampered files; signature and key parsing fuzzed; xhigh `/code-review` of the phase |
-| **4. Installing** (rpm, deb, pacman against fakes; live on Fedora) | installing and updating, safely | system detection, getting root, recording installs; the "installed by a package manager" check and its three answers; single files; archives (`os.Root`); the dependency check; rpm, deb and pacman installs; updating and removing one program; **installing an older version (5c.3) and pin/unpin (5c.1)**, since a live update needs an older version installed first | on Fedora, one single file and one rpm (programs relup installs itself, not 0.4.x's) each installed at an older version, then updated live; every package-manager case tested per format; a signal during a fake package tool's run (a sleeping fake): the install finishes and its record is written; xhigh `/code-review` |
+| **4. Installing** (rpm, deb, pacman against fakes; live on Fedora) | installing and updating, safely | system detection, getting root, recording installs; the "installed by a package manager" check and its three answers; single files; archives (`os.Root`); the dependency check; rpm, deb and pacman installs; updating and removing one program; **installing an older version (5c.3) and pin/unpin (5c.1)**, including `relup pin <program> <version>`, since a live update needs an older version installed first | on Fedora, one single file and one rpm (programs relup installs itself, not 0.4.x's) each installed at an older version, then updated live; every package-manager case tested per format; a signal during a fake package tool's run (a sleeping fake): the install finishes and its record is written; xhigh `/code-review` |
 | **5. Adding programs** (full lifecycle, Fedora) | add → install → check → update → remove, end to end, plain prompts | `add` grown into the full flow: name search and ranking (4a–4b), existing copies (8a) and taking over packages installed from a file, such as 0.4.x's (8b); updating everything, **self-update** (13e) and **the release signing key created** (§1) | the lifecycle checklist passes live on Fedora; **`v0.5.0-alpha.1`**, signed |
 | **6. All five systems** | the same lifecycle on Debian, Ubuntu (LTS and newest), Mint and Arch | live runs in containers (Mint in a VM), fixes for what each system does differently, `doas`/`run0`, the PATH check, the Ubuntu AppImage warning; the container matrix in CI | the lifecycle checklist passes on every system; **`v0.5.0-alpha.N`** |
 | **7. TUI** | the new interface | the visual design from scratch (reviewed through `vhs` screenshots), then built on the same core; the plain commands stay for scripts | daily use for updates; works at 80×24 and wider; `NO_COLOR` and no-colour terminals handled; **`v0.5.0-beta.1`** |
@@ -591,7 +591,7 @@ Pre-releases go through the real release path (checksums, immutable release, sig
 - [x] The feature review (§3): all 15 items decided, 2026-12-13.
 - [ ] Finish phase 0: the package sketch (§5), the stage plan for phases 1–6, the live checklist, approval.
 - [ ] Phase 0b experiments.
-- [ ] The plan audit (2026-12-14), before finishing phase 0: its findings worked through one by one. Decided so far: replayed old releases (6b.9, 13e.5–6, §8); refreshing pinned keys, revocation and expiry (6b.4–6, 6b.10–11); judging and checking package install plans (7c.1–2, 7c.5, 7c.10, 15.7); honest verification labels (6c, 7d.5, 4b.2); Ctrl-C and stop signals during change steps (9a.3, 7c.11, 13e.6, 11a.2); phase order: a minimal `add` in phase 2, older versions and pin in phase 4 (§9); checks without a token (3b.1–2, 4b.4, 11a.1).
+- [ ] The plan audit (2026-12-14), before finishing phase 0: its findings worked through one by one. Decided so far: replayed old releases (6b.9, 13e.5–6, §8); refreshing pinned keys, revocation and expiry (6b.4–6, 6b.10–11); judging and checking package install plans (7c.1–2, 7c.5, 7c.10, 15.7); honest verification labels (6c, 7d.5, 4b.2); Ctrl-C and stop signals during change steps (9a.3, 7c.11, 13e.6, 11a.2); phase order: a minimal `add` in phase 2, older versions and pin in phase 4 (§9); checks without a token (3b.1–2, 4b.4, 11a.1); flags anywhere, older versions through `pin` (10a, 5c.3, §4).
 - [ ] The TUI's visual design, at the start of phase 7.
 
 ## 12. Sources
