@@ -51,8 +51,12 @@ One config file: one safe write, one format version; the previous good copy is k
 - The token is sent only to `api.github.com` over HTTPS: never to download hosts (redirects to other hosts drop it), never printed or logged.
 
 **Caching, limits, offline (3b):**
-1. Always ask GitHub, cheaply: every check is a conditional request against the saved answer (an unchanged answer doesn't count against the limit), so results are never stale; within one run each request is made once.
-2. Rate limit reached: use the saved answers and say so, with their age and when the limit resets (GitHub reports it); suggest a token if there is none.
+1. Ask GitHub, cheaply: every check is a conditional request against the saved answer; within one run each request is made once. **An unchanged answer is free only with a token** (tested 2026-12-14 in the plan audit: without a token each `304` still cost one of the 60 requests an hour). So:
+   - **With a token:** every check asks GitHub; results are never stale.
+   - **Without a token:** automatic checks (opening the TUI, 11a.1) reuse saved answers younger than one hour, shown with their age ("checked 20 min ago"): at most one request per program per hour. Checks the user asks for (`relup check`, refresh in the TUI) always ask GitHub, and so does every install of an update. Fixed behaviour, no setting.
+   - Downloads come from `github.com`, not the API, and don't count either way.
+   - **Always the same `Accept` header** (`application/vnd.github+json`): GitHub's saved answers vary by it, and a different one gets a full `200` instead of a `304` (seen in the same test). Tests against the fake GitHub check that conditional requests repeat it.
+2. Rate limit reached: use the saved answers and say so, with their age and when the limit resets (GitHub reports it); suggest a token if there is none. The system check (13a.5) also suggests one when more than about 20 programs are tracked without a token: a suggestion, never a question.
 3. Token rejected (expired, revoked): say so plainly and how to replace it; carry on without the token for that run.
 4. Offline: checks show saved answers marked with their age; anything that needs a download stops with a clear message. Nothing is ever installed on saved data alone.
 5. Saved answers unused for 30 days are deleted; the cache can be cleared at any time.
@@ -70,7 +74,7 @@ Unlike github.com, relup looks only for programs it can install or track: archiv
 1. Order: installable here first; within that, exact matches (repository or account name equals the query), then organizations verified by GitHub, then GitHub's own relevance order; results not checked yet come last, in GitHub's order.
 2. Each row: `owner/repo`, "✓ verified org" (GitHub verified the organization's domain; not "verified" alone, which would read as relup having checked the software; word and symbol, never colour alone), stars, the latest version and its date, whether it installs here, and a short description cleaned of control characters (text from GitHub is untrusted).
 3. Enter has a default only when the top result is clearly the one: an exact match from a verified organization or the exact account. Otherwise no default, so a look-alike is never picked by accident.
-4. Cost: a first search is up to about 20 requests (1 search, about 10 release checks, up to 10 organization checks; verification is cached for weeks); repeats are mostly free. Without a token that's 2–3 fresh searches an hour, and relup says so when limited (3b).
+4. Cost: a first search is up to about 20 requests (1 search, about 10 release checks, up to 10 organization checks; verification is cached for weeks); with a token, repeats cost little (unchanged release checks are free); without one, a repeat costs the same as the first search. Without a token that's 2–3 fresh searches an hour, and relup says so when limited (3b).
 5. **Tunable in the backend, not by the user:** searching and checking produce plain facts per result; one pure function (no network, no output) turns facts into the order and the Enter default. Tuning after live tests changes only that function. Its table tests are built from real search results: each bad ranking found live becomes a test case, so later tuning can't undo an earlier fix. No user setting for ranking.
 
 **Several products in one repository (4c):** e.g. `ente-io/ente` (`auth-v…`, `photos-v…`, `cli-v…`), `zen-browser/desktop` (releases plus the rolling `twilight`).
@@ -290,7 +294,7 @@ Several outcomes in one run: the worst wins (failed over skipped over success).
 ### Updating (review item 11)
 
 **The update flow (11a):**
-1. Opening the TUI checks automatically (unchanged answers are free, 3b). Plain commands check only when asked.
+1. Opening the TUI checks automatically (free for unchanged answers with a token; without one, answers younger than an hour are reused, 3b.1). Plain commands check only when asked.
 2. "Update all" in three stages: questions first (9a); then every file downloaded and verified, nothing installed yet (a program failing verification is dropped from the run and reported, the others continue); then installing: single files and folders (no root), then packages one after another, after one password moment (7c). Ctrl-C while installing finishes the current program and stops (9a.3); the rest show as "not done (stopped)" in the summary.
 3. Each program on its own: one failure never stops the rest or leaves a program half-updated (single file: the old stays until the new is renamed in; folder: new in place first, then the old removed; package: **one transaction per package**).
 4. **A failed dependency fails the program:** a package dependency that can't be installed fails that transaction; a single file's missing library that can't be installed (or is declined) means the new version isn't installed, since it wouldn't run. Either way: marked failed, the old version stays, the cause logged, and the summary says which dependency ("Bitwarden: dependency libsecret couldn't be installed"). Unattended: skipped instead (installing libraries needs root and a person).
@@ -587,7 +591,7 @@ Pre-releases go through the real release path (checksums, immutable release, sig
 - [x] The feature review (§3): all 15 items decided, 2026-12-13.
 - [ ] Finish phase 0: the package sketch (§5), the stage plan for phases 1–6, the live checklist, approval.
 - [ ] Phase 0b experiments.
-- [ ] The plan audit (2026-12-14), before finishing phase 0: its findings worked through one by one. Decided so far: replayed old releases (6b.9, 13e.5–6, §8); refreshing pinned keys, revocation and expiry (6b.4–6, 6b.10–11); judging and checking package install plans (7c.1–2, 7c.5, 7c.10, 15.7); honest verification labels (6c, 7d.5, 4b.2); Ctrl-C and stop signals during change steps (9a.3, 7c.11, 13e.6, 11a.2); phase order: a minimal `add` in phase 2, older versions and pin in phase 4 (§9).
+- [ ] The plan audit (2026-12-14), before finishing phase 0: its findings worked through one by one. Decided so far: replayed old releases (6b.9, 13e.5–6, §8); refreshing pinned keys, revocation and expiry (6b.4–6, 6b.10–11); judging and checking package install plans (7c.1–2, 7c.5, 7c.10, 15.7); honest verification labels (6c, 7d.5, 4b.2); Ctrl-C and stop signals during change steps (9a.3, 7c.11, 13e.6, 11a.2); phase order: a minimal `add` in phase 2, older versions and pin in phase 4 (§9); checks without a token (3b.1–2, 4b.4, 11a.1).
 - [ ] The TUI's visual design, at the start of phase 7.
 
 ## 12. Sources
