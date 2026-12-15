@@ -1,0 +1,381 @@
+// Package fetch holds relup's network rules in one place (GO-PLAN.md, 15.9):
+// which hosts each kind of request may reach, HTTPS only, the token sent
+// only to GitHub's API, no proxy, time and size limits, and errors that
+// never carry a link's query (signed download links have temporary
+// credentials there).
+package fetch
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Hosts are the hosts relup may connect to, by row of 15.9's table, each
+// as it appears in a URL: "api.github.com", or "127.0.0.1:41234" in tests.
+type Hosts struct {
+	API       string   // GitHub's API; the token goes here and nowhere else
+	Downloads []string // where release files start (github.com) and the asset hosts they redirect to
+	KeyServer string   // keys.openpgp.org
+}
+
+// GitHub returns the real hosts. The asset hosts were found in phase 2's
+// experiment: release-assets.githubusercontent.com today, and GitHub's
+// previous one in case it moves back.
+func GitHub() Hosts {
+	return Hosts{
+		API:       "api.github.com",
+		Downloads: []string{"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"},
+		KeyServer: "keys.openpgp.org",
+	}
+}
+
+// Default limits.
+const (
+	connectTimeout = 30 * time.Second
+	headerTimeout  = 30 * time.Second // from sending a request to its answer's headers
+	idleTimeout    = 60 * time.Second // a body that sends nothing for this long is stopped
+	maxAPISize     = 32 << 20         // an API answer: 100 releases with their files fit many times
+	maxKeySize     = 8 << 20          // a key file, signatures included
+)
+
+// GitHub's documented Accept header, sent with every API request: GitHub's
+// saved answers vary by it (3b.1).
+const acceptGitHub = "application/vnd.github+json"
+
+// The API version relup is written against.
+const apiVersion = "2022-11-28"
+
+// Options configure a Client.
+type Options struct {
+	Hosts     Hosts
+	Token     string // the GitHub token; "" for none
+	UserAgent string // GitHub refuses requests without one
+	// RootCAs are the certificates trusted; nil means the system's. Only
+	// tests set them, to trust a fake server.
+	RootCAs *x509.CertPool
+	// IdleTimeout stops a body that receives nothing for this long; zero
+	// means a minute.
+	IdleTimeout time.Duration
+}
+
+// A Client makes relup's requests.
+type Client struct {
+	hosts      Hosts
+	transport  http.RoundTripper
+	userAgent  string
+	idle       time.Duration
+	maxAPISize int64
+	maxKeySize int64
+}
+
+// New returns a Client.
+func New(o Options) *Client {
+	base := &http.Transport{
+		Proxy: nil, // no proxy until proxy support (Later list): never read from the environment
+		DialContext: (&net.Dialer{
+			Timeout:   connectTimeout,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: o.RootCAs},
+		TLSHandshakeTimeout:   connectTimeout,
+		ResponseHeaderTimeout: headerTimeout,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConnsPerHost:   4,
+		IdleConnTimeout:       90 * time.Second,
+	}
+	idle := o.IdleTimeout
+	if idle <= 0 {
+		idle = idleTimeout
+	}
+	return &Client{
+		hosts:      o.Hosts,
+		transport:  &tokenTransport{base: base, apiHost: o.Hosts.API, token: o.Token},
+		userAgent:  o.UserAgent,
+		idle:       idle,
+		maxAPISize: maxAPISize,
+		maxKeySize: maxKeySize,
+	}
+}
+
+// tokenTransport attaches the token at the lowest level that sends
+// requests, to every request (redirects included) that goes to exactly
+// https://<API host>, and removes any Authorization header from every other:
+// Go's client would otherwise copy it onto redirects (15.9).
+type tokenTransport struct {
+	base    http.RoundTripper
+	apiHost string
+	token   string
+}
+
+func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Del("Authorization")
+	if t.token != "" && req.URL.Scheme == "https" && req.URL.Host == t.apiHost {
+		req.Header.Set("Authorization", "Bearer "+t.token)
+	}
+	return t.base.RoundTrip(req)
+}
+
+// A RefusedError reports a request or redirect that breaks the network
+// rules: plain HTTP, or a host outside its row.
+type RefusedError struct {
+	URL    string // without its query
+	Reason string
+}
+
+func (e *RefusedError) Error() string { return fmt.Sprintf("refused %s: %s", e.URL, e.Reason) }
+
+// A StatusError reports an answer that isn't a success.
+type StatusError struct {
+	URL    string // without its query
+	Status int
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s answered %d %s", e.URL, e.Status, http.StatusText(e.Status))
+}
+
+// ErrStalled reports a body that received nothing for the idle time.
+var ErrStalled = errors.New("no data received for too long")
+
+// ErrTooLarge reports an answer larger than its limit or declared size.
+var ErrTooLarge = errors.New("larger than allowed")
+
+// A row is one kind of request: the hosts it may start at, and the hosts
+// its redirects may lead to.
+type row struct {
+	start, redirect func(host string) bool
+}
+
+func (c *Client) apiRow() row {
+	api := func(h string) bool { return h == c.hosts.API }
+	return row{start: api, redirect: api}
+}
+
+func (c *Client) downloadRow() row {
+	dl := func(h string) bool { return slices.Contains(c.hosts.Downloads, h) }
+	return row{start: dl, redirect: dl}
+}
+
+func (c *Client) keyServerRow() row {
+	ks := func(h string) bool { return h == c.hosts.KeyServer }
+	return row{start: ks, redirect: ks}
+}
+
+// keyLinkRow is for a key link the user gave: it may start and redirect
+// anywhere, over HTTPS.
+func keyLinkRow() row {
+	any := func(string) bool { return true }
+	return row{start: any, redirect: any}
+}
+
+// get sends a GET for u along r's rules, with the idle limit on the answer's
+// body. The caller closes the body.
+func (c *Client) get(ctx context.Context, r row, u *url.URL, header http.Header) (*http.Response, error) {
+	if err := check(r.start, u); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		cancel(nil)
+		return nil, fmt.Errorf("requesting %s: %v", redact(u), err)
+	}
+	addHeaders(req.Header, header)
+	if c.userAgent != "" {
+		req.Header.Set("User-Agent", c.userAgent)
+	}
+	client := &http.Client{
+		Transport: c.transport,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return &RefusedError{redact(next.URL), "too many redirects"}
+			}
+			return check(r.redirect, next.URL)
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		cancel(nil)
+		return nil, clean(err)
+	}
+	timer := time.AfterFunc(c.idle, func() { cancel(ErrStalled) })
+	resp.Body = &idleBody{body: resp.Body, ctx: ctx, timer: timer, idle: c.idle, cancel: cancel}
+	return resp, nil
+}
+
+// check refuses u unless it is HTTPS, without a user name, on a host
+// allowed accepts.
+func check(allowed func(string) bool, u *url.URL) error {
+	if u.Scheme != "https" {
+		return &RefusedError{redact(u), "not HTTPS"}
+	}
+	if u.User != nil {
+		return &RefusedError{redact(u), "a link with a user name"}
+	}
+	if !allowed(u.Host) {
+		return &RefusedError{redact(u), "not a host this request may use"}
+	}
+	return nil
+}
+
+func addHeaders(dst, src http.Header) {
+	for k, vs := range src {
+		for _, v := range vs {
+			dst.Add(k, v)
+		}
+	}
+}
+
+// idleBody is an answer's body that stops when nothing arrives for idle.
+type idleBody struct {
+	body   io.ReadCloser
+	ctx    context.Context
+	timer  *time.Timer
+	idle   time.Duration
+	cancel context.CancelCauseFunc
+}
+
+func (b *idleBody) Read(p []byte) (int, error) {
+	n, err := b.body.Read(p)
+	if n > 0 {
+		b.timer.Reset(b.idle)
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		if cause := context.Cause(b.ctx); errors.Is(cause, ErrStalled) {
+			return n, ErrStalled
+		}
+		return n, clean(err)
+	}
+	return n, err
+}
+
+func (b *idleBody) Close() error {
+	b.timer.Stop()
+	err := b.body.Close()
+	b.cancel(nil)
+	return err
+}
+
+// redact returns u without its query, fragment or user information: what
+// may be shown and logged (13c.5).
+func redact(u *url.URL) string {
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
+}
+
+// clean returns err with any link in it redacted.
+func clean(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	shown := "a link"
+	if u, perr := url.Parse(ue.URL); perr == nil {
+		shown = redact(u)
+	}
+	inner := ue.Err
+	var refused *RefusedError
+	if errors.As(inner, &refused) {
+		return refused
+	}
+	if errors.Is(inner, context.Canceled) || errors.Is(inner, context.DeadlineExceeded) {
+		return fmt.Errorf("%s %s: %w", ue.Op, shown, inner)
+	}
+	// The inner error may quote the link too (a TLS or DNS error doesn't,
+	// but be sure): shown as text without it.
+	return fmt.Errorf("%s %s: %v", ue.Op, shown, strings.ReplaceAll(inner.Error(), ue.URL, shown))
+}
+
+// An APIResponse is an answer from GitHub's API, read whole.
+type APIResponse struct {
+	Status int
+	Header http.Header
+	Body   []byte
+}
+
+// API sends a GET for path (with its query; it starts with "/") to GitHub's
+// API, with GitHub's Accept header, the token if there is one, and header's
+// other fields (If-None-Match). Redirects may only stay on the API. Any
+// status is returned: what it means is for the caller (3b).
+func (c *Client) API(ctx context.Context, path string, header http.Header) (*APIResponse, error) {
+	if !strings.HasPrefix(path, "/") {
+		return nil, fmt.Errorf("an API path must start with /: %q", path)
+	}
+	u, err := url.Parse("https://" + c.hosts.API + path)
+	if err != nil {
+		return nil, fmt.Errorf("an API path %q: %v", path, err)
+	}
+	h := header.Clone()
+	if h == nil {
+		h = http.Header{}
+	}
+	h.Set("Accept", acceptGitHub)
+	h.Set("X-GitHub-Api-Version", apiVersion)
+	resp, err := c.get(ctx, c.apiRow(), u, h)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := readLimited(resp.Body, c.maxAPISize)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", redact(u), err)
+	}
+	return &APIResponse{Status: resp.StatusCode, Header: resp.Header, Body: body}, nil
+}
+
+// KeyServer fetches path (with its query) from the keyserver.
+func (c *Client) KeyServer(ctx context.Context, path string) ([]byte, error) {
+	u, err := url.Parse("https://" + c.hosts.KeyServer + path)
+	if err != nil {
+		return nil, fmt.Errorf("a keyserver path %q: %v", path, err)
+	}
+	return c.key(ctx, c.keyServerRow(), u)
+}
+
+// KeyLink fetches a key from a link the user gave for one program: HTTPS
+// only, redirects too, to any host (15.9).
+func (c *Client) KeyLink(ctx context.Context, link string) ([]byte, error) {
+	u, err := url.Parse(link)
+	if err != nil {
+		return nil, fmt.Errorf("a key link: %v", err)
+	}
+	return c.key(ctx, keyLinkRow(), u)
+}
+
+func (c *Client) key(ctx context.Context, r row, u *url.URL) ([]byte, error) {
+	resp, err := c.get(ctx, r, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, &StatusError{redact(resp.Request.URL), resp.StatusCode}
+	}
+	body, err := readLimited(resp.Body, c.maxKeySize)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", redact(u), err)
+	}
+	return body, nil
+}
+
+// readLimited reads r whole, failing with ErrTooLarge past limit bytes.
+func readLimited(r io.Reader, limit int64) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return nil, ErrTooLarge
+	}
+	return body, nil
+}

@@ -141,11 +141,32 @@ func TestReleases(t *testing.T) {
 		t.Errorf("the old file's digest = %q, want none", a.Digest)
 	}
 
-	// The file downloads, without the API's limit or token.
+	// The file's address redirects to the asset server, with a signature
+	// in the query, and downloads there, without the API's limit.
 	s.SetRateLimit(0, time.Now())
-	dl := get(t, s, strings.TrimPrefix(r.Assets[0].URL, s.URL))
-	if dl.status != http.StatusOK || string(dl.body) != "appimage" {
-		t.Errorf("downloading the AppImage = %d %q, want 200 %q", dl.status, dl.body, "appimage")
+	if !strings.HasPrefix(r.Assets[0].URL, s.WebURL+"/") {
+		t.Errorf("the AppImage's address %q isn't on the web server %q", r.Assets[0].URL, s.WebURL)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, r.Assets[0].URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := s.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || string(body) != "appimage" {
+		t.Errorf("downloading the AppImage = %d %q, want 200 %q", resp.StatusCode, body, "appimage")
+	}
+	reqs := s.Requests()
+	if len(reqs) < 2 {
+		t.Fatalf("Requests() = %+v, want the release list and the download", reqs)
+	}
+	web, assets := reqs[len(reqs)-2], reqs[len(reqs)-1]
+	if web.Server != "web" || web.Status != http.StatusFound || assets.Server != "assets" || assets.Query != "X-Amz-Signature="+SignatureMarker {
+		t.Errorf("the download's requests = %+v, %+v; want a 302 on web, then assets with the signature", web, assets)
 	}
 }
 

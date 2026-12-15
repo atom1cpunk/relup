@@ -10,6 +10,12 @@ linters:
     - errorlint
     - gosec
     - noctx
+  settings:
+    errorlint:
+      # CLAUDE.md: %w only when callers need to inspect the cause, %v
+      # otherwise; errorlint's other checks (comparisons, type assertions)
+      # stay on.
+      errorf: false
   exclusions:
     rules:
       # Tests run fixed commands (git, go build) and copy files between their

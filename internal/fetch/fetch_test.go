@@ -1,0 +1,351 @@
+package fetch
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/atom1cpunk/relup/internal/github/githubtest"
+)
+
+const testToken = "github_pat_test"
+
+// host returns the host of a server's address.
+func host(t *testing.T, addr string) string {
+	t.Helper()
+	u, err := url.Parse(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.Host
+}
+
+// newFake returns a fake GitHub with one release of one file, and a Client
+// pointed at it with a token.
+func newFake(t *testing.T, opts ...func(*Options)) (*githubtest.Server, *Client, string) {
+	t.Helper()
+	s := githubtest.NewServer(t)
+	repo := githubtest.Repo{ID: 1, Owner: "o", Name: "app", Releases: []githubtest.Release{{
+		ID: 10, TagName: "v1.0",
+		Assets: []githubtest.Asset{{ID: 100, Name: "app.AppImage", Data: []byte("0123456789")}},
+	}}}
+	s.AddRepo(repo)
+	s.SetToken(testToken)
+	o := Options{
+		Hosts: Hosts{
+			API:       host(t, s.URL),
+			Downloads: []string{host(t, s.WebURL), host(t, s.AssetsURL)},
+			KeyServer: host(t, s.AssetsURL),
+		},
+		Token:     testToken,
+		UserAgent: "relup-test",
+		RootCAs:   s.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+	}
+	for _, f := range opts {
+		f(&o)
+	}
+	return s, New(o), s.DownloadURL(repo, repo.Releases[0], repo.Releases[0].Assets[0])
+}
+
+func TestAPI(t *testing.T) {
+	s, c, _ := newFake(t)
+	resp, err := c.API(t.Context(), "/repositories/1/releases?per_page=100", http.Header{
+		"Accept":        {"text/html"}, // GitHub's is always sent
+		"Authorization": {"Bearer someone-elses"},
+		"If-None-Match": {`"abc"`},
+	})
+	if err != nil {
+		t.Fatalf("API() returned error %v", err)
+	}
+	if resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), `"tag_name":"v1.0"`) {
+		t.Errorf("API() = %d %q, want 200 with the release", resp.Status, resp.Body)
+	}
+	r := s.Requests()[0]
+	if r.Accept != "application/vnd.github+json" || r.Authorization != "Bearer "+testToken || r.IfNoneMatch != `"abc"` || r.Query != "per_page=100" {
+		t.Errorf("the request was %+v; want GitHub's Accept, our token, the If-None-Match and the query", r)
+	}
+}
+
+func TestAPINoToken(t *testing.T) {
+	s, c, _ := newFake(t, func(o *Options) { o.Token = "" })
+	if _, err := c.API(t.Context(), "/repositories/1", http.Header{"Authorization": {"Bearer leaked"}}); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.Requests()[0]; r.Authorization != "" {
+		t.Errorf("with no token, the request's Authorization = %q, want none", r.Authorization)
+	}
+}
+
+// TestAPIRedirect follows GitHub's redirect for a renamed repository, which
+// stays on the API, with the token.
+func TestAPIRedirect(t *testing.T) {
+	s, c, _ := newFake(t)
+	s.AddRepo(githubtest.Repo{ID: 2, Owner: "new", Name: "name", FormerNames: []string{"old/name"}})
+	resp, err := c.API(t.Context(), "/repos/old/name", nil)
+	if err != nil || resp.Status != http.StatusOK {
+		t.Fatalf("API() of a former name = %v, %v; want 200 after the redirect", resp, err)
+	}
+	reqs := s.Requests()
+	if len(reqs) != 2 || reqs[1].Path != "/repositories/2" || reqs[1].Authorization != "Bearer "+testToken {
+		t.Errorf("the requests were %+v; want the redirect to /repositories/2 with the token", reqs)
+	}
+}
+
+func TestAPITooLarge(t *testing.T) {
+	_, c, _ := newFake(t)
+	c.maxAPISize = 10
+	if _, err := c.API(t.Context(), "/repositories/1/releases", nil); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("API() of an answer over the limit = %v, want ErrTooLarge", err)
+	}
+}
+
+func TestDownloadFile(t *testing.T) {
+	s, c, link := newFake(t)
+	dir := t.TempDir()
+	if err := c.DownloadFile(t.Context(), link, 10, dir, "download.AppImage"); err != nil {
+		t.Fatalf("DownloadFile() returned error %v", err)
+	}
+	path := filepath.Join(dir, "download.AppImage")
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "0123456789" {
+		t.Errorf("the download holds %q, %v; want the file", got, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the download's mode = %v, %v; want 0600", info.Mode().Perm(), err)
+	}
+	// The token went to neither download host.
+	for _, r := range s.Requests() {
+		if r.Authorization != "" {
+			t.Errorf("a request to the %s server carried %q", r.Server, r.Authorization)
+		}
+	}
+	// An existing file is never overwritten.
+	if err := c.DownloadFile(t.Context(), link, 10, dir, "download.AppImage"); err == nil {
+		t.Error("DownloadFile() over an existing file succeeded")
+	}
+}
+
+// TestDownloadFileFails checks every way a download fails: each leaves no
+// file, and no error shows the signed link's query.
+func TestDownloadFileFails(t *testing.T) {
+	tests := []struct {
+		name    string
+		setup   func(s *githubtest.Server)
+		opts    func(*Options)
+		link    func(s *githubtest.Server, link string) string
+		size    int64
+		fileOut string
+		wantErr func(error) bool
+	}{
+		{
+			name:    "larger than declared",
+			size:    5,
+			wantErr: func(err error) bool { return errors.Is(err, ErrTooLarge) },
+		},
+		{
+			name:    "smaller than declared",
+			size:    20,
+			wantErr: func(err error) bool { return errors.Is(err, errShort) },
+		},
+		{
+			name:    "no room",
+			size:    1 << 60,
+			wantErr: func(err error) bool { var e *SpaceError; return errors.As(err, &e) },
+		},
+		{
+			name:    "stalled",
+			size:    10,
+			setup:   func(s *githubtest.Server) { s.StallDownloads(3) },
+			opts:    func(o *Options) { o.IdleTimeout = 200 * time.Millisecond },
+			wantErr: func(err error) bool { return errors.Is(err, ErrStalled) },
+		},
+		{
+			name: "not found",
+			size: 10,
+			link: func(s *githubtest.Server, link string) string {
+				return strings.Replace(link, "app.AppImage", "nosuch", 1)
+			},
+			wantErr: func(err error) bool { var e *StatusError; return errors.As(err, &e) && e.Status == 404 },
+		},
+		{
+			name:    "a redirect to a host outside the row",
+			size:    10,
+			opts:    func(o *Options) { o.Hosts.Downloads = o.Hosts.Downloads[:1] }, // only the web host
+			wantErr: func(err error) bool { var e *RefusedError; return errors.As(err, &e) },
+		},
+		{
+			name:    "plain HTTP",
+			size:    10,
+			link:    func(_ *githubtest.Server, link string) string { return strings.Replace(link, "https://", "http://", 1) },
+			wantErr: func(err error) bool { var e *RefusedError; return errors.As(err, &e) },
+		},
+		{
+			name:    "a link on the API host",
+			size:    10,
+			link:    func(s *githubtest.Server, link string) string { return strings.Replace(link, s.WebURL, s.URL, 1) },
+			wantErr: func(err error) bool { var e *RefusedError; return errors.As(err, &e) },
+		},
+		{
+			name: "a link with a user name",
+			size: 10,
+			link: func(_ *githubtest.Server, link string) string {
+				return strings.Replace(link, "https://", "https://user:pw@", 1)
+			},
+			wantErr: func(err error) bool { var e *RefusedError; return errors.As(err, &e) },
+		},
+		{
+			name:    "a dropped connection",
+			size:    10,
+			setup:   func(s *githubtest.Server) { s.DropNext(2) },
+			wantErr: func(err error) bool { return err != nil },
+		},
+		{
+			name:    "a file name with a folder",
+			size:    10,
+			fileOut: "../escape",
+			wantErr: func(err error) bool { return err != nil },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := []func(*Options){}
+			if tt.opts != nil {
+				opts = append(opts, tt.opts)
+			}
+			s, c, link := newFake(t, opts...)
+			if tt.setup != nil {
+				tt.setup(s)
+			}
+			if tt.link != nil {
+				link = tt.link(s, link)
+			}
+			name := "download"
+			if tt.fileOut != "" {
+				name = tt.fileOut
+			}
+			dir := t.TempDir()
+			err := c.DownloadFile(t.Context(), link, tt.size, dir, name)
+			if !tt.wantErr(err) {
+				t.Fatalf("DownloadFile() = %v, not the error wanted", err)
+			}
+			if strings.Contains(err.Error(), githubtest.SignatureMarker) {
+				t.Errorf("DownloadFile() error %q shows the signed link's query", err)
+			}
+			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+				t.Errorf("a failed DownloadFile() left %v", entries)
+			}
+		})
+	}
+}
+
+// TestNoProxy checks that the transport has no proxy: Go's default reads
+// one from the environment (https_proxy). A request can't show it, since Go
+// never uses a proxy for the fake's loopback address.
+func TestNoProxy(t *testing.T) {
+	_, c, _ := newFake(t)
+	base := c.transport.(*tokenTransport).base.(*http.Transport)
+	if base.Proxy != nil {
+		t.Error("the transport has a proxy function, want none")
+	}
+}
+
+func TestStopped(t *testing.T) {
+	s, c, _ := newFake(t)
+	s.SetDelay(time.Minute)
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	if _, err := c.API(ctx, "/repositories/1", nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("API() stopped by its context = %v, want context.Canceled", err)
+	}
+}
+
+func TestKeys(t *testing.T) {
+	s, c, _ := newFake(t)
+	// The fake's asset server stands in for the keyserver and a key link.
+	key, err := c.KeyServer(t.Context(), "/assets/100")
+	if err != nil || string(key) != "0123456789" {
+		t.Errorf("KeyServer() = %q, %v; want the file", key, err)
+	}
+	if key, err := c.KeyLink(t.Context(), s.AssetsURL+"/assets/100"); err != nil || string(key) != "0123456789" {
+		t.Errorf("KeyLink() = %q, %v; want the file", key, err)
+	}
+	var refused *RefusedError
+	if _, err := c.KeyLink(t.Context(), strings.Replace(s.AssetsURL, "https", "http", 1)+"/assets/100"); !errors.As(err, &refused) {
+		t.Errorf("KeyLink() over plain HTTP = %v, want refused", err)
+	}
+	var status *StatusError
+	if _, err := c.KeyServer(t.Context(), "/assets/999"); !errors.As(err, &status) || status.Status != 404 {
+		t.Errorf("KeyServer() of a missing key = %v, want a 404 StatusError", err)
+	}
+	c.maxKeySize = 5
+	if _, err := c.KeyServer(t.Context(), "/assets/100"); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("KeyServer() over the limit = %v, want ErrTooLarge", err)
+	}
+	for _, r := range s.Requests() {
+		if r.Authorization != "" {
+			t.Errorf("a key request carried %q", r.Authorization)
+		}
+	}
+}
+
+// TestKeyLinkRedirectToHTTP checks that a key link may redirect to another
+// host, but never to plain HTTP.
+func TestKeyLinkRedirectToHTTP(t *testing.T) {
+	_, c, _ := newFake(t)
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("key")) }))
+	defer plain.Close()
+	redirector := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/key?secret="+githubtest.SignatureMarker, http.StatusFound)
+	}))
+	redirector.StartTLS()
+	defer redirector.Close()
+	var refused *RefusedError
+	_, err := c.KeyLink(t.Context(), redirector.URL+"/key")
+	if !errors.As(err, &refused) || !strings.Contains(refused.Reason, "HTTPS") {
+		t.Fatalf("KeyLink() redirected to HTTP = %v, want refused for not being HTTPS", err)
+	}
+	if strings.Contains(err.Error(), githubtest.SignatureMarker) {
+		t.Errorf("the error %q shows the redirect's query", err)
+	}
+}
+
+// TestTokenNotOnRedirectToSubdomain checks the transport: a request to
+// another host never carries the token, even one Go's client would copy it
+// to.
+func TestTokenNotOnRedirectToSubdomain(t *testing.T) {
+	var seen []string
+	tr := &tokenTransport{
+		base: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			seen = append(seen, r.URL.Host+" "+r.Header.Get("Authorization"))
+			return &http.Response{StatusCode: 200, Body: http.NoBody, Request: r}, nil
+		}),
+		apiHost: "api.github.com",
+		token:   "t",
+	}
+	for _, u := range []string{"https://api.github.com/x", "https://uploads.api.github.com/x", "http://api.github.com/x", "https://api.github.com:443/x"} {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, u, nil)
+		req.Header.Set("Authorization", "Bearer copied")
+		resp, err := tr.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+	}
+	want := []string{"api.github.com Bearer t", "uploads.api.github.com ", "api.github.com ", "api.github.com:443 "}
+	for i := range want {
+		if seen[i] != want[i] {
+			t.Errorf("request %d: host and Authorization %q, want %q", i, seen[i], want[i])
+		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

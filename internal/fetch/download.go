@@ -1,0 +1,112 @@
+package fetch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+// A SpaceError reports too little free space for a download.
+type SpaceError struct {
+	Dir        string
+	Need, Free uint64 // bytes
+}
+
+func (e *SpaceError) Error() string {
+	return fmt.Sprintf("not enough free space in %s: %s needed, %s free", e.Dir, sizeText(e.Need), sizeText(e.Free))
+}
+
+func sizeText(n uint64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	default:
+		return fmt.Sprintf("%d bytes", n)
+	}
+}
+
+// FreeSpace returns the bytes a user may still write in dir's file system.
+func FreeSpace(dir string) (uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0, fmt.Errorf("free space in %s: %w", dir, err)
+	}
+	return st.Bavail * uint64(st.Bsize), nil //nolint:gosec // G115: a block size is never negative
+}
+
+// DownloadFile downloads the release file at link into a new file called
+// name in dir (a name relup chose, 15.1: no folders in it), readable only by
+// the user. size is the size GitHub's API declared: there must be room for
+// it before the download starts, and a download that turns out larger or
+// smaller fails (15.5). The link must be on a download host, and so must
+// every redirect. A failed download leaves no file.
+func (c *Client) DownloadFile(ctx context.Context, link string, size int64, dir, name string) (err error) {
+	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') {
+		return fmt.Errorf("a download's file name %q isn't a plain name", name)
+	}
+	if size < 0 {
+		return fmt.Errorf("a download's size %d", size)
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return errors.New("a download link that can't be read") // the parse error would quote it, query and all
+	}
+	if err := check(c.downloadRow().start, u); err != nil {
+		return err
+	}
+	free, err := FreeSpace(dir)
+	if err != nil {
+		return err
+	}
+	if uint64(size) > free {
+		return &SpaceError{dir, uint64(size), free}
+	}
+
+	path := filepath.Join(dir, name)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: a plain name relup chose, in its own temp folder
+	if err != nil {
+		return fmt.Errorf("saving a download: %w", err)
+	}
+	defer func() {
+		if cerr := f.Close(); err == nil && cerr != nil {
+			err = fmt.Errorf("saving a download: %w", cerr)
+		}
+		if err != nil {
+			_ = os.Remove(path)
+		}
+	}()
+
+	resp, err := c.get(ctx, c.downloadRow(), u, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return &StatusError{redact(resp.Request.URL), resp.StatusCode}
+	}
+	if resp.ContentLength > size {
+		return fmt.Errorf("downloading %s: %w (%d bytes, %d declared)", redact(u), ErrTooLarge, resp.ContentLength, size)
+	}
+	n, err := io.Copy(f, io.LimitReader(resp.Body, size+1))
+	if err != nil {
+		return fmt.Errorf("downloading %s: %w", redact(u), err)
+	}
+	switch {
+	case n > size:
+		return fmt.Errorf("downloading %s: %w (more than the %d bytes declared)", redact(u), ErrTooLarge, size)
+	case n < size:
+		return fmt.Errorf("downloading %s: %w (%d of %d bytes)", redact(u), errShort, n, size)
+	}
+	return nil
+}
+
+var errShort = errors.New("the download ended early")

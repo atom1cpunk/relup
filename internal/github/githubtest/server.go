@@ -68,8 +68,14 @@ type Asset struct {
 	NoDigest bool
 }
 
+// SignatureMarker is in the query of every redirect to the asset server,
+// as GitHub's carry temporary credentials there: tests check it never shows
+// up in an error or a log.
+const SignatureMarker = "secret-signature-marker"
+
 // A Request is one request the server received.
 type Request struct {
+	Server              string // "api", "web" or "assets"
 	Method, Path, Query string
 	Accept              string
 	Authorization       string // the header as sent; "" if none
@@ -80,9 +86,12 @@ type Request struct {
 // A Server is a running fake GitHub. Its methods may be called while
 // requests are served.
 type Server struct {
-	// URL is the server's address, for the API and for downloads alike.
-	URL string
-	srv *httptest.Server
+	// URL is the API's address (api.github.com). WebURL is where release
+	// files are downloaded from (github.com): it answers with a redirect to
+	// AssetsURL (release-assets.githubusercontent.com), which sends the
+	// bytes. Three servers, so tests can tell where a request went.
+	URL, WebURL, AssetsURL   string
+	apiSrv, webSrv, assetSrv *httptest.Server
 
 	mu       sync.Mutex
 	repos    map[int64]Repo
@@ -115,24 +124,41 @@ func NewServer(t testing.TB) *Server {
 		limit:  rateLimit{remaining: -1},
 		faults: faults{stallAt: -1},
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /repositories/{id}", s.api(s.repoByID))
-	mux.HandleFunc("GET /repositories/{id}/releases", s.api(s.releasesByID))
-	mux.HandleFunc("GET /repos/{owner}/{repo}", s.api(s.repoByName))
-	mux.HandleFunc("GET /repos/{owner}/{repo}/releases", s.api(s.releasesByName))
-	mux.HandleFunc("GET /rate_limit", s.rateLimit)
-	mux.HandleFunc("GET /{owner}/{repo}/releases/download/{tag}/{name}", s.download)
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		s.serve(w, r, func() (int, any) { return http.StatusNotFound, notFound })
+	notFoundOn := func(server string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			s.serve(w, r, server, func() (int, any) { return http.StatusNotFound, notFound })
+		}
+	}
+	api := http.NewServeMux()
+	api.HandleFunc("GET /repositories/{id}", s.api(s.repoByID))
+	api.HandleFunc("GET /repositories/{id}/releases", s.api(s.releasesByID))
+	api.HandleFunc("GET /repos/{owner}/{repo}", s.api(s.repoByName))
+	api.HandleFunc("GET /repos/{owner}/{repo}/releases", s.api(s.releasesByName))
+	api.HandleFunc("GET /rate_limit", s.rateLimit)
+	api.HandleFunc("/", notFoundOn("api"))
+	web := http.NewServeMux()
+	web.HandleFunc("GET /{owner}/{repo}/releases/download/{tag}/{name}", s.download)
+	web.HandleFunc("/", notFoundOn("web"))
+	assets := http.NewServeMux()
+	assets.HandleFunc("GET /assets/{id}", s.asset)
+	assets.HandleFunc("/", notFoundOn("assets"))
+
+	s.apiSrv, s.webSrv, s.assetSrv = httptest.NewTLSServer(api), httptest.NewTLSServer(web), httptest.NewTLSServer(assets)
+	s.URL, s.WebURL, s.AssetsURL = s.apiSrv.URL, s.webSrv.URL, s.assetSrv.URL
+	t.Cleanup(func() {
+		s.apiSrv.Close()
+		s.webSrv.Close()
+		s.assetSrv.Close()
 	})
-	s.srv = httptest.NewTLSServer(mux)
-	s.URL = s.srv.URL
-	t.Cleanup(s.srv.Close)
 	return s
 }
 
-// Client returns an HTTP client that trusts the server's certificate.
-func (s *Server) Client() *http.Client { return s.srv.Client() }
+// Client returns a new HTTP client that trusts the servers' certificate
+// (the three share httptest's); changing it changes no other.
+func (s *Server) Client() *http.Client {
+	c := *s.apiSrv.Client()
+	return &c
+}
 
 // AddRepo adds repo, or replaces the one with its ID.
 func (s *Server) AddRepo(repo Repo) {
@@ -207,7 +233,7 @@ func (s *Server) Requests() []Request {
 
 // DownloadURL returns where asset of release in repo is downloaded from.
 func (s *Server) DownloadURL(repo Repo, release Release, asset Asset) string {
-	return fmt.Sprintf("%s/%s/%s/releases/download/%s/%s", s.URL, repo.Owner, repo.Name, release.TagName, asset.Name)
+	return fmt.Sprintf("%s/%s/%s/releases/download/%s/%s", s.WebURL, repo.Owner, repo.Name, release.TagName, asset.Name)
 }
 
 // message is GitHub's error body.
@@ -219,8 +245,9 @@ var notFound = message{"Not Found"}
 
 // serve answers r through the faults, recording it; answer gives the status
 // and a value sent as JSON, or a redirect's address as a string.
-func (s *Server) serve(w http.ResponseWriter, r *http.Request, answer func() (int, any)) {
+func (s *Server) serve(w http.ResponseWriter, r *http.Request, server string, answer func() (int, any)) {
 	rec := Request{
+		Server: server,
 		Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery,
 		Accept: r.Header.Get("Accept"), Authorization: r.Header.Get("Authorization"),
 		IfNoneMatch: r.Header.Get("If-None-Match"),
@@ -255,7 +282,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, answer func() (in
 // conditional requests.
 func (s *Server) api(h func(r *http.Request) (int, any)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		s.serve(w, r, func() (int, any) {
+		s.serve(w, r, "api", func() (int, any) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			authorized := false
@@ -321,7 +348,7 @@ func etagOf(accept string, v any) string {
 
 // rateLimit answers /rate_limit, which costs nothing.
 func (s *Server) rateLimit(w http.ResponseWriter, r *http.Request) {
-	s.serve(w, r, func() (int, any) {
+	s.serve(w, r, "api", func() (int, any) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		remaining, limit := s.limit.remaining, LimitAnonymous
@@ -512,10 +539,11 @@ func (s *Server) releaseJSON(repo Repo, rel Release) map[string]any {
 	}
 }
 
-// download serves a release file. Downloads aren't the API: no rate limit,
-// no token needed.
+// download answers a release file's address with a redirect to the asset
+// server, as github.com does. Downloads aren't the API: no rate limit, no
+// token needed.
 func (s *Server) download(w http.ResponseWriter, r *http.Request) {
-	s.serve(w, r, func() (int, any) {
+	s.serve(w, r, "web", func() (int, any) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for _, repo := range s.repos {
@@ -528,6 +556,25 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 				}
 				for _, a := range rel.Assets {
 					if a.Name == r.PathValue("name") {
+						return http.StatusFound, redirect(fmt.Sprintf("%s/assets/%d?X-Amz-Signature=%s", s.AssetsURL, a.ID, SignatureMarker))
+					}
+				}
+			}
+		}
+		return http.StatusNotFound, notFound
+	})
+}
+
+// asset sends a release file's bytes.
+func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
+	s.serve(w, r, "assets", func() (int, any) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, repo := range s.repos {
+			for _, rel := range repo.Releases {
+				for _, a := range rel.Assets {
+					if err == nil && a.ID == id {
 						return http.StatusOK, rawBody{a.Data, s.faults.stallAt, r.Context()}
 					}
 				}
