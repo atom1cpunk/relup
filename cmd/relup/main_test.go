@@ -185,7 +185,7 @@ func TestRun(t *testing.T) {
 			if e.version == (buildVersion{}) {
 				e.version = testRelease
 			}
-			if got := run(tt.args, e); got != tt.wantCode {
+			if got := run(t.Context(), tt.args, e); got != tt.wantCode {
 				t.Errorf("run(%q) = %d, want %d", tt.args, got, tt.wantCode)
 			}
 			if got := stdout.String(); got != tt.wantStdout {
@@ -215,7 +215,7 @@ func TestRunEveryCommand(t *testing.T) {
 			}
 		}
 		var stdout, stderr bytes.Buffer
-		if got, want := run(args, env{stdout: &stdout, stderr: &stderr, version: testRelease}), 1; got != want {
+		if got, want := run(t.Context(), args, env{stdout: &stdout, stderr: &stderr, version: testRelease}), 1; got != want {
 			t.Errorf("run(%q) = %d, want %d; stderr %q", args, got, want, stderr.String())
 		}
 	}
@@ -238,7 +238,7 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("no space
 func TestRunOutputFails(t *testing.T) {
 	for _, args := range [][]string{{"--version"}, {"--help"}, {"add", "--help"}} {
 		var stderr bytes.Buffer
-		if got, want := run(args, env{stdout: failingWriter{}, stderr: &stderr, version: testRelease}), 1; got != want {
+		if got, want := run(t.Context(), args, env{stdout: failingWriter{}, stderr: &stderr, version: testRelease}), 1; got != want {
 			t.Errorf("run(%q) with a failing stdout = %d, want %d", args, got, want)
 		}
 		if got, want := stderr.String(), "relup: writing the output: no space left on device\n"; got != want {

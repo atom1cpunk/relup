@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -15,12 +16,14 @@ import (
 const name = "relup"
 
 func main() {
-	os.Exit(run(os.Args[1:], env{
+	ctx, _ := stopOnSignal(context.Background()) // caught until relup exits
+	code := run(ctx, os.Args[1:], env{
 		stdout:  os.Stdout,
 		stderr:  os.Stderr,
 		version: readBuildVersion(),
 		root:    os.Geteuid() == 0 || os.Getuid() == 0,
-	}))
+	})
+	os.Exit(stopExitCode(ctx, code))
 }
 
 // env is what a run of relup gets from the world outside its arguments.
@@ -31,8 +34,8 @@ type env struct {
 }
 
 // run runs relup with the command-line arguments args (without the program's
-// name) and returns its exit code.
-func run(args []string, e env) int {
+// name) and returns its exit code. A stop signal cancels ctx.
+func run(ctx context.Context, args []string, e env) int {
 	operands, flags, err := parseArgs(args)
 	if err != nil {
 		return usageError(e.stderr, err.Error(), name)

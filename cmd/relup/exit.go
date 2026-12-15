@@ -11,3 +11,31 @@ const (
 	exitSIGTERM = 143 // stopped with SIGTERM
 	exitSIGHUP  = 129 // stopped with SIGHUP
 )
+
+// combineExit returns the exit code of a run with two outcomes, first having
+// happened before second. The first in this order wins: a stop signal's code
+// (the earlier signal's, if there were two), then exitFailure, exitSkipped,
+// exitUpdates, exitOK. exitUsage ends a run before it does anything, so it
+// never meets another outcome; it ranks with exitFailure.
+func combineExit(first, second int) int {
+	if exitRank(second) > exitRank(first) {
+		return second
+	}
+	return first
+}
+
+// exitRank returns code's place in combineExit's order; higher wins.
+func exitRank(code int) int {
+	switch code {
+	case exitSIGINT, exitSIGTERM, exitSIGHUP:
+		return 4
+	case exitFailure, exitUsage:
+		return 3
+	case exitSkipped:
+		return 2
+	case exitUpdates:
+		return 1
+	default:
+		return 0
+	}
+}
