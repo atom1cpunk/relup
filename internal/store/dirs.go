@@ -40,6 +40,15 @@ func XDGDirs(getenv func(string) string, home, name string) (Dirs, error) {
 	}, nil
 }
 
+// ConfigFile returns config.json's path: the user's choices (2b).
+func (d Dirs) ConfigFile() string { return filepath.Join(d.Config, "config.json") }
+
+// StateFile returns state.json's path: what relup did (2b).
+func (d Dirs) StateFile() string { return filepath.Join(d.State, "state.json") }
+
+// TokenFile returns the GitHub token's path (3a).
+func (d Dirs) TokenFile() string { return filepath.Join(d.Config, "token") }
+
 // LockFile returns the lock's path.
 func (d Dirs) LockFile() string { return filepath.Join(d.State, "lock") }
 
