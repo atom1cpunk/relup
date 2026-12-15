@@ -6,8 +6,6 @@
 package main
 
 import (
-	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -16,43 +14,61 @@ import (
 // name is the program's name, as it appears in messages and help.
 const name = "relup"
 
-// Exit codes (GO-PLAN.md, 10b).
-const (
-	exitOK      = 0
-	exitFailure = 1
-	exitUsage   = 2
-)
-
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, readBuildVersion()))
+	os.Exit(run(os.Args[1:], env{
+		stdout:  os.Stdout,
+		stderr:  os.Stderr,
+		version: readBuildVersion(),
+		root:    os.Geteuid() == 0 || os.Getuid() == 0,
+	}))
+}
+
+// env is what a run of relup gets from the world outside its arguments.
+type env struct {
+	stdout, stderr io.Writer
+	version        buildVersion
+	root           bool // running as root (either user ID 0)
 }
 
 // run runs relup with the command-line arguments args (without the program's
 // name) and returns its exit code.
-func run(args []string, stdout, stderr io.Writer, version buildVersion) int {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	fs.Usage = func() {}
-	showVersion := fs.Bool("version", false, "")
-
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return output(stdout, stderr, help())
+func run(args []string, e env) int {
+	operands, flags, err := parseArgs(args)
+	if err != nil {
+		return usageError(e.stderr, err.Error(), name)
+	}
+	if flags.version {
+		// Before anything else is read or locked: a self-update runs the new
+		// binary with --version to check it (GO-PLAN.md, 13e.6).
+		return output(e.stdout, e.stderr, fmt.Sprintf("%s %s\n", name, e.version))
+	}
+	if len(operands) == 0 {
+		if flags.help {
+			return output(e.stdout, e.stderr, help())
 		}
-		return usageError(stderr, err.Error())
+		// No command: the TUI will open here in a terminal (phase 7); until
+		// then, and without a terminal, short help and a usage error (10b).
+		message(e.stderr, help())
+		return exitUsage
 	}
-	if *showVersion {
-		// Printed before anything else is read or locked: a self-update runs
-		// the new binary with --version to check it (GO-PLAN.md, 13e.6).
-		return output(stdout, stderr, fmt.Sprintf("%s %s\n", name, version))
+	cmd, ok := findCommand(operands[0])
+	if !ok {
+		return usageError(e.stderr, fmt.Sprintf("unknown command %q", operands[0]), name)
 	}
-	if fs.NArg() > 0 {
-		return usageError(stderr, fmt.Sprintf("unknown command %q", fs.Arg(0)))
+	if flags.help {
+		return output(e.stdout, e.stderr, cmd.help())
 	}
-	// No command: the TUI will open here in a terminal (phase 7); until
-	// then, and without a terminal, short help and a usage error (10b).
-	message(stderr, help())
-	return exitUsage
+	if err := cmd.checkArgs(operands[1:]); err != nil {
+		return usageError(e.stderr, err.Error()+"\nUsage: "+cmd.usageLine(), name+" "+cmd.name)
+	}
+	if e.root {
+		// So relup never reads downloads as root or installs into root's
+		// home (15.14). Help and the version above read nothing.
+		message(e.stderr, name+": run "+name+" as your user; it asks for root itself when needed\n")
+		return exitFailure
+	}
+	message(e.stderr, fmt.Sprintf("%s: %s isn't built yet\n", name, cmd.name))
+	return exitFailure
 }
 
 // output writes s to stdout and returns the exit code: exitFailure, with a
@@ -66,9 +82,10 @@ func output(stdout, stderr io.Writer, s string) int {
 	return exitOK
 }
 
-// usageError reports wrong usage on stderr and returns the exit code for it.
-func usageError(stderr io.Writer, msg string) int {
-	message(stderr, fmt.Sprintf("%s: %s\nRun '%s --help' for usage.\n", name, msg, name))
+// usageError reports wrong usage on stderr, pointing to helpFor's help
+// ("relup" or "relup add"), and returns the exit code for it.
+func usageError(stderr io.Writer, msg, helpFor string) int {
+	message(stderr, fmt.Sprintf("%s: %s\nRun '%s --help' for usage.\n", name, msg, helpFor))
 	return exitUsage
 }
 
@@ -76,17 +93,4 @@ func usageError(stderr io.Writer, msg string) int {
 // be reported.
 func message(stderr io.Writer, s string) {
 	_, _ = io.WriteString(stderr, s)
-}
-
-// help returns the help text.
-func help() string {
-	return name + ` installs the newest versions of programs straight from their GitHub releases.
-
-Usage:
-  ` + name + ` [flags]
-
-Flags:
-  -h, --help     show this help
-      --version  show ` + name + `'s version
-`
 }
