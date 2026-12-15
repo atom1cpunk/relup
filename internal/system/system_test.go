@@ -1,0 +1,399 @@
+package system
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+)
+
+// Real os-release files, cut to the fields relup reads and a few others.
+const (
+	fedora45 = `NAME="Fedora Linux"
+VERSION="45 (Forty Five)"
+ID=fedora
+VERSION_ID=45
+VERSION_CODENAME=""
+PRETTY_NAME="Fedora Linux 45 (Forty Five)"
+CPE_NAME="cpe:/o:fedoraproject:fedora:45"
+`
+	debian13 = `PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+NAME="Debian GNU/Linux"
+VERSION_ID="13"
+VERSION="13 (trixie)"
+VERSION_CODENAME=trixie
+DEBIAN_VERSION_FULL=13.2
+ID=debian
+`
+	ubuntu2604 = `PRETTY_NAME="Ubuntu 26.04 LTS"
+NAME="Ubuntu"
+VERSION_ID="26.04"
+VERSION="26.04 LTS (Resolute Raccoon)"
+VERSION_CODENAME=resolute
+ID=ubuntu
+ID_LIKE=debian
+UBUNTU_CODENAME=resolute
+`
+	mint22 = `NAME="Linux Mint"
+VERSION="22.2 (Zara)"
+ID=linuxmint
+ID_LIKE="ubuntu debian"
+PRETTY_NAME="Linux Mint 22.2"
+VERSION_ID="22.2"
+VERSION_CODENAME=zara
+UBUNTU_CODENAME=noble
+`
+	lmde7 = `PRETTY_NAME="LMDE 7 (Gigi)"
+NAME="LMDE"
+VERSION_ID="7"
+VERSION="7 (gigi)"
+VERSION_CODENAME=gigi
+ID=linuxmint
+ID_LIKE=debian
+DEBIAN_CODENAME=trixie
+`
+	arch = `NAME="Arch Linux"
+PRETTY_NAME="Arch Linux"
+ID=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;23;147;209"
+`
+)
+
+func TestParseOSRelease(t *testing.T) {
+	tests := []struct {
+		name   string
+		in     string
+		want   OSRelease
+		format Format
+	}{
+		{"Fedora 45", fedora45, OSRelease{ID: "fedora", VersionID: "45", PrettyName: "Fedora Linux 45 (Forty Five)"}, RPM},
+		{"Debian 13", debian13, OSRelease{ID: "debian", VersionID: "13", Codename: "trixie", PrettyName: "Debian GNU/Linux 13 (trixie)"}, Deb},
+		{"Ubuntu 26.04", ubuntu2604, OSRelease{ID: "ubuntu", IDLike: []string{"debian"}, VersionID: "26.04", Codename: "resolute", UbuntuCodename: "resolute", PrettyName: "Ubuntu 26.04 LTS"}, Deb},
+		{"Mint 22", mint22, OSRelease{ID: "linuxmint", IDLike: []string{"ubuntu", "debian"}, VersionID: "22.2", Codename: "zara", UbuntuCodename: "noble", PrettyName: "Linux Mint 22.2"}, Deb},
+		{"LMDE 7", lmde7, OSRelease{ID: "linuxmint", IDLike: []string{"debian"}, VersionID: "7", Codename: "gigi", DebianCodename: "trixie", PrettyName: "LMDE 7 (Gigi)"}, Deb},
+		{"Arch", arch, OSRelease{ID: "arch", PrettyName: "Arch Linux"}, Pacman},
+		{"a derivative", "ID=pop\nID_LIKE=\"ubuntu debian\"\n", OSRelease{ID: "pop", IDLike: []string{"ubuntu", "debian"}}, Deb},
+		{"unknown", "ID=gentoo\n", OSRelease{ID: "gentoo"}, None},
+		{"empty", "", OSRelease{}, None},
+		{
+			name: "quoting and junk",
+			in: "# comment\n  ID='fedora'  \nVERSION_ID=\"4\\\"5\"\nVERSION_CODENAME=$(evil)\nUBUNTU_CODENAME=\"no`pe\"\n" +
+				"DEBIAN_CODENAME=Bookworm\nbad line\nlower=x\nPRETTY_NAME=\"a \\\\ b \\$c\"\nID_LIKE=\"debian UPPER ../x\"\n",
+			want:   OSRelease{ID: "fedora", IDLike: []string{"debian"}, PrettyName: `a \ b $c`},
+			format: RPM,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ParseOSRelease([]byte(tt.in))
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("ParseOSRelease() differs (-want +got):\n%s", diff)
+			}
+			if got := FormatOf(got); got != tt.format {
+				t.Errorf("FormatOf() = %v, want %v", got, tt.format)
+			}
+		})
+	}
+}
+
+func FuzzParseOSRelease(f *testing.F) {
+	for _, s := range []string{fedora45, debian13, mint22, lmde7, arch, "A=\"\\\"\"\n", "A='x'"} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		o := ParseOSRelease(data)
+		for _, s := range slices.Concat([]string{o.ID, o.VersionID, o.Codename, o.UbuntuCodename, o.DebianCodename}, o.IDLike) {
+			if s != "" && !validName(s) {
+				t.Errorf("ParseOSRelease(%q) kept %q, not a plain name", data, s)
+			}
+		}
+	})
+}
+
+func TestArch(t *testing.T) {
+	tests := []struct {
+		f      Format
+		goarch string
+		want   string
+	}{
+		{RPM, "amd64", "x86_64"},
+		{RPM, "arm64", "aarch64"},
+		{Deb, "amd64", "amd64"},
+		{Deb, "arm64", "arm64"},
+		{Pacman, "amd64", "x86_64"},
+		{Pacman, "arm64", "aarch64"},
+		{RPM, "riscv64", ""},
+	}
+	for _, tt := range tests {
+		if got := tt.f.Arch(tt.goarch); got != tt.want {
+			t.Errorf("%v.Arch(%q) = %q, want %q", tt.f, tt.goarch, got, tt.want)
+		}
+	}
+}
+
+// fakeTools returns Tools that run programs from a temporary folder, with
+// the given shell scripts in it.
+func fakeTools(t *testing.T, scripts map[string]string) *Tools {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range scripts {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil { //nolint:gosec // a test script
+			t.Fatal(err)
+		}
+	}
+	return &Tools{dirs: []string{dir}, home: "/home/test"}
+}
+
+func TestDetect(t *testing.T) {
+	all := map[string]string{"rpm": "", "dnf5": "", "dpkg": "", "dpkg-query": "", "apt-get": "", "pacman": ""}
+	tests := []struct {
+		name    string
+		os      string
+		tools   map[string]string
+		goarch  string
+		format  Format
+		arch    string
+		wantErr bool
+	}{
+		{"Fedora", fedora45, all, "amd64", RPM, "x86_64", false},
+		{"Fedora on arm64", fedora45, all, "arm64", RPM, "aarch64", false},
+		{"Mint", mint22, all, "amd64", Deb, "amd64", false},
+		{"Arch", arch, all, "arm64", Pacman, "aarch64", false},
+		{"Fedora without dnf 5", fedora45, map[string]string{"rpm": ""}, "amd64", None, "amd64", false},
+		{"Debian without apt-get", debian13, map[string]string{"dpkg": "", "dpkg-query": ""}, "amd64", None, "amd64", false},
+		{"unknown", "ID=gentoo\n", all, "amd64", None, "amd64", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := detect(ParseOSRelease([]byte(tt.os)), fakeTools(t, tt.tools), tt.goarch)
+			if s.Format != tt.format || s.Arch != tt.arch {
+				t.Errorf("detect() = %v, %q; want %v, %q", s.Format, s.Arch, tt.format, tt.arch)
+			}
+		})
+	}
+}
+
+// TestFixedEnvironment checks that nothing from relup's environment reaches
+// a tool (15.1).
+func TestFixedEnvironment(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "secret")
+	t.Setenv("LD_LIBRARY_PATH", "/nowhere")
+	t.Setenv("APT_CONFIG", "/tmp/evil")
+	t.Setenv("PATH", t.TempDir()+":"+os.Getenv("PATH"))
+	tools := fakeTools(t, map[string]string{"show": "env; pwd"})
+	out, _, err := tools.Output(t.Context(), "show", nil)
+	if err != nil {
+		t.Fatalf("Output() returned error %v", err)
+	}
+	got := strings.Fields(string(out))
+	slices.Sort(got)
+	// sh sets PWD, SHLVL and _ itself.
+	got = slices.DeleteFunc(got, func(s string) bool {
+		return strings.HasPrefix(s, "PWD=") || strings.HasPrefix(s, "SHLVL=") || strings.HasPrefix(s, "_=")
+	})
+	want := []string{"/", "HOME=/home/test", "LC_ALL=C.UTF-8", "PATH=/usr/bin:/usr/sbin"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("a tool's environment and folder differ (-want +got):\n%s", diff)
+	}
+}
+
+func TestOutput(t *testing.T) {
+	tools := fakeTools(t, map[string]string{
+		"ok":   "echo out; echo noise >&2",
+		"one":  "echo partial; exit 1",
+		"fail": "echo 'first' >&2; printf 'bad \\033[31mthing\\n' >&2; exit 2",
+		"slow": "trap 'exit 0' TERM; sleep 30 & wait",
+	})
+	if out, code, err := tools.Output(t.Context(), "ok", nil); err != nil || string(out) != "out\n" || code != 0 {
+		t.Errorf("Output(ok) = %q, %d, %v; want its output", out, code, err)
+	}
+	if out, code, err := tools.Output(t.Context(), "one", nil, 1); err != nil || string(out) != "partial\n" || code != 1 {
+		t.Errorf("Output(one) allowing 1 = %q, %d, %v; want its output and 1", out, code, err)
+	}
+	var re *RunError
+	if _, _, err := tools.Output(t.Context(), "one", nil); !errors.As(err, &re) || re.Code != 1 {
+		t.Errorf("Output(one) = %v, want a RunError with status 1", err)
+	}
+	_, _, err := tools.Output(t.Context(), "fail", nil, 1)
+	if !errors.As(err, &re) || re.Code != 2 || re.Stderr != "bad [31mthing" {
+		t.Errorf("Output(fail) = %#v, want status 2 and its last error line made safe", err)
+	}
+	if _, _, err := tools.Output(t.Context(), "missing", nil); err == nil {
+		t.Error("Output() of a missing tool succeeded")
+	}
+	if _, _, err := tools.Output(t.Context(), "../ok", nil); err == nil {
+		t.Error("Output() of a path succeeded")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, _, err := tools.Output(ctx, "slow", nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Output() stopped = %v, want the context's error", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("a stopped tool took %v to end, want SIGTERM to stop it at once", d)
+	}
+}
+
+func TestOnlySystemFolders(t *testing.T) {
+	tools := NewTools("/home/test")
+	if diff := cmp.Diff([]string{"/usr/bin", "/usr/sbin"}, tools.dirs); diff != "" {
+		t.Errorf("tools are looked for in other folders (-want +got):\n%s", diff)
+	}
+	if p, err := tools.Path("sh"); err != nil || !filepath.IsAbs(p) {
+		t.Errorf("Path(sh) = %q, %v; want an absolute path", p, err)
+	}
+}
+
+func TestInstalled(t *testing.T) {
+	tests := []struct {
+		name   string
+		format Format
+		tool   map[string]string
+		pkg    string
+		want   []Package
+	}{
+		{
+			name:   "rpm",
+			format: RPM,
+			tool:   map[string]string{"rpm": `printf 'keepassxc\t(none):2.8.0-1.fc45\tx86_64\n'`},
+			pkg:    "keepassxc",
+			want:   []Package{{"keepassxc", "2.8.0-1.fc45", "x86_64", Installed}},
+		},
+		{
+			name:   "rpm with an epoch and two architectures",
+			format: RPM,
+			tool:   map[string]string{"rpm": `printf 'wine\t2:10.0-1.fc45\tx86_64\nwine\t2:10.0-1.fc45\ti686\n'`},
+			pkg:    "wine",
+			want:   []Package{{"wine", "2:10.0-1.fc45", "x86_64", Installed}, {"wine", "2:10.0-1.fc45", "i686", Installed}},
+		},
+		{
+			name:   "rpm, not installed",
+			format: RPM,
+			tool:   map[string]string{"rpm": `echo "package $4 is not installed"; exit 1`},
+			pkg:    "nosuch",
+		},
+		{
+			name:   "dpkg",
+			format: Deb,
+			tool: map[string]string{"dpkg-query": `printf 'localsend\t1.17.0\tamd64\tinstall ok installed\n'`,
+				"dpkg": "", "apt-get": ""},
+			pkg:  "localsend",
+			want: []Package{{"localsend", "1.17.0", "amd64", Installed}},
+		},
+		{
+			name:   "dpkg, removed with its settings kept",
+			format: Deb,
+			tool:   map[string]string{"dpkg-query": `printf 'localsend\t1.17.0\tamd64\tdeinstall ok config-files\n'`},
+			pkg:    "localsend",
+		},
+		{
+			name:   "dpkg, half configured",
+			format: Deb,
+			tool:   map[string]string{"dpkg-query": `printf 'localsend\t1.17.0\tamd64\tinstall ok half-configured\n'`},
+			pkg:    "localsend",
+			want:   []Package{{"localsend", "1.17.0", "amd64", Broken}},
+		},
+		{
+			name:   "dpkg, needing a reinstall",
+			format: Deb,
+			tool:   map[string]string{"dpkg-query": `printf 'localsend\t1.17.0\tamd64\tinstall reinstreq installed\n'`},
+			pkg:    "localsend",
+			want:   []Package{{"localsend", "1.17.0", "amd64", Broken}},
+		},
+		{
+			name:   "dpkg, not installed",
+			format: Deb,
+			tool:   map[string]string{"dpkg-query": `echo "dpkg-query: no packages found matching $4" >&2; exit 1`},
+			pkg:    "nosuch",
+		},
+		{
+			name:   "pacman",
+			format: Pacman,
+			tool:   map[string]string{"pacman": `echo 'fastfetch 2.55.0-1'`},
+			pkg:    "fastfetch",
+			want:   []Package{{"fastfetch", "2.55.0-1", "", Installed}},
+		},
+		{
+			name:   "pacman, not installed",
+			format: Pacman,
+			tool:   map[string]string{"pacman": `echo "error: package '$3' was not found" >&2; exit 1`},
+			pkg:    "nosuch",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &System{Format: tt.format, Tools: fakeTools(t, tt.tool)}
+			got, err := s.Installed(t.Context(), tt.pkg)
+			if err != nil {
+				t.Fatalf("Installed(%q) returned error %v", tt.pkg, err)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("Installed(%q) differs (-want +got):\n%s", tt.pkg, diff)
+			}
+		})
+	}
+}
+
+// TestInstalledArgs checks the exact command each tool gets: the name
+// after "--", so it can't be read as an option.
+func TestInstalledArgs(t *testing.T) {
+	for _, f := range []Format{RPM, Deb, Pacman} {
+		args := installedArgs(t, f, "app")
+		if len(args) < 2 || args[len(args)-2] != "--" || args[len(args)-1] != "app" {
+			t.Errorf("%v: the tool got %q; want the name last, after --", f, args)
+		}
+	}
+	s := &System{Format: RPM, Tools: fakeTools(t, map[string]string{"rpm": "exit 0"})}
+	for _, bad := range []string{"-e", "--all", "a*", "a b", "../x", "", "a/b", "a;b"} {
+		if _, err := s.Installed(t.Context(), bad); err == nil {
+			t.Errorf("Installed(%q) succeeded, want the name refused", bad)
+		}
+	}
+}
+
+// installedArgs runs Installed with a tool that writes its arguments to a
+// file, and returns them.
+func installedArgs(t *testing.T, f Format, name string) []string {
+	t.Helper()
+	log := filepath.Join(t.TempDir(), "args")
+	tools := fakeTools(t, map[string]string{
+		"rpm":        `printf '%s\n' "$@" > ` + log,
+		"dpkg-query": `printf '%s\n' "$@" > ` + log,
+		"pacman":     `printf '%s\n' "$@" > ` + log,
+	})
+	s := &System{Format: f, Tools: tools}
+	if _, err := s.Installed(t.Context(), name); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+// TestInstalledRealRPM asks the real rpm, where there is one.
+func TestInstalledRealRPM(t *testing.T) {
+	s := &System{Format: RPM, Tools: NewTools(t.TempDir())}
+	if _, err := s.Tools.Path("rpm"); err != nil || runtime.GOOS != "linux" {
+		t.Skip("no rpm here")
+	}
+	pkgs, err := s.Installed(t.Context(), "rpm")
+	if err != nil || len(pkgs) == 0 || pkgs[0].Name != "rpm" || pkgs[0].Version == "" || pkgs[0].State != Installed {
+		t.Errorf("Installed(rpm) = %+v, %v; want rpm itself, installed", pkgs, err)
+	}
+	pkgs, err = s.Installed(t.Context(), "relup-no-such-package")
+	if err != nil || len(pkgs) != 0 {
+		t.Errorf("Installed() of a missing package = %+v, %v; want none", pkgs, err)
+	}
+}

@@ -1,0 +1,142 @@
+package system
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// State is an installed package's state.
+type State int
+
+// The states. Broken is a package its tool left half done (dpkg's
+// half-installed, unpacked, half-configured, or needing a reinstall):
+// relup reports it and changes nothing (the tool must fix it first).
+const (
+	NotInstalled State = iota
+	Installed
+	Broken
+)
+
+func (s State) String() string {
+	switch s {
+	case Installed:
+		return "installed"
+	case Broken:
+		return "half installed"
+	}
+	return "not installed"
+}
+
+// A Package is an installed package.
+type Package struct {
+	Name    string
+	Version string // as the tool writes it, epoch and release included
+	Arch    string // in the format's spelling; "noarch", "all" or "any" for none
+	State   State
+}
+
+// Installed returns the installed packages named name: none when it isn't
+// installed, more than one for several architectures (rpm and dpkg allow
+// it). Names are checked first (15.1).
+func (s *System) Installed(ctx context.Context, name string) ([]Package, error) {
+	if !validPackageName(name) {
+		return nil, fmt.Errorf("%q isn't a package name", name)
+	}
+	switch s.Format {
+	case RPM:
+		out, _, err := s.Tools.Output(ctx, "rpm", []string{"-q", "--qf", `%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{ARCH}\n`, "--", name}, 1)
+		if err != nil {
+			return nil, err
+		}
+		return parseRPM(out, name), nil
+	case Deb:
+		out, _, err := s.Tools.Output(ctx, "dpkg-query", []string{"-W", "-f", `${Package}\t${Version}\t${Architecture}\t${Status}\n`, "--", name}, 1)
+		if err != nil {
+			return nil, err
+		}
+		return parseDpkg(out, name), nil
+	case Pacman:
+		out, _, err := s.Tools.Output(ctx, "pacman", []string{"-Q", "--", name}, 1)
+		if err != nil {
+			return nil, err
+		}
+		return parsePacman(out, name), nil
+	}
+	return nil, fmt.Errorf("this system has no package tool relup uses")
+}
+
+// validPackageName reports whether s can be a package's name in any of the
+// three formats, and nothing else: no option, no pattern, no path.
+func validPackageName(s string) bool {
+	if s == "" || len(s) > 255 || !isAlnum(s[0]) {
+		return false
+	}
+	for i := range len(s) {
+		if c := s[i]; !isAlnum(c) && !strings.ContainsRune("+-._", rune(c)) {
+			return false
+		}
+	}
+	return true
+}
+
+func isAlnum(c byte) bool {
+	return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9')
+}
+
+// parseRPM reads rpm -q's lines (name, epoch:version-release, arch); a
+// line for another name (rpm matches name-version forms too) or the "is not
+// installed" message is left out.
+func parseRPM(out []byte, name string) []Package {
+	var pkgs []Package
+	for line := range strings.Lines(string(out)) {
+		f := strings.Split(strings.TrimRight(line, "\n"), "\t")
+		if len(f) != 3 || f[0] != name {
+			continue
+		}
+		pkgs = append(pkgs, Package{Name: f[0], Version: strings.TrimPrefix(f[1], "(none):"), Arch: f[2], State: Installed})
+	}
+	return pkgs
+}
+
+// parseDpkg reads dpkg-query's lines (name, version, arch, status: want,
+// error flag, state); a package that was removed or never installed is
+// left out.
+func parseDpkg(out []byte, name string) []Package {
+	var pkgs []Package
+	for line := range strings.Lines(string(out)) {
+		f := strings.Split(strings.TrimRight(line, "\n"), "\t")
+		if len(f) != 4 || f[0] != name {
+			continue
+		}
+		status := strings.Fields(f[3])
+		if len(status) != 3 {
+			continue
+		}
+		state := Broken
+		switch status[2] {
+		case "not-installed", "config-files":
+			continue
+		case "installed", "triggers-awaited", "triggers-pending":
+			if status[1] == "ok" {
+				state = Installed
+			}
+		}
+		pkgs = append(pkgs, Package{Name: f[0], Version: f[1], Arch: f[2], State: state})
+	}
+	return pkgs
+}
+
+// parsePacman reads pacman -Q's line (name, version); pacman installs one
+// architecture, so Arch is left empty.
+func parsePacman(out []byte, name string) []Package {
+	var pkgs []Package
+	for line := range strings.Lines(string(out)) {
+		f := strings.Fields(line)
+		if len(f) != 2 || f[0] != name {
+			continue
+		}
+		pkgs = append(pkgs, Package{Name: f[0], Version: f[1], State: Installed})
+	}
+	return pkgs
+}
