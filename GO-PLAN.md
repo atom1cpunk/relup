@@ -2,7 +2,7 @@
 
 The plan for relup 0.5.0: a new program in Go, designed from scratch, for Fedora, Debian, Ubuntu, Linux Mint and Arch. How to write it: `CLAUDE.md` ("Two versions, kept apart" and "Writing Go"). What it does: the decisions below.
 
-**Status (2026-12-15):** the feature review's 15 items are decided (§1). Next, to finish phase 0: the user's approval (the packages, §5, the stage plan, §9, and the live checklist, `LIVE-CHECKLIST.md`, are done); the two experiments of phase 0b before phase 1 (the rest at the start of the phase that uses them, §9). The plan audit (2026-12-14/15), the independent audit and the third-party audit (both 2026-12-15) are done: every finding decided and written in where it belongs. No Go code before phase 0 is done (§9). 0.4.x is feature-frozen at 0.4.1 (2026-12-14): `main` takes security fixes only.
+**Status (2026-12-15):** the feature review's 15 items are decided (§1). Phase 0 is done, approved by the user on 2026-12-15 (the packages, §5; the stage plan, §9; the live checklist, `LIVE-CHECKLIST.md`). Next: the two experiments of phase 0b before phase 1 (the rest at the start of the phase that uses them, §9). The plan audit (2026-12-14/15), the independent audit and the third-party audit (both 2026-12-15) are done: every finding decided and written in where it belongs. No Go code before phase 0 is done (§9). 0.4.x is feature-frozen at 0.4.1 (2026-12-14): `main` takes security fixes only.
 
 **Contents:** 1. Decided · 2. Bash as reference · 3. The feature review · 4. Technology · 5. Architecture · 6. TUI · 7. Tests · 8. Building and releasing · 9. Phases · 10. Risks · 11. Open decisions · 12. Sources
 
@@ -707,7 +707,7 @@ Pre-releases go through the real release path (checksums, immutable release, sig
 ## 11. Open decisions
 
 - [x] The feature review (§3): all 15 items decided, 2026-12-13.
-- [ ] Finish phase 0: the user's approval. The packages (§5), the stage plan (§9) and the live checklist (`LIVE-CHECKLIST.md`): done 2026-12-15.
+- [x] Phase 0: the packages (§5), the stage plan (§9) and the live checklist (`LIVE-CHECKLIST.md`), approved by the user 2026-12-15.
 - [ ] Phase 0b experiments (two, before phase 1).
 - [x] The stage plan for phases 1–6, with a phase for every feature (§9, 2026-12-15); phase 8 became daily use.
 - [x] The plan audit (2026-12-14/15): every finding decided and written in where it belongs, marked "(plan audit, …)"; details in the commits "Go plan: …" up to `6820ee1`.
