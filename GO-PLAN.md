@@ -2,7 +2,7 @@
 
 The plan for relup 0.5.0: a new program in Go, designed from scratch, for Fedora, Debian, Ubuntu, Linux Mint and Arch. How to write it: `CLAUDE.md` ("Two versions, kept apart" and "Writing Go"). What it does: the decisions below, and whatever the feature review (§3) decides.
 
-**Status (2026-12-13):** the feature review's 15 items are decided (§1). Next, to finish phase 0: confirm the package sketch (§5), plan the stages of phases 1–6, draft the live checklist, the user's approval; the experiments of phase 0b alongside. No Go code before phase 0 is done (§9). 0.4.x work continues on `main` in parallel.
+**Status (2026-12-14):** the feature review's 15 items are decided (§1). Next, to finish phase 0: confirm the package sketch (§5), plan the stages of phases 1–6, draft the live checklist, the user's approval; the experiments of phase 0b alongside. Before that: the findings of the plan audit (2026-12-14) are worked through. No Go code before phase 0 is done (§9). 0.4.x is feature-frozen at 0.4.1 (2026-12-14): `main` takes security fixes only.
 
 **Contents:** 1. Decided · 2. Bash as reference · 3. The feature review · 4. Technology · 5. Architecture (provisional) · 6. TUI · 7. Tests · 8. Building and releasing · 9. Phases · 10. Risks · 11. Open decisions · 12. Sources
 
@@ -432,7 +432,7 @@ Not offered: a second copy side by side. How watch only is stored: feature revie
 - **Don't use them as:** a specification, a structure to copy (sections, globals, function names, setting names), or a parity target. The Go version is not checked against Bash's output.
 - The Bash files are deleted from `go` in the 0.5.0 release commit.
 
-**0.4.x changes after 0.4.1, for the review:** work continues on `main`; after each change there, rebase `go` and add a line here. Each is a candidate for the review, not a requirement.
+**0.4.x changes after 0.4.1, for the review:** 0.4.x is feature-frozen at 0.4.1 (2026-12-14); `main` takes security fixes only. After each, rebase `go` and add a line here. Each is a candidate for the review, not a requirement.
 - (none yet)
 
 ## 3. The feature review (phase 0)
@@ -488,6 +488,10 @@ The interaction model (which questions exist, what unattended runs may do, what 
 
 **Wording to settle with the user in phase 7** (the user isn't happy with the working phrase):
 - Pointing to an existing copy relup didn't find (8a, point 2); working phrase "It's already installed somewhere: choose its location".
+
+**Lessons from 0.4.x live tests, for the design** (Zen, 2026-12-12):
+- Enter in the repository list after a name search: 0.4.x had no default even when the top result was clearly the one; the rule is 4b.3.
+- Column layout must use display width, not character count: wide characters (Chinese, Japanese, emoji) take two columns, and a long name or description must not push other columns out of place (e.g. `OneDragon-Anything/ZenlessZoneZero-OneDragon`).
 
 ## 7. Tests
 
