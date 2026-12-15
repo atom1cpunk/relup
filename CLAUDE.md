@@ -7,7 +7,7 @@ Read this at the start of every session and keep it current as decisions change.
 relup installs the newest versions of programs straight from their GitHub releases, without waiting for the distribution's package manager or software store. It checks each download, then hands a package to the system's own tool or puts a single file in place. It is not a package manager. Author: Dmitry Goldshmidt, GPLv3. Repo: `atom1cpunk/relup`. The user is relup's only user.
 
 - **0.4.x, Bash, branch `main`:** one file, `relup`; Fedora only. Current version **0.4.1** (released 2026-12-12). Feature-frozen (2026-12-14): no new work; security fixes only, released as 0.4.x.
-- **0.5.0, Go, branch `go`:** a new program, designed from scratch, for Fedora, Debian, Ubuntu, Linux Mint and Arch. Plan: `GO-PLAN.md`. The feature review is done (2026-12-13); the plan audits are done (2026-12-15); the package layout and the stage plan are confirmed (`GO-PLAN.md` §5, §9); next: finishing phase 0 (live checklist, approval) and the two phase 0b experiments.
+- **0.5.0, Go, branch `go`:** a new program, designed from scratch, for Fedora, Debian, Ubuntu, Linux Mint and Arch. Plan: `GO-PLAN.md`. The feature review is done (2026-12-13); the plan audits are done (2026-12-15); the package layout and the stage plan are confirmed (`GO-PLAN.md` §5, §9); the live checklist is written (`LIVE-CHECKLIST.md`); next: the user's approval of phase 0 and the two phase 0b experiments.
 - The name may change: never hard-code it.
 
 ## Two versions, kept apart
@@ -19,7 +19,7 @@ relup installs the newest versions of programs straight from their GitHub releas
 ## Files
 
 - On `main` (and, through rebasing, on `go`): `relup`, `README.md` (short), `docs/*.md` (`using-relup`, `adding-programs`, `single-file-programs`, `verification`, `configuration`), `CHANGELOG.md` (Keep a Changelog), `CONTRIBUTING.md` (Bash tests and Bash rules), `LICENSE`, `docs/*.png`, `tests/`, `.claude/hooks/check-relup.sh` (`bash -n` and `shellcheck` after every edit of `relup`), `.github/workflows/tests.yml`.
-- Only on `go` (they reach `main` with 0.5.0): `GO-PLAN.md` (the 0.5.0 plan, its decisions and the feature review). Public: no personal details or machine-specific notes.
+- Only on `go` (they reach `main` with 0.5.0): `GO-PLAN.md` (the 0.5.0 plan, its decisions and the feature review), `LIVE-CHECKLIST.md` (the checks done by hand before each pre-release). Public: no personal details or machine-specific notes.
 - Not committed: `TODO.md` (the user's notes; at the start of a session sort its Inbox with the user: decisions into this file or `GO-PLAN.md`, finished items out), `LANGUAGE-SURVEY.md`, `GO-VS-RUST.md` (background only).
 
 ## Working rules
