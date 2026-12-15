@@ -1,0 +1,60 @@
+# Runs on every push and pull request: the Go checks in CLAUDE.md ("Checks"), govulncheck, and
+# the static release build (GO-PLAN.md §7, §8). Actions are pinned to a commit, not a tag, since a
+# tag can be moved; the comment names the release. CI builds are for tests only, never published.
+name: go
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Go
+        run: go version
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            printf 'Not formatted (run gofmt -w):\n%s\n' "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+
+      - name: Tests (race detector)
+        # The race detector needs cgo and a C compiler; relup's own code never uses cgo.
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race ./...
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      - name: Static release build
+        # Written outside the checkout: from the repository root, go build would write ./relup
+        # over the Bash script.
+        run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/relup" ./cmd/relup
+          file "$RUNNER_TEMP/relup" | grep -q 'statically linked'
+          "$RUNNER_TEMP/relup" --version

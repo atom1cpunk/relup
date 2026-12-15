@@ -9,6 +9,12 @@
             "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/check-relup.sh\"",
             "timeout": 60,
             "statusMessage": "Checking relup (bash -n, shellcheck)"
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/check-go.sh\"",
+            "timeout": 120,
+            "statusMessage": "Checking Go (gofmt, golangci-lint)"
           }
         ]
       }
