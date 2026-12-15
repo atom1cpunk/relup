@@ -49,6 +49,9 @@ func (d Dirs) StateFile() string { return filepath.Join(d.State, "state.json") }
 // TokenFile returns the GitHub token's path (3a).
 func (d Dirs) TokenFile() string { return filepath.Join(d.Config, "token") }
 
+// GitHubCache returns the folder of saved GitHub answers (3b).
+func (d Dirs) GitHubCache() string { return filepath.Join(d.Cache, "github") }
+
 // LockFile returns the lock's path.
 func (d Dirs) LockFile() string { return filepath.Join(d.State, "lock") }
 

@@ -419,3 +419,17 @@ func TestTokenNotOnRedirectToSubdomain(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestWithoutToken(t *testing.T) {
+	s, c, _ := newFake(t)
+	if _, err := c.WithoutToken().API(t.Context(), "/repositories/1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.API(t.Context(), "/repositories/1", nil); err != nil {
+		t.Fatal(err)
+	}
+	reqs := s.Requests()
+	if reqs[0].Authorization != "" || reqs[1].Authorization != "Bearer "+testToken {
+		t.Errorf("Authorization without and with the token = %q, %q; want none, then the token", reqs[0].Authorization, reqs[1].Authorization)
+	}
+}

@@ -1,0 +1,364 @@
+// Package github asks GitHub's API about repositories and their releases
+// (GO-PLAN.md, 3b and 4a): by repository ID, through relup's network rules
+// (package fetch), with conditional requests against saved answers, and
+// with GitHub's rate limits, a rejected token and being offline handled the
+// same way everywhere: the saved answer, marked with its age and the
+// reason, when there is one.
+package github
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/atom1cpunk/relup/internal/fetch"
+	"github.com/atom1cpunk/relup/internal/store"
+)
+
+// PerPage is how many releases a page holds (5a.5).
+const PerPage = 100
+
+// secondaryWait is how long relup waits after GitHub's secondary limit when
+// GitHub doesn't say (3b.2).
+const secondaryWait = time.Minute
+
+// A Repo is a repository.
+type Repo struct {
+	ID          int64
+	Owner, Name string
+	Description string
+}
+
+// A Release is a release, as GitHub lists it.
+type Release struct {
+	ID         int64
+	Tag, Name  string
+	Body       string
+	Prerelease bool
+	Immutable  bool
+	Published  time.Time
+	// Owner and Repo are the repository's current names, read from the
+	// release's address (4a); empty if it couldn't be read.
+	Owner, Repo string
+	Assets      []Asset
+}
+
+// An Asset is a file of a release.
+type Asset struct {
+	ID     int64
+	Name   string
+	Size   int64
+	Digest string // "sha256:…"; empty for files uploaded before GitHub kept digests
+	URL    string // where it downloads from
+}
+
+// From says where an answer came from.
+type From struct {
+	// Saved is when GitHub last confirmed the answer.
+	Saved time.Time
+	// Problem is why a saved answer was used instead of GitHub's: a
+	// *RateLimitError or an *UnavailableError. nil when GitHub answered in
+	// this action, or a young saved answer was reused by choice.
+	Problem error
+}
+
+// A NotFoundError reports a repository GitHub doesn't have (or no longer).
+type NotFoundError struct {
+	What string
+}
+
+func (e *NotFoundError) Error() string { return e.What + " doesn't exist on GitHub" }
+
+// A RateLimitError reports that GitHub's rate limit was reached.
+type RateLimitError struct {
+	// Reset is when GitHub's limit resets; zero for its secondary limit,
+	// which says no time (3b.2).
+	Reset time.Time
+}
+
+func (e *RateLimitError) Error() string {
+	if e.Reset.IsZero() {
+		return "GitHub's rate limit was reached (too many requests too fast)"
+	}
+	return "GitHub's rate limit was reached until " + e.Reset.Local().Format("15:04")
+}
+
+// An UnavailableError reports that GitHub couldn't be asked: no connection
+// (Offline), or GitHub not answering properly.
+type UnavailableError struct {
+	Offline bool
+	Err     error
+}
+
+func (e *UnavailableError) Error() string {
+	if e.Offline {
+		return fmt.Sprintf("offline: %v", e.Err)
+	}
+	return fmt.Sprintf("GitHub isn't responding: %v", e.Err)
+}
+
+func (e *UnavailableError) Unwrap() error { return e.Err }
+
+// A Session asks GitHub for one action, such as a check or an install: each
+// request is made once in it (3b.1), and once GitHub's rate limit is
+// reached, no new request starts.
+type Session struct {
+	fetch *fetch.Client
+	cache *store.Cache
+	now   time.Time
+	// maxAge: saved answers younger than this are used without asking (an
+	// automatic check without a token); 0 asks every time.
+	maxAge        time.Duration
+	secondaryWait time.Duration
+
+	answers       map[string]answer
+	limited       *RateLimitError
+	tokenRejected bool
+}
+
+type answer struct {
+	body []byte
+	from From
+}
+
+// NewSession returns a session asking through f, saving answers in cache.
+// now is the action's time.
+func NewSession(f *fetch.Client, cache *store.Cache, now time.Time, maxAge time.Duration) *Session {
+	return &Session{
+		fetch: f, cache: cache, now: now, maxAge: maxAge,
+		secondaryWait: secondaryWait,
+		answers:       map[string]answer{},
+	}
+}
+
+// TokenRejected reports whether GitHub rejected the token (401) in this
+// session; the session went on without it (3b.3).
+func (s *Session) TokenRejected() bool { return s.tokenRejected }
+
+// get returns the answer for the API path.
+func (s *Session) get(ctx context.Context, path string) ([]byte, From, error) {
+	if a, ok := s.answers[path]; ok {
+		return a.body, a.from, nil
+	}
+	saved, have := s.cache.Get(path)
+	if have && s.maxAge > 0 && s.now.Sub(saved.Saved) < s.maxAge {
+		return s.keep(path, saved.Body, From{Saved: saved.Saved})
+	}
+	fallback := func(problem error) ([]byte, From, error) {
+		if !have {
+			return nil, From{}, problem
+		}
+		return s.keep(path, saved.Body, From{Saved: saved.Saved, Problem: problem})
+	}
+	if s.limited != nil {
+		return fallback(s.limited)
+	}
+
+	resp, err := s.ask(ctx, path, saved.ETag)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, From{}, err
+		}
+		var rl *RateLimitError
+		var un *UnavailableError
+		if errors.As(err, &rl) || errors.As(err, &un) {
+			return fallback(err)
+		}
+		return nil, From{}, err
+	}
+	switch resp.Status {
+	case http.StatusOK:
+		if err := s.cache.Put(path, store.Answer{ETag: resp.Header.Get("ETag"), Saved: s.now, Body: resp.Body}); err != nil {
+			return nil, From{}, err
+		}
+		return s.keep(path, resp.Body, From{Saved: s.now})
+	case http.StatusNotModified:
+		if !have {
+			return nil, From{}, &UnavailableError{Err: errors.New("GitHub said unchanged, but nothing was saved")}
+		}
+		saved.Saved = s.now
+		if err := s.cache.Put(path, saved); err != nil {
+			return nil, From{}, err
+		}
+		return s.keep(path, saved.Body, From{Saved: s.now})
+	case http.StatusNotFound:
+		return nil, From{}, &NotFoundError{What: path}
+	default:
+		return fallback(&UnavailableError{Err: fmt.Errorf("answer %d", resp.Status)})
+	}
+}
+
+func (s *Session) keep(path string, body []byte, from From) ([]byte, From, error) {
+	s.answers[path] = answer{body, from}
+	return body, from, nil
+}
+
+// ask sends one request, handling a rejected token and the rate limits.
+func (s *Session) ask(ctx context.Context, path, etag string) (*fetch.APIResponse, error) {
+	header := http.Header{}
+	if etag != "" {
+		header.Set("If-None-Match", etag)
+	}
+	resp, err := s.fetch.API(ctx, path, header)
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	if resp.Status == http.StatusUnauthorized && !s.tokenRejected {
+		// The token was rejected: on without it for the rest of the run.
+		s.tokenRejected = true
+		s.fetch = s.fetch.WithoutToken()
+		return s.ask(ctx, path, etag)
+	}
+	if resp.Status != http.StatusForbidden && resp.Status != http.StatusTooManyRequests {
+		return resp, nil
+	}
+	if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		s.limited = &RateLimitError{Reset: resetTime(resp.Header)}
+		return nil, s.limited
+	}
+	// Any other 403 or 429 is the secondary limit: wait as GitHub says,
+	// or a minute, then try once more (3b.2).
+	wait := s.secondaryWait
+	if secs, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && secs >= 0 {
+		wait = time.Duration(secs) * time.Second
+	}
+	select {
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	case <-time.After(wait):
+	}
+	resp, err = s.fetch.API(ctx, path, header)
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	if resp.Status == http.StatusForbidden || resp.Status == http.StatusTooManyRequests {
+		s.limited = &RateLimitError{Reset: resetTime(resp.Header)}
+		if resp.Header.Get("X-RateLimit-Remaining") != "0" {
+			s.limited.Reset = time.Time{} // never shown with a time
+		}
+		return nil, s.limited
+	}
+	return resp, nil
+}
+
+// unavailable turns a failed request into an *UnavailableError, unless the
+// action was stopped.
+func (s *Session) unavailable(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	var refused *fetch.RefusedError
+	if errors.As(err, &refused) {
+		return err
+	}
+	return &UnavailableError{Offline: true, Err: err}
+}
+
+func resetTime(h http.Header) time.Time {
+	secs, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64)
+	if err != nil || secs <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(secs, 0)
+}
+
+// RepoByID returns the repository with GitHub's ID id.
+func (s *Session) RepoByID(ctx context.Context, id int64) (Repo, From, error) {
+	return s.repo(ctx, fmt.Sprintf("/repositories/%d", id))
+}
+
+// RepoByName returns the repository owner/name, following a rename.
+func (s *Session) RepoByName(ctx context.Context, owner, name string) (Repo, From, error) {
+	if !ValidOwner(owner) || !ValidRepo(name) {
+		return Repo{}, From{}, fmt.Errorf("%q isn't a repository's name", owner+"/"+name)
+	}
+	return s.repo(ctx, "/repos/"+owner+"/"+name)
+}
+
+func (s *Session) repo(ctx context.Context, path string) (Repo, From, error) {
+	body, from, err := s.get(ctx, path)
+	if err != nil {
+		return Repo{}, from, err
+	}
+	r, err := parseRepo(body)
+	return r, from, err
+}
+
+// Releases returns one page (from 1) of the repository's releases, newest
+// first as GitHub lists them, drafts left out; more reports that another
+// page may follow.
+func (s *Session) Releases(ctx context.Context, repoID int64, page int) (releases []Release, more bool, from From, err error) {
+	body, from, err := s.get(ctx, fmt.Sprintf("/repositories/%d/releases?per_page=%d&page=%d", repoID, PerPage, page))
+	if err != nil {
+		return nil, false, from, err
+	}
+	releases, n, err := parseReleases(body)
+	return releases, n == PerPage, from, err
+}
+
+type repoJSON struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Owner       struct {
+		Login string `json:"login"`
+	} `json:"owner"`
+}
+
+func parseRepo(body []byte) (Repo, error) {
+	var r repoJSON
+	if err := json.Unmarshal(body, &r); err != nil {
+		return Repo{}, fmt.Errorf("reading GitHub's answer: %v", err)
+	}
+	if r.ID <= 0 || !ValidOwner(r.Owner.Login) || !ValidRepo(r.Name) {
+		return Repo{}, errors.New("reading GitHub's answer: not a repository relup can use")
+	}
+	return Repo{ID: r.ID, Owner: r.Owner.Login, Name: r.Name, Description: r.Description}, nil
+}
+
+type releaseJSON struct {
+	ID          int64     `json:"id"`
+	TagName     string    `json:"tag_name"`
+	Name        string    `json:"name"`
+	Body        string    `json:"body"`
+	Draft       bool      `json:"draft"`
+	Prerelease  bool      `json:"prerelease"`
+	Immutable   bool      `json:"immutable"`
+	PublishedAt time.Time `json:"published_at"`
+	HTMLURL     string    `json:"html_url"`
+	Assets      []struct {
+		ID     int64  `json:"id"`
+		Name   string `json:"name"`
+		Size   int64  `json:"size"`
+		Digest string `json:"digest"`
+		URL    string `json:"browser_download_url"`
+	} `json:"assets"`
+}
+
+// parseReleases reads a page of releases; n is how many GitHub listed,
+// drafts included.
+func parseReleases(body []byte) (releases []Release, n int, err error) {
+	var page []releaseJSON
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, 0, fmt.Errorf("reading GitHub's releases: %v", err)
+	}
+	for _, r := range page {
+		if r.Draft {
+			continue
+		}
+		rel := Release{
+			ID: r.ID, Tag: r.TagName, Name: r.Name, Body: r.Body,
+			Prerelease: r.Prerelease, Immutable: r.Immutable, Published: r.PublishedAt,
+		}
+		rel.Owner, rel.Repo, _ = OwnerFromURL(r.HTMLURL)
+		for _, a := range r.Assets {
+			rel.Assets = append(rel.Assets, Asset{ID: a.ID, Name: a.Name, Size: a.Size, Digest: a.Digest, URL: a.URL})
+		}
+		releases = append(releases, rel)
+	}
+	return releases, len(page), nil
+}

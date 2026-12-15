@@ -110,6 +110,14 @@ func New(o Options) *Client {
 	}
 }
 
+// WithoutToken returns a copy of c that sends no token: for the rest of a
+// run after GitHub rejected it (3b.3).
+func (c *Client) WithoutToken() *Client {
+	cp := *c
+	cp.token = ""
+	return &cp
+}
+
 // tokenTransport attaches the token at the lowest level that sends
 // requests, to every request (redirects included) that goes to exactly
 // https://<API host>, and removes any Authorization header from every other:
