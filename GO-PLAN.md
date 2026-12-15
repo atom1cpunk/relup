@@ -2,9 +2,9 @@
 
 The plan for relup 0.5.0: a new program in Go, designed from scratch, for Fedora, Debian, Ubuntu, Linux Mint and Arch. How to write it: `CLAUDE.md` ("Two versions, kept apart" and "Writing Go"). What it does: the decisions below.
 
-**Status (2026-12-15):** the feature review's 15 items are decided (§1). Next, to finish phase 0: confirm the package sketch (§5), plan the stages of phases 1–6, draft the live checklist, the user's approval; the two experiments of phase 0b before phase 1 (the rest at the start of the phase that uses them, §9). The plan audit (2026-12-14/15), the independent audit and the third-party audit (both 2026-12-15) are done: every finding decided and written in where it belongs. No Go code before phase 0 is done (§9). 0.4.x is feature-frozen at 0.4.1 (2026-12-14): `main` takes security fixes only.
+**Status (2026-12-15):** the feature review's 15 items are decided (§1). Next, to finish phase 0: plan the stages of phases 1–6, draft the live checklist, the user's approval (the packages are confirmed, §5); the two experiments of phase 0b before phase 1 (the rest at the start of the phase that uses them, §9). The plan audit (2026-12-14/15), the independent audit and the third-party audit (both 2026-12-15) are done: every finding decided and written in where it belongs. No Go code before phase 0 is done (§9). 0.4.x is feature-frozen at 0.4.1 (2026-12-14): `main` takes security fixes only.
 
-**Contents:** 1. Decided · 2. Bash as reference · 3. The feature review · 4. Technology · 5. Architecture (provisional) · 6. TUI · 7. Tests · 8. Building and releasing · 9. Phases · 10. Risks · 11. Open decisions · 12. Sources
+**Contents:** 1. Decided · 2. Bash as reference · 3. The feature review · 4. Technology · 5. Architecture · 6. TUI · 7. Tests · 8. Building and releasing · 9. Phases · 10. Risks · 11. Open decisions · 12. Sources
 
 ---
 
@@ -527,7 +527,7 @@ The whole review is done before any Go code is written (decided 2026-12-13), so 
 
 Dependencies are few and all well known; each one is reviewed before it's added (supply chain), and `go.sum` is committed.
 
-## 5. Architecture (provisional)
+## 5. Architecture
 
 Principles that hold whatever the review decides:
 - **The core never prints or reads.** It reports and asks through a small interface, implemented by the plain command-line front end and by the TUI, and by a scripted fake in tests (which records every question, so a test can check that nothing answered a security question automatically). The shape of that interface follows 9a–9b.
@@ -535,9 +535,28 @@ Principles that hold whatever the review decides:
 - **Everything that can wait takes a `context.Context`**, so Ctrl-C stops it cleanly; the exception is a change step (9a.3), which finishes before relup stops.
 - **One process,** no front end/back end split.
 
-A first sketch of the packages, to be confirmed in phase 0 (step 1, with the audit's notes below): `cmd/relup` (main, flags, commands), `internal/config`, `internal/github`, `internal/verify`, `internal/install`, `internal/ui`, plus test-only `internal/ui/uitest` and `internal/install/installtest`.
+**The packages** (confirmed with the user, 2026-12-15; this replaces the first sketch and the plan audit's notes on it): module `github.com/atom1cpunk/relup`, `cmd/relup` plus ten packages under `internal/`, an eleventh for the TUI in phase 7. A new package only with the user's agreement (`CLAUDE.md`).
 
-**Input for confirming it** (plan audit, 2026-12-15): the sketch has no home yet for the core (which owns the UI interface: by `CLAUDE.md` the consumer defines an interface, so it doesn't belong in `internal/ui`), search and ranking (4a–4d), versions (5b), system detection and the three package adapters (7c.9), archives (7b), history and logging (13c), self-update (13e), the cache (3b); each pure function (4b.5, 4c.7, 4d.7, 5b.8, 6c.8, 7c.2) needs a home: a file in the package that uses it, until a package of its own earns its place (`CLAUDE.md`: few packages; third-party audit, 2026-12-15).
+| Package | What it holds | Plan | From phase |
+|---|---|---|---|
+| `cmd/relup` | `main`: signals, flags and the command switch, exit codes, the embedded release key (§8); the plain front end (implements `core.UI`: questions, progress, tables, tab-separated output, colour) | 9a.3, 10, 13e.10 | 1 |
+| `internal/store` | relup's own files: XDG paths and the install folders, `config.json` and `state.json` with format versions, safe writes and the previous good copies, the lock, the files of the GitHub answer cache, history and run logs, the token file, the run's temp folder | 2, 3a, 3b.5, 13c, 15.10 | 1–2 |
+| `internal/fetch` | the network rules in one place: the HTTP client (allowed hosts, redirects, the token only to `api.github.com`, time limits, no proxy) and downloads with size and free-space limits; separate from `github` because keys come from `keys.openpgp.org` too | 15.9, 3a, 15.5 | 2 |
+| `internal/github` | the API by repository ID: release pages, search, repository and organization lookups, conditional requests, rate limits | 3b, 4a | 2 |
+| `internal/version` | parsing and comparing versions from tags and from package managers | 5b | 2 |
+| `internal/system` | the system boundary: `/etc/os-release`, the fixed environment (15.1), the root tool (sudo, doas, run0), the dnf, apt and pacman adapters (plans, installs, removals, versions, file owners, providers) | 7c, §1 "Supported systems" | 2 (read-only), 4 |
+| `internal/verify` | digests and checksum lists, OpenPGP with `go-crypto` (signatures, keys, refresh), the policy function (6c.8) | 6 | 3 |
+| `internal/install` | single files, AppImages, archives and folder apps: unpacking under `os.Root`, putting them in place and removing them, menu entries and icons, ELF checks (programs, libraries, FUSE), finding running programs | 7a, 7b, 12a, 15.3–15.5, 15.11 | 4 |
+| `internal/core` | the operations (add, list, check, update, remove, pin, skip, change, info, log) on the packages above; the UI interface; "update all"; change steps, deferred Ctrl-C and pending entries; existing copies; the system check; the pure choosing functions, as files: products (4c), files (4d), releases (5a), search ranking (4b), the package-plan judge (7c.2) | 4, 5, 7d, 8, 9, 11, 12, 13a | 2 |
+| `internal/selfupdate` | relup's own updates: the check, verification against the built-in key, replacing itself; its own package because its trust rules differ, and relup's own update stays apart from the ordinary path (third-party audit, finding 9) | 13e | 5a |
+| `internal/safetext` | cleaning text from outside (control and format characters, check marks), used wherever text leaves relup | 15.6 | 2 |
+| `internal/tui` | the TUI | §6 | 7 |
+
+- **Imports point one way:** `version`, `safetext`, `fetch`, `system` and `install` import none of relup's packages (`install` gets its folders from its caller); `store` imports `safetext` (the log writer); `github` imports `fetch` and `store` (the cache files); `verify` imports `fetch` (keys); `selfupdate` imports `github`, `fetch`, `verify`, `version`, `store`; `core` imports all of these; `cmd/relup` and `tui` import `core`, and `main` creates the other packages' values and passes them in.
+- **Three interfaces**, each defined by the package that uses it: `core.UI` (questions and reports: the plain front end, the TUI, and a scripted fake in core's tests that records every question); `core.PackageTool` (plan, install, remove, installed version: the three adapters in `system` and a fake); the root tool inside `system` (sudo, doas, run0, given to the adapters, 7c.9). None around HTTP (tests use `httptest`), files (temp folders), `/proc` (a folder passed in; a fake one in tests) or the clock (the time is passed in).
+- **The `--debug` trace** (13c.3) is a `*slog.Logger` (standard library), passed down and writing into the run's log; it discards when `--debug` isn't given.
+- **Test-only packages**, each created when a second package's tests need it: `internal/github/githubtest` (the fake GitHub server), `internal/system/systemtest` (fake package tools, a sleeping one for 9a.3), `internal/verify/verifytest` (test keys and signing, v4 and v6).
+- **The choosing functions** stay files in `core` until a package of their own earns its place (third-party audit, 2026-12-15); if `core` grows unwieldy, they move first. Each pure function's home: 4b.5, 4c.7, 4d.7, 5a.5 and 7c.2 in `core`, 5b.8 in `version`, 6c.8 in `verify`.
 
 ## 6. TUI
 
@@ -639,7 +658,7 @@ Pre-releases go through the real release path (checksums, immutable release, sig
 ## 11. Open decisions
 
 - [x] The feature review (§3): all 15 items decided, 2026-12-13.
-- [ ] Finish phase 0: the package sketch (§5), the stage plan for phases 1–6, the live checklist, approval.
+- [ ] Finish phase 0: the stage plan for phases 1–6, the live checklist, approval. The packages: confirmed 2026-12-15 (§5).
 - [ ] Phase 0b experiments (two, before phase 1).
 - [ ] With the stage plan: a feature → phase table (plan audit, 2026-12-15). Features with no phase yet: logging and history (13c; needed by phases 4–5), parallel lookups (13d), skip (5c.2), existing copies in detail (8a, 8b), menu entries and icons (7a.4), leftover data (12a.5), release notes (14); phase 8's "items 13 and anything else kept" made exact (13a is the TUI, 13e phase 5).
 - [x] The plan audit (2026-12-14/15): every finding decided and written in where it belongs, marked "(plan audit, …)"; details in the commits "Go plan: …" up to `6820ee1`.
