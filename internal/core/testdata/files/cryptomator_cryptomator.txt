@@ -1,0 +1,18 @@
+# tag 1.20.0-beta3 pre=true name=1.20.0-beta3
+cryptomator-1.20.0-beta3-aarch64.AppImage
+cryptomator-1.20.0-beta3-aarch64.AppImage.asc
+cryptomator-1.20.0-beta3-aarch64.AppImage.zsync
+cryptomator-1.20.0-beta3-aarch64.AppImage.zsync.asc
+Cryptomator-1.20.0-beta3-arm64.dmg
+Cryptomator-1.20.0-beta3-arm64.dmg.asc
+Cryptomator-1.20.0-beta3-x64.dmg
+Cryptomator-1.20.0-beta3-x64.dmg.asc
+Cryptomator-1.20.0-beta3-x64.exe
+Cryptomator-1.20.0-beta3-x64.exe.asc
+Cryptomator-1.20.0-beta3-x64.msi
+Cryptomator-1.20.0-beta3-x64.msi.asc
+cryptomator-1.20.0-beta3-x86_64.AppImage
+cryptomator-1.20.0-beta3-x86_64.AppImage.asc
+cryptomator-1.20.0-beta3-x86_64.AppImage.zsync
+cryptomator-1.20.0-beta3-x86_64.AppImage.zsync.asc
+cryptomator-1.20.0-beta3.tar.gz.asc

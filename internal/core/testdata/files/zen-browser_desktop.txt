@@ -1,0 +1,16 @@
+# tag 1.26b pre=false name=Release build - 1.26b (2026-12-10)
+linux-aarch64.mar
+linux.mar
+macos.mar
+windows-arm64.mar
+windows.mar
+zen-aarch64.AppImage
+zen-aarch64.AppImage.zsync
+zen-x86_64.AppImage
+zen-x86_64.AppImage.zsync
+zen.installer-arm64.exe
+zen.installer.exe
+zen.linux-aarch64.tar.xz
+zen.linux-x86_64.tar.xz
+zen.macos-universal.dmg
+zen.source.tar.zst
