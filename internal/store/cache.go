@@ -70,6 +70,15 @@ func (c *Cache) Put(key string, a Answer) error {
 	return WriteFile(c.file(key), data)
 }
 
+// Delete removes key's answer, if one is saved: one that turned out to be
+// unusable, so it's never sent back as unchanged.
+func (c *Cache) Delete(key string) error {
+	if err := os.Remove(c.file(key)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("deleting a saved GitHub answer: %w", err)
+	}
+	return nil
+}
+
 // Clean removes answers not saved for maxAge (3b.5: 30 days), and any file
 // that isn't an answer.
 func (c *Cache) Clean(now time.Time, maxAge time.Duration) error {

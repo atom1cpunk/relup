@@ -125,18 +125,25 @@ func (e *DamagedError) Unwrap() error { return e.Err }
 // maxFileSize is the largest file of relup's own it reads.
 const maxFileSize = 64 << 20
 
-// LoadConfig reads config.json for a run that only reads. err explains a
-// Damaged file.
+// LoadConfig reads config.json. err explains a Damaged file (a
+// *DamagedError) or a Newer one (a *NewerError, with the value read as well
+// as this build can: a run that only reads may use it, a changing run must
+// stop before it asks anything; 2a).
 func LoadConfig(d Dirs) (Config, Status, error) {
-	c, status, _, err := load[Config](d.ConfigFile(), ConfigFormat)
-	return c, status, err
+	return loadFile[Config](d.ConfigFile(), ConfigFormat)
 }
 
-// LoadState reads state.json for a run that only reads. err explains a
-// Damaged file.
+// LoadState reads state.json, as LoadConfig reads config.json.
 func LoadState(d Dirs) (State, Status, error) {
-	s, status, _, err := load[State](d.StateFile(), StateFormat)
-	return s, status, err
+	return loadFile[State](d.StateFile(), StateFormat)
+}
+
+func loadFile[T any](path string, known int) (T, Status, error) {
+	v, status, found, err := load[T](path, known)
+	if status == Newer {
+		err = &NewerError{path, found, known}
+	}
+	return v, status, err
 }
 
 // UpdateConfig changes config.json under the lock: it reads the file again,

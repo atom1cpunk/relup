@@ -48,22 +48,54 @@ func TestFindProgram(t *testing.T) {
 func TestProgramName(t *testing.T) {
 	c := store.Config{Programs: []store.Program{{Name: "localsend"}}}
 	tests := []struct {
-		repo    string
-		product string
-		several bool
-		want    string
+		repo      string
+		product   string
+		several   bool
+		want      string
+		wantTaken string
 	}{
-		{"KeePassXC", "", false, "keepassxc"},
-		{"localsend", "", false, "localsend-2"},
-		{"ente", "auth-", true, "ente-auth"},
-		{"ente", "ente-cli-", true, "ente-cli"},
-		{"desktop", "", false, "desktop"},
-		{".hidden", "", false, "hidden"},
-		{"ente", "auth-", false, "ente"},
+		{"KeePassXC", "", false, "keepassxc", ""},
+		{"localsend", "", false, "localsend-2", "localsend"},
+		{"LocalSend", "", false, "localsend-2", "localsend"},
+		{"ente", "auth-", true, "ente-auth", ""},
+		{"ente", "ente-cli-", true, "ente-cli", ""},
+		{"desktop", "", false, "desktop", ""},
+		{".hidden", "", false, "hidden", ""},
+		{"ente", "auth-", false, "ente", ""},
+		{"relup", "", false, "relup-2", "relup"}, // relup's own name (15.8)
 	}
 	for _, tt := range tests {
-		if got := ProgramName(c, github.Repo{Name: tt.repo}, tt.product, tt.several); got != tt.want {
-			t.Errorf("ProgramName(%q, %q, %v) = %q, want %q", tt.repo, tt.product, tt.several, got, tt.want)
+		got, taken := ProgramName(c, github.Repo{Name: tt.repo}, tt.product, tt.several, "relup")
+		if got != tt.want || taken != tt.wantTaken {
+			t.Errorf("ProgramName(%q, %q, %v) = %q, %q; want %q, %q", tt.repo, tt.product, tt.several, got, taken, tt.want, tt.wantTaken)
+		}
+	}
+}
+
+func TestCheckName(t *testing.T) {
+	c := store.Config{Programs: []store.Program{{Name: "localsend"}}}
+	tests := []struct {
+		name string
+		ok   bool
+	}{
+		{"keepassxc", true},
+		{"KeePassXC_2.8+x", true},
+		{"localsend-2", true},
+		{"localsend", false},
+		{"LocalSend", false},
+		{"relup", false},
+		{"Relup", false},
+		{"", false},
+		{".hidden", false},
+		{"-x", false},
+		{"a b", false},
+		{"a/b", false},
+		{"zen$(x)", false},
+		{"zën", false},
+	}
+	for _, tt := range tests {
+		if err := CheckName(c, tt.name, "relup"); (err == nil) != tt.ok {
+			t.Errorf("CheckName(%q) = %v, want ok %v", tt.name, err, tt.ok)
 		}
 	}
 }

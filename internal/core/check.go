@@ -47,9 +47,11 @@ func FindProgram(c store.Config, arg string) (int, error) {
 
 // ProgramName returns a short name for a new program: the repository's
 // name, lowercased, with the product's prefix for a repository with several
-// products ("ente-auth"); a name already taken gets a number. Names keep to
-// 15.1's characters.
-func ProgramName(c store.Config, repo github.Repo, product string, several bool) string {
+// products ("ente-auth"). When that name is taken, or is reserved (relup's
+// own command name, 15.8), taken is that name and name is the first free
+// one with a number ("localsend-2"): add asks for another name, offering
+// it. Names keep to 15.1's characters.
+func ProgramName(c store.Config, repo github.Repo, product string, several bool, reserved string) (name, taken string) {
 	base := strings.ToLower(repo.Name)
 	if p := strings.ToLower(strings.Trim(product, " -_./@")); several && p != "" {
 		if strings.HasPrefix(p, base) {
@@ -68,19 +70,50 @@ func ProgramName(c store.Config, repo github.Repo, product string, several bool)
 	if base == "" {
 		base = "program"
 	}
-	taken := func(n string) bool {
-		for _, p := range c.Programs {
-			if p.Name == n {
-				return true
-			}
-		}
-		return false
-	}
-	name := base
-	for i := 2; taken(name); i++ {
+	name = base
+	for i := 2; nameTaken(c, name, reserved); i++ {
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
-	return name
+	if name != base {
+		taken = base
+	}
+	return name, taken
+}
+
+// CheckName reports why name can't be a new program's name, or nil: it
+// keeps to 15.1's characters, isn't reserved (relup's own name, 15.8) and
+// no other program has it (15.8).
+func CheckName(c store.Config, name, reserved string) error {
+	if name == "" || name[0] == '.' || name[0] == '-' {
+		return errors.New("a name starts with a letter, a digit, _ or +")
+	}
+	for _, r := range name {
+		ok := ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z') || ('0' <= r && r <= '9') || strings.ContainsRune("._+-", r)
+		if !ok {
+			return errors.New("a name has only letters, digits, ., _, + and -")
+		}
+	}
+	if strings.EqualFold(name, reserved) {
+		return fmt.Errorf("%s is %s's own name", name, reserved)
+	}
+	if nameTaken(c, name, "") {
+		return fmt.Errorf("another program is called %s", name)
+	}
+	return nil
+}
+
+// nameTaken reports whether a program is called name, or name is reserved;
+// case is ignored, so two names never differ only by it.
+func nameTaken(c store.Config, name, reserved string) bool {
+	if reserved != "" && strings.EqualFold(name, reserved) {
+		return true
+	}
+	for _, p := range c.Programs {
+		if strings.EqualFold(p.Name, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // worse returns the answer source that says less: one GitHub couldn't

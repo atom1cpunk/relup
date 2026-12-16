@@ -41,6 +41,19 @@ func TestCache(t *testing.T) {
 	if _, ok := c.Get("/repositories/1/releases"); ok {
 		t.Error("Get() of a damaged file found an answer")
 	}
+
+	if err := c.Put("/repositories/1/releases", want); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete("/repositories/1/releases"); err != nil {
+		t.Errorf("Delete() returned error %v", err)
+	}
+	if _, ok := c.Get("/repositories/1/releases"); ok {
+		t.Error("Get() after Delete() found an answer")
+	}
+	if err := c.Delete("/repositories/1/releases"); err != nil {
+		t.Errorf("Delete() of no answer returned error %v", err)
+	}
 }
 
 func TestCacheClean(t *testing.T) {

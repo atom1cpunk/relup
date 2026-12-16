@@ -26,11 +26,11 @@ func TestToken(t *testing.T) {
 	if err != nil || got != testToken {
 		t.Errorf("ReadToken() = %q, %v; want the saved token", got, err)
 	}
-	if err := RemoveToken(path); err != nil {
-		t.Errorf("RemoveToken() returned error %v", err)
+	if removed, err := RemoveToken(path); !removed || err != nil {
+		t.Errorf("RemoveToken() = %v, %v; want true, nil", removed, err)
 	}
-	if err := RemoveToken(path); err != nil {
-		t.Errorf("RemoveToken() with no file returned error %v", err)
+	if removed, err := RemoveToken(path); removed || err != nil {
+		t.Errorf("RemoveToken() with no file = %v, %v; want false, nil", removed, err)
 	}
 	if _, err := ReadToken(path); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("ReadToken() after RemoveToken() = %v, want os.ErrNotExist", err)
@@ -105,5 +105,21 @@ func TestSaveTokenRefused(t *testing.T) {
 	}
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a refused SaveToken() left a file (%v)", err)
+	}
+}
+
+// TestSaveTokenTooLong checks that a token is saved only if ReadToken can
+// read it back.
+func TestSaveTokenTooLong(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	longest := strings.Repeat("a", maxTokenSize-1)
+	if err := SaveToken(path, longest); err != nil {
+		t.Fatalf("SaveToken() of %d bytes returned error %v", len(longest), err)
+	}
+	if got, err := ReadToken(path); err != nil || got != longest {
+		t.Errorf("ReadToken() of the longest token = %d bytes, %v; want it back", len(got), err)
+	}
+	if err := SaveToken(path, longest+"a"); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("SaveToken() of %d bytes = %v, want too long", maxTokenSize, err)
 	}
 }

@@ -137,6 +137,38 @@ func TestRateLimit(t *testing.T) {
 	if n := len(fk.s.Requests()); n != before {
 		t.Errorf("a request started after the limit was reached (%d, want %d)", n, before)
 	}
+	if !s.Limited() {
+		t.Error("Limited() = false after the limit was reached")
+	}
+	if fk.session(day1, 0).Limited() {
+		t.Error("Limited() = true for a new session")
+	}
+}
+
+// TestUnreadableAnswerForgotten checks that a saved answer that can't be
+// read is dropped: the next session asks GitHub afresh rather than being
+// told it's unchanged and reading the same answer again.
+func TestUnreadableAnswerForgotten(t *testing.T) {
+	fk := newFake(t)
+	if _, _, _, err := fk.session(day1, 0).Releases(t.Context(), 52733423, 1); err != nil {
+		t.Fatal(err)
+	}
+	path := "/repositories/52733423/releases?per_page=100&page=1"
+	saved, ok := fk.cache.Get(path)
+	if !ok {
+		t.Fatalf("nothing saved for %s", path)
+	}
+	saved.Body = []byte("not JSON")
+	if err := fk.cache.Put(path, saved); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := fk.session(day1, 0).Releases(t.Context(), 52733423, 1); err == nil {
+		t.Fatal("Releases() with an unreadable saved answer = nil error")
+	}
+	releases, _, _, err := fk.session(day1, 0).Releases(t.Context(), 52733423, 1)
+	if err != nil || len(releases) != 2 {
+		t.Errorf("Releases() after an unreadable answer = %d, %v; want GitHub asked afresh", len(releases), err)
+	}
 }
 
 func TestSecondaryLimit(t *testing.T) {

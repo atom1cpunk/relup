@@ -59,11 +59,15 @@ func (a *app) fail(format string, args ...any) int {
 	return exitFailure
 }
 
+// tokenFromEnv reports whether GITHUB_TOKEN is set: it wins over the token
+// file (3a).
+func (a *app) tokenFromEnv() bool { return strings.TrimSpace(a.getenv("GITHUB_TOKEN")) != "" }
+
 // token returns the GitHub token for this run: GITHUB_TOKEN wins over the
 // token file (3a). A token file relup won't use is said and ignored.
 func (a *app) token() string {
-	if t := strings.TrimSpace(a.getenv("GITHUB_TOKEN")); t != "" {
-		return t
+	if a.tokenFromEnv() {
+		return strings.TrimSpace(a.getenv("GITHUB_TOKEN"))
 	}
 	t, err := store.ReadToken(a.dirs.TokenFile())
 	var tfe *store.TokenFileError
@@ -92,6 +96,20 @@ func (a *app) session(ask bool, maxAge time.Duration) (*github.Session, bool) {
 	return github.NewSession(fetch.New(o), cache, a.now(), maxAge), o.Token != ""
 }
 
+// tokenNotes says what a session learned about the token: GitHub rejected
+// it (3b.3), or the rate limit was reached without one (3b.2).
+func (a *app) tokenNotes(s *github.Session, hasToken bool) {
+	switch {
+	case s.TokenRejected() && a.tokenFromEnv():
+		a.say("GitHub rejected the token in GITHUB_TOKEN (expired or revoked?): replace or unset it.\n")
+	case s.TokenRejected():
+		a.say("GitHub rejected the saved token (expired or revoked?): replace it with '%s token set'.\n", name)
+	}
+	if s.Limited() && !hasToken {
+		a.say("A GitHub token raises the limit: '%s token set'.\n", name)
+	}
+}
+
 // target reads the system files are chosen for.
 func (a *app) target() (core.Target, *system.System, error) {
 	sys, err := a.detect()
@@ -113,16 +131,29 @@ func (a *app) lock(ctx context.Context) (*store.Lock, error) {
 		defer cancel()
 	}
 	l, err := store.AcquireLock(ctx, a.dirs.LockFile(), func(pid int) {
-		a.say("waiting for another %s (PID %d)… (Ctrl-C cancels)\n", name, pid)
+		if a.person {
+			a.say("waiting for another %s%s… (Ctrl-C cancels)\n", name, pidText(pid))
+		} else {
+			a.say("waiting for another %s%s…\n", name, pidText(pid))
+		}
 	})
 	var busy *store.BusyError
 	if errors.As(err, &busy) && !errors.Is(err, context.DeadlineExceeded) {
 		return nil, err // stopped while waiting: the stop's cause
 	}
 	if errors.As(err, &busy) {
-		return nil, fmt.Errorf("another %s is running (PID %d); try again when it has finished", name, busy.PID)
+		return nil, fmt.Errorf("another %s is running%s; try again when it has finished", name, pidText(busy.PID))
 	}
 	return l, err
+}
+
+// pidText returns " (PID 1234)" for a process, or "" when its ID isn't
+// known (0).
+func pidText(pid int) string {
+	if pid == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (PID %d)", pid)
 }
 
 // loadConfig reads config.json for a read-only command, which only names
@@ -130,7 +161,7 @@ func (a *app) lock(ctx context.Context) (*store.Lock, error) {
 func (a *app) loadConfig() (store.Config, error) {
 	c, status, err := store.LoadConfig(a.dirs)
 	if status == store.Damaged {
-		return c, fmt.Errorf("%v; run a changing command (such as '%s add') in a terminal to restore or reset it", err, name)
+		return c, fmt.Errorf("%v; the next '%s add' or '%s remove' in a terminal offers to restore or reset it", err, name, name)
 	}
 	if status == store.Newer {
 		err = nil // read as well as this build can (2a)
@@ -139,9 +170,11 @@ func (a *app) loadConfig() (store.Config, error) {
 }
 
 // changingConfig reads config.json for a changing command, holding the
-// lock. A damaged file needs a person, even under --yes (2a): the previous good copy is
-// offered first, then starting again with no programs; either way the
-// damaged file is kept as config.json.damaged.
+// lock. A file written by a newer relup stops the command here, before it
+// asks anything (a *store.NewerError; 2a). A damaged file needs a person,
+// even under --yes (2a): the previous good copy is offered first, then
+// starting again with no programs; either way the damaged file is kept as
+// config.json.damaged.
 func (a *app) changingConfig(ctx context.Context, l *store.Lock) (store.Config, error) {
 	c, status, err := store.LoadConfig(a.dirs)
 	if status != store.Damaged {
@@ -179,6 +212,7 @@ func (a *app) changingConfig(ctx context.Context, l *store.Lock) (store.Config, 
 // ask asks a person a question on stderr and reads one line. It fails when
 // nobody can answer, and returns ctx's error at once when ctx ends
 // (Ctrl-C), so a stopped run never acts on an answer typed afterwards.
+// Ctrl-D (the end of input) cancels.
 func (a *app) ask(ctx context.Context, prompt string) (string, error) {
 	if !a.person {
 		return "", errNoPerson
@@ -187,39 +221,80 @@ func (a *app) ask(ctx context.Context, prompt string) (string, error) {
 		return "", ctx.Err()
 	}
 	message(a.stderr, safetext.Text(prompt))
-	type result struct {
-		line string
-		err  error
-	}
-	done := make(chan result, 1)
-	r := a.lineReader()
-	go func() {
-		line, err := r.ReadString('\n')
-		done <- result{line, err}
-	}()
-	select {
-	case <-ctx.Done():
+	line, err := a.readLine(ctx)
+	switch {
+	case ctx.Err() != nil:
 		message(a.stderr, "\n")
 		return "", ctx.Err() // main's exit code gives the signal
-	case res := <-done:
-		if res.err != nil && (res.line == "" || !errors.Is(res.err, io.EOF)) {
-			return "", fmt.Errorf("reading the answer: %w", res.err)
-		}
-		return strings.TrimSpace(res.line), nil
+	case errors.Is(err, io.EOF):
+		message(a.stderr, "\n")
+		return "", errCancelled
+	case err != nil:
+		return "", fmt.Errorf("reading the answer: %v", err)
 	}
+	return strings.TrimSpace(line), nil
 }
 
 // errNoPerson reports a question with nobody to answer it (exit 3).
 var errNoPerson = errors.New("needs a person to answer")
 
-func (a *app) lineReader() *bufio.Reader {
+// readLine reads a line from stdin, as the package's readLine does.
+func (a *app) readLine(ctx context.Context) (string, error) {
 	if a.in == nil {
 		a.in = bufio.NewReader(a.stdin)
 	}
-	return a.in
+	return readLine(ctx, a.in, maxLine)
 }
 
-// choose asks a person to pick one of options by number; no default.
+// maxLine is the longest line relup reads: an answer or a token.
+const maxLine = 4096
+
+// readLine reads one line from r, without its line end, of at most max
+// bytes. It returns ctx's error at once when ctx ends (Ctrl-C), so a
+// stopped run never waits for input; the read is left behind, and nothing
+// reads r again. At the end of input a last line without a line end is
+// returned; io.EOF only when nothing was left.
+func readLine(ctx context.Context, r *bufio.Reader, max int) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	type result struct {
+		line string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		line, err := boundedLine(r, max)
+		done <- result{line, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case res := <-done:
+		return res.line, res.err
+	}
+}
+
+func boundedLine(r *bufio.Reader, max int) (string, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		line = append(line, chunk...)
+		if len(line) > max+1 { // +1: the line end
+			return "", fmt.Errorf("a line longer than %d bytes", max)
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if errors.Is(err, io.EOF) && len(line) > 0 {
+			err = nil
+		}
+		return strings.TrimRight(string(line), "\r\n"), err
+	}
+}
+
+// choose asks a person to pick one of options by number; no default. A
+// number out of range is asked again; Enter cancels.
 func (a *app) choose(ctx context.Context, question string, options []string) (int, error) {
 	var b strings.Builder
 	b.WriteString(question + "\n")
@@ -227,22 +302,30 @@ func (a *app) choose(ctx context.Context, question string, options []string) (in
 		fmt.Fprintf(&b, "  %d. %s\n", i+1, safetext.Line(o))
 	}
 	b.WriteString("Number (Enter cancels): ")
-	answer, err := a.ask(ctx, b.String())
-	if err != nil {
-		return -1, err
+	prompt := b.String()
+	for {
+		answer, err := a.ask(ctx, prompt)
+		if err != nil {
+			return -1, err
+		}
+		if answer == "" {
+			return -1, errCancelled
+		}
+		if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(options) {
+			return n - 1, nil
+		}
+		prompt = fmt.Sprintf("A number from 1 to %d (Enter cancels): ", len(options))
 	}
-	n, err := strconv.Atoi(answer)
-	if err != nil || n < 1 || n > len(options) {
-		return -1, errCancelled
-	}
-	return n - 1, nil
 }
 
-// confirm asks a yes-or-no question whose default is no; --yes answers
-// yes (ordinary questions only, 9b).
+// confirm asks an ordinary yes-or-no question whose default is no: --yes
+// answers yes, and with nobody to answer the default is taken (9a.5, 9b).
 func (a *app) confirm(ctx context.Context, question string) (bool, error) {
 	if a.flags.yes {
 		return true, nil
+	}
+	if !a.person {
+		return false, nil
 	}
 	return a.confirmAlways(ctx, question)
 }

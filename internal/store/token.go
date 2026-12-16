@@ -80,19 +80,28 @@ func SaveToken(path, token string) error {
 	return WriteFile(path, []byte(token+"\n"))
 }
 
-// RemoveToken removes the token file at path; a missing one is no error.
-func RemoveToken(path string) error {
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("removing the token: %w", err)
+// RemoveToken removes the token file at path. removed is false when there
+// was none, which is no error.
+func RemoveToken(path string) (removed bool, err error) {
+	err = os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
 	}
-	return nil
+	if err != nil {
+		return false, fmt.Errorf("removing the token: %w", err)
+	}
+	return true, nil
 }
 
 // checkToken reports whether token can be one: printable ASCII without
-// spaces, as GitHub's are, so it can never break the request it's sent in.
+// spaces, as GitHub's are, so it can never break the request it's sent in,
+// and short enough for ReadToken to read back with its line end.
 func checkToken(token string) error {
 	if token == "" {
 		return errors.New("no token")
+	}
+	if len(token) >= maxTokenSize {
+		return errors.New("something too long to be a token")
 	}
 	for i := range len(token) {
 		if c := token[i]; c <= ' ' || c > '~' {

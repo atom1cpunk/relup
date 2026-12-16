@@ -151,6 +151,9 @@ func NewSession(f *fetch.Client, cache *store.Cache, now time.Time, maxAge time.
 // session; the session went on without it (3b.3).
 func (s *Session) TokenRejected() bool { return s.tokenRejected }
 
+// Limited reports whether a rate limit was reached in this session (3b.2).
+func (s *Session) Limited() bool { return s.limited != nil }
+
 // get returns the answer for the API path.
 func (s *Session) get(ctx context.Context, path string) ([]byte, From, error) {
 	if a, ok := s.answers[path]; ok {
@@ -317,6 +320,9 @@ func (s *Session) repo(ctx context.Context, path string) (Repo, From, error) {
 		return Repo{}, from, err
 	}
 	r, err := parseRepo(body)
+	if err != nil {
+		s.forget(path)
+	}
 	return r, from, err
 }
 
@@ -324,12 +330,24 @@ func (s *Session) repo(ctx context.Context, path string) (Repo, From, error) {
 // first as GitHub lists them, drafts left out; more reports that another
 // page may follow.
 func (s *Session) Releases(ctx context.Context, repoID int64, page int) (releases []Release, more bool, from From, err error) {
-	body, from, err := s.get(ctx, fmt.Sprintf("/repositories/%d/releases?per_page=%d&page=%d", repoID, PerPage, page))
+	path := fmt.Sprintf("/repositories/%d/releases?per_page=%d&page=%d", repoID, PerPage, page)
+	body, from, err := s.get(ctx, path)
 	if err != nil {
 		return nil, false, from, err
 	}
 	releases, n, err := parseReleases(body)
+	if err != nil {
+		s.forget(path)
+	}
 	return releases, n == PerPage, from, err
+}
+
+// forget drops an answer that can't be read, saved or not: GitHub is asked
+// afresh next time, never sent its ETag, so an unchanged answer can't bring
+// it back.
+func (s *Session) forget(path string) {
+	delete(s.answers, path)
+	_ = s.cache.Delete(path) // a file left behind is asked about again with its ETag; no worse than before
 }
 
 type repoJSON struct {

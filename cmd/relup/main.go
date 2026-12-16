@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
 	"github.com/atom1cpunk/relup/internal/fetch"
@@ -24,8 +25,9 @@ import (
 const name = "relup"
 
 func main() {
-	ctx, _ := stopOnSignal(context.Background()) // caught until relup exits
-	home, _ := os.UserHomeDir()                  // checked where it's needed, by store.XDGDirs
+	ctx, _ := stopOnSignal(context.Background())      // caught until relup exits
+	home, _ := os.UserHomeDir()                       // checked where it's needed, by store.XDGDirs
+	inTerminal := term.IsTerminal(int(os.Stdin.Fd())) //nolint:gosec // G115: a file descriptor fits in an int
 	code := run(ctx, os.Args[1:], env{
 		stdout:       os.Stdout,
 		stderr:       os.Stderr,
@@ -34,42 +36,42 @@ func main() {
 		root:         os.Geteuid() == 0 || os.Getuid() == 0,
 		getenv:       os.Getenv,
 		home:         home,
-		person:       term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())), //nolint:gosec // G115: a file descriptor fits in an int
-		terminal:     term.IsTerminal(int(os.Stdout.Fd())),                                        //nolint:gosec // G115: a file descriptor fits in an int
+		inTerminal:   inTerminal,
+		person:       inTerminal && term.IsTerminal(int(os.Stderr.Fd())), //nolint:gosec // G115: a file descriptor fits in an int
+		terminal:     term.IsTerminal(int(os.Stdout.Fd())),               //nolint:gosec // G115: a file descriptor fits in an int
 		now:          time.Now,
 		goarch:       runtime.GOARCH,
 		fetchOptions: fetch.Options{Hosts: fetch.GitHub()},
 		detect:       system.Detect,
-		readSecret:   readHidden,
+		readSecret:   func(ctx context.Context) (string, error) { return readHidden(ctx, os.Stdin) },
 		lockWait:     scriptLockWait,
 	})
 	os.Exit(stopExitCode(ctx, code))
 }
 
-// readHidden reads a line from the terminal without showing it. Ctrl-C
-// (ctx ending) stops it at once, with the terminal's echo turned back on.
-func readHidden(ctx context.Context) (string, error) {
-	fd := int(os.Stdin.Fd()) //nolint:gosec // G115: a file descriptor fits in an int
-	state, err := term.GetState(fd)
+// readHidden reads a line from the terminal f without showing it. Echo goes
+// off before reading starts and comes back on before readHidden returns,
+// Ctrl-C (ctx ending) included: the read left waiting after a stop never
+// touches the terminal's settings, so a stop can't leave echo off.
+func readHidden(ctx context.Context, f *os.File) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	fd := int(f.Fd()) //nolint:gosec // G115: a file descriptor fits in an int
+	old, err := unix.IoctlGetTermios(fd, unix.TCGETS)
 	if err != nil {
 		return "", err
 	}
-	type result struct {
-		b   []byte
-		err error
+	// As term.ReadPassword sets it: lines as usual, Ctrl-C still a signal.
+	hidden := *old
+	hidden.Lflag &^= unix.ECHO
+	hidden.Lflag |= unix.ICANON | unix.ISIG
+	hidden.Iflag |= unix.ICRNL
+	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &hidden); err != nil {
+		return "", err
 	}
-	done := make(chan result, 1)
-	go func() {
-		b, err := term.ReadPassword(fd)
-		done <- result{b, err}
-	}()
-	select {
-	case r := <-done:
-		return string(r.b), r.err
-	case <-ctx.Done():
-		_ = term.Restore(fd, state)
-		return "", ctx.Err()
-	}
+	defer func() { _ = unix.IoctlSetTermios(fd, unix.TCSETS, old) }()
+	return readLine(ctx, bufio.NewReader(f), maxLine)
 }
 
 // env is what a run of relup gets from the world outside its arguments.
@@ -82,6 +84,7 @@ type env struct {
 	root           bool // running as root (either user ID 0)
 	getenv         func(string) string
 	home           string
+	inTerminal     bool // stdin is a terminal: a secret typed there is never shown (3a)
 	person         bool // stdin and stderr are terminals: someone sees questions and can answer (9b.1)
 	terminal       bool // stdout is a terminal: tables rather than tab-separated lines (10b)
 	now            func() time.Time

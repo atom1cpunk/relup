@@ -177,11 +177,11 @@ func TestConfigNewer(t *testing.T) {
 	data := fmt.Sprintf(`{"format": %d, "programs": [{"name": "zen", "repo_id": 7, "new_choice": true}], "settings": {}}`, ConfigFormat+1)
 	writeRaw(t, d.ConfigFile(), data)
 	c, status, err := LoadConfig(d)
-	if status != Newer || err != nil || len(c.Programs) != 1 || c.Programs[0].Name != "zen" {
-		t.Errorf("LoadConfig() of a newer format = %+v, %v, %v; want zen, Newer, nil", c, status, err)
+	var newer *NewerError
+	if status != Newer || !errors.As(err, &newer) || newer.Found != ConfigFormat+1 || len(c.Programs) != 1 || c.Programs[0].Name != "zen" {
+		t.Errorf("LoadConfig() of a newer format = %+v, %v, %v; want zen, Newer, a NewerError", c, status, err)
 	}
 	err = l.UpdateConfig(d, addProgram("x"))
-	var newer *NewerError
 	if !errors.As(err, &newer) || newer.Found != ConfigFormat+1 || newer.Known != ConfigFormat {
 		t.Fatalf("UpdateConfig() on a newer format = %v, want a NewerError", err)
 	}

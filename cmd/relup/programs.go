@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -54,7 +55,9 @@ func (a *app) programs() (store.Config, bool, int) {
 // cmdList shows the tracked programs without asking GitHub (10a): the
 // newest version from the last check. Piped, each line has these fields,
 // tab-separated, in this order: name, owner/repo, installed version, newest
-// version, when GitHub last confirmed it (RFC 3339); "-" for none.
+// version, when GitHub last confirmed it (RFC 3339); "-" for none. A saved
+// answer that can't be read shows "-", is named on stderr, and gives exit 1;
+// the others are still shown.
 func cmdList(ctx context.Context, a *app, _ []string) int {
 	cfg, ok, code := a.programs()
 	if !ok {
@@ -66,6 +69,7 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 	}
 	s, _ := a.session(false, 0)
 	var rows [][]string
+	var problems []string
 	for _, p := range cfg.Programs {
 		c, err := core.CheckProgram(ctx, s, p, t, "")
 		newest, checked := none, none
@@ -75,11 +79,27 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 		if err == nil {
 			checked = a.when(c.Search.From.Saved)
 		} else if !errors.Is(err, github.ErrNotChecked) {
-			return a.fail("%s: %v", p.Name, err)
+			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
 		}
 		rows = append(rows, []string{p.Name, p.Owner + "/" + p.Repo, none, newest, checked})
 	}
-	return a.table([]string{"PROGRAM", "REPOSITORY", "INSTALLED", "NEWEST", "CHECKED"}, rows)
+	if code := a.table([]string{"PROGRAM", "REPOSITORY", "INSTALLED", "NEWEST", "CHECKED"}, rows); code != exitOK {
+		return code
+	}
+	return a.problems(problems)
+}
+
+// problems reports what went wrong for single programs, after the output,
+// even under --quiet, and returns the exit code: exitFailure when there's
+// any (10b: the summary says what failed).
+func (a *app) problems(problems []string) int {
+	for _, p := range problems {
+		message(a.stderr, name+": "+safetext.Line(p)+"\n")
+	}
+	if len(problems) > 0 {
+		return exitFailure
+	}
+	return exitOK
 }
 
 // when shows a time: its age in a terminal, RFC 3339 for scripts.
@@ -98,7 +118,8 @@ func (a *app) when(t time.Time) string {
 // checked (offline, the rate limit, a repository gone; 3b.4). Piped, each
 // line has these fields, tab-separated, in this order: name, installed
 // version, newest version, status (update, current, unknown, none,
-// unclear, failed).
+// unclear, failed); each program that couldn't be checked is named on
+// stderr with why, and the age of the saved answer shown (3b.2, 3b.4).
 func cmdCheck(ctx context.Context, a *app, _ []string) int {
 	cfg, ok, code := a.programs()
 	if !ok {
@@ -110,9 +131,8 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 	}
 	s, hasToken := a.session(true, 0)
 	var rows [][]string
-	var notes []string
+	var notes, problems []string
 	exit := exitOK
-	limited := false
 	for _, p := range cfg.Programs {
 		c, err := core.CheckProgram(ctx, s, p, t, "")
 		if ctx.Err() != nil {
@@ -124,10 +144,6 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 		} else if c.Update {
 			exit = combineExit(exit, exitUpdates)
 		}
-		var rl *github.RateLimitError
-		if errors.As(err, &rl) || errors.As(c.Search.From.Problem, &rl) {
-			limited = true
-		}
 		newest := none
 		if v := c.Search.Choice.Best.Version; v != "" {
 			newest = v
@@ -136,6 +152,12 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 			rows = append(rows, []string{p.Name, none, newest, status})
 		} else {
 			rows = append(rows, []string{p.Name, none, newest, word})
+			// The table's status says this in a terminal.
+			if err != nil {
+				problems = append(problems, p.Name+": "+status)
+			} else if prob := c.Search.From.Problem; prob != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v; shown from the answer saved %s", p.Name, prob, core.Age(a.now(), c.Search.From.Saved)))
+			}
 		}
 		notes = append(notes, checkNotes(a, c)...)
 	}
@@ -145,12 +167,8 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 	for _, n := range notes {
 		a.say("%s\n", n)
 	}
-	if s.TokenRejected() {
-		a.say("GitHub rejected the token (expired or revoked?): replace it with '%s token set'.\n", name)
-	}
-	if limited && !hasToken {
-		a.say("A GitHub token raises the limit: '%s token set'.\n", name)
-	}
+	a.problems(problems) // exit already counts them
+	a.tokenNotes(s, hasToken)
 	return exit
 }
 
@@ -258,7 +276,7 @@ func (a *app) systemInfo() int {
 	}
 	token := "none ('" + name + " token set' raises GitHub's limit)"
 	switch {
-	case strings.TrimSpace(a.getenv("GITHUB_TOKEN")) != "":
+	case a.tokenFromEnv():
 		token = "from GITHUB_TOKEN" //nolint:gosec // G101: where the token came from, not a token
 	default:
 		_, err := store.ReadToken(a.dirs.TokenFile())
@@ -268,6 +286,8 @@ func (a *app) systemInfo() int {
 			token = "saved"
 		case errors.As(err, &tfe):
 			token = fmt.Sprintf("not used: %s %s (%s)", tfe.Path, tfe.Problem, tfe.Fix)
+		case !errors.Is(err, os.ErrNotExist):
+			token = fmt.Sprintf("not used: %v", err)
 		}
 	}
 	formatText := sys.Format.String()
