@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/atom1cpunk/relup/internal/fetch"
 	"github.com/atom1cpunk/relup/internal/github"
@@ -41,9 +42,9 @@ func TestLocalName(t *testing.T) {
 	}
 }
 
-// downloadFake returns a fake GitHub with one release of two files and a
-// client allowed to download from it.
-func downloadFake(t *testing.T) (*githubtest.Server, *fetch.Client, []github.Asset) {
+// downloadFake returns a fake GitHub with one release of two files, a
+// session allowed to download from it, and the files as listed.
+func downloadFake(t *testing.T) (*githubtest.Server, *github.Session, []github.Asset) {
 	t.Helper()
 	s := githubtest.NewServer(t)
 	repo := githubtest.Repo{ID: 1, Owner: "o", Name: "app", Releases: []githubtest.Release{{
@@ -56,14 +57,14 @@ func downloadFake(t *testing.T) (*githubtest.Server, *fetch.Client, []github.Ass
 	s.AddRepo(repo)
 	host := func(addr string) string { u, _ := url.Parse(addr); return u.Host }
 	f := fetch.New(fetch.Options{
-		Hosts:   fetch.Hosts{API: host(s.URL), Downloads: []string{host(s.WebURL), host(s.AssetsURL)}},
+		Hosts:   fetch.Hosts{API: host(s.URL), Downloads: []string{host(s.AssetsURL)}},
 		RootCAs: s.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
 	})
 	var assets []github.Asset
 	for _, a := range repo.Releases[0].Assets {
-		assets = append(assets, github.Asset{ID: a.ID, Name: a.Name, Size: int64(len(a.Data)), URL: s.DownloadURL(repo, repo.Releases[0], a)})
+		assets = append(assets, github.Asset{ID: a.ID, Name: a.Name, Size: int64(len(a.Data))})
 	}
-	return s, f, assets
+	return s, github.NewSession(f, store.NewCache(t.TempDir()), time.Now(), 0), assets
 }
 
 // TestDownload downloads two files with the same local name into the run's
@@ -87,7 +88,7 @@ func TestDownload(t *testing.T) {
 
 	var paths []string
 	for _, a := range assets {
-		path, err := Download(t.Context(), f, tmp, a)
+		path, err := Download(t.Context(), f, tmp, 1, a)
 		if err != nil {
 			t.Fatalf("Download(%s) returned error %v", a.Name, err)
 		}
@@ -120,13 +121,32 @@ func TestDownloadFails(t *testing.T) {
 	wrongSize.Size++
 	notProgram := assets[0]
 	notProgram.Name = "app.exe"
-	for _, a := range []github.Asset{wrongSize, notProgram} {
+	gone := assets[0]
+	gone.ID = 999
+	for _, a := range []github.Asset{wrongSize, notProgram, gone} {
 		tmp := t.TempDir()
-		if path, err := Download(t.Context(), f, tmp, a); err == nil {
+		if path, err := Download(t.Context(), f, tmp, 1, a); err == nil {
 			t.Errorf("Download(%s, size %d) = %s, want an error", a.Name, a.Size, path)
 		}
 		if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
 			t.Errorf("a failed Download(%s) left %v", a.Name, entries)
 		}
+	}
+}
+
+// TestDownloadTempFolder checks that the run's temp folder must be an
+// absolute path: os.MkdirTemp would take an empty one as /tmp, which
+// Fedora keeps in memory (15.10; review of S3.1).
+func TestDownloadTempFolder(t *testing.T) {
+	s, f, assets := downloadFake(t)
+	t.Chdir(t.TempDir())
+	for _, tmp := range []string{"", "tmp"} {
+		if path, err := Download(t.Context(), f, tmp, 1, assets[0]); err == nil {
+			_ = os.RemoveAll(filepath.Dir(path))
+			t.Errorf("Download() into %q = %s, want an error", tmp, path)
+		}
+	}
+	if reqs := s.Requests(); len(reqs) != 0 {
+		t.Errorf("Download() into a folder that isn't one made requests: %+v", reqs)
 	}
 }

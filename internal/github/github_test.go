@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -28,7 +29,21 @@ func newFake(t *testing.T) fake {
 	t.Helper()
 	s := githubtest.NewServer(t)
 	s.SetToken(testToken)
-	s.AddRepo(githubtest.Repo{
+	s.AddRepo(fake{}.repo())
+	u, _ := url.Parse(s.URL)
+	assets, _ := url.Parse(s.AssetsURL)
+	f := fetch.New(fetch.Options{
+		Hosts:     fetch.Hosts{API: u.Host, Downloads: []string{assets.Host}},
+		Token:     testToken,
+		UserAgent: "relup-test",
+		RootCAs:   s.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+	})
+	return fake{s, f, store.NewCache(filepath.Join(t.TempDir(), "github"))}
+}
+
+// repo is the fake's repository, as newFake adds it.
+func (fake) repo() githubtest.Repo {
+	return githubtest.Repo{
 		ID: 52733423, Owner: "keepassxreboot", Name: "keepassxc", FormerNames: []string{"keepassx/keepassxc"},
 		Releases: []githubtest.Release{
 			{ID: 3, TagName: "2.8.1", Draft: true},
@@ -38,15 +53,7 @@ func newFake(t *testing.T) fake {
 			}},
 			{ID: 1, TagName: "2.7.10", Prerelease: true},
 		},
-	})
-	u, _ := url.Parse(s.URL)
-	f := fetch.New(fetch.Options{
-		Hosts:     fetch.Hosts{API: u.Host},
-		Token:     testToken,
-		UserAgent: "relup-test",
-		RootCAs:   s.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
-	})
-	return fake{s, f, store.NewCache(filepath.Join(t.TempDir(), "github"))}
+	}
 }
 
 func (fk fake) session(now time.Time, maxAge time.Duration) *Session {
@@ -69,7 +76,7 @@ func TestReleases(t *testing.T) {
 	if r.Tag != "2.8.0" || !r.Immutable || !r.Published.Equal(day1) || r.Owner != "keepassxreboot" || r.Repo != "keepassxc" {
 		t.Errorf("the first release = %+v", r)
 	}
-	if a := r.Assets[0]; a.Name != "KeePassXC-2.8.0-x86_64.AppImage" || a.Size != 1 || a.Digest == "" || a.URL == "" {
+	if a := r.Assets[0]; a.Name != "KeePassXC-2.8.0-x86_64.AppImage" || a.Size != 1 || a.Digest == "" || a.ID != 20 {
 		t.Errorf("its file = %+v", a)
 	}
 	// Each file's upload time, a late one too (6b.6).
@@ -297,4 +304,104 @@ func TestSavedOnly(t *testing.T) {
 	if n := len(fk.s.Requests()); n != before {
 		t.Errorf("a session without a client made %d requests", n-before)
 	}
+}
+
+// TestDownloadSwapped checks that a file deleted and uploaded again under
+// the same name, after GitHub listed it, is never downloaded in its place:
+// the new upload's bytes would be judged by the old one's upload time
+// (6b.6). The listing here comes from a saved answer, as when the rate
+// limit is reached (review of S3.1).
+func TestDownloadSwapped(t *testing.T) {
+	fk := newFake(t)
+	releases, _, _, err := fk.session(day1, 0).Releases(t.Context(), 52733423, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := releases[0].Assets[0]
+	data, err := fk.session(day1, 0).DownloadSmall(t.Context(), 52733423, listed)
+	if err != nil || string(data) != "x" {
+		t.Fatalf("DownloadSmall() of the listed file = %q, %v; want %q", data, err, "x")
+	}
+
+	// The file is uploaded again: same name and size, a new ID.
+	repo := fk.repo()
+	repo.Releases[1].Assets[0] = githubtest.Asset{ID: 99, Name: listed.Name, Data: []byte("y"), UploadedAt: day1.Add(30 * 24 * time.Hour)}
+	fk.s.AddRepo(repo)
+	s := fk.session(day1.Add(31*24*time.Hour), 365*24*time.Hour) // the saved listing is reused
+	releases, _, from, err := s.Releases(t.Context(), 52733423, 1)
+	if err != nil || !from.Saved.Equal(day1) || releases[0].Assets[0].ID != listed.ID {
+		t.Fatalf("Releases() = %+v, %v; want the saved listing", from, err)
+	}
+	dir := t.TempDir()
+	err = s.DownloadFile(t.Context(), 52733423, releases[0].Assets[0], dir, "download.AppImage")
+	if !errors.Is(err, ErrAssetGone) {
+		t.Errorf("DownloadFile() of a file uploaded again = %v, want ErrAssetGone", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("DownloadFile() left %v", entries)
+	}
+	if _, err := s.DownloadSmall(t.Context(), 52733423, releases[0].Assets[0]); !errors.Is(err, ErrAssetGone) {
+		t.Errorf("DownloadSmall() of a file uploaded again = %v, want ErrAssetGone", err)
+	}
+}
+
+// TestDownloadOtherRepository checks that a file is downloaded only from
+// the repository it was listed in.
+func TestDownloadOtherRepository(t *testing.T) {
+	fk := newFake(t)
+	fk.s.AddRepo(githubtest.Repo{ID: 5, Owner: "other", Name: "repo"})
+	a := Asset{ID: 20, Name: "KeePassXC-2.8.0-x86_64.AppImage", Size: 1}
+	if _, err := fk.session(day1, 0).DownloadSmall(t.Context(), 5, a); !errors.Is(err, ErrAssetGone) {
+		t.Errorf("DownloadSmall() of another repository's file = %v, want ErrAssetGone", err)
+	}
+}
+
+// TestDownloadLimits checks that a download, an API request, meets the
+// rate limits and a rejected token as every other one does (3b).
+func TestDownloadLimits(t *testing.T) {
+	a := Asset{ID: 20, Name: "KeePassXC-2.8.0-x86_64.AppImage", Size: 1}
+	t.Run("the rate limit", func(t *testing.T) {
+		fk := newFake(t)
+		reset := time.Unix(1800000000, 0)
+		fk.s.SetRateLimit(0, reset)
+		s := fk.session(day1, 0)
+		_, err := s.DownloadSmall(t.Context(), 52733423, a)
+		var rl *RateLimitError
+		if !errors.As(err, &rl) || !rl.Reset.Equal(reset) || !s.Limited() {
+			t.Fatalf("DownloadSmall() at the limit = %v, want a RateLimitError with the reset", err)
+		}
+		before := len(fk.s.Requests())
+		if err := s.DownloadFile(t.Context(), 52733423, a, t.TempDir(), "download"); !errors.As(err, &rl) {
+			t.Errorf("DownloadFile() after the limit = %v, want a RateLimitError", err)
+		}
+		if n := len(fk.s.Requests()); n != before {
+			t.Errorf("a download started after the limit was reached (%d requests, want %d)", n, before)
+		}
+	})
+	t.Run("the secondary limit", func(t *testing.T) {
+		fk := newFake(t)
+		fk.s.SetSecondaryLimit(1, 0)
+		dir := t.TempDir()
+		if err := fk.session(day1, 0).DownloadFile(t.Context(), 52733423, a, dir, "download"); err != nil {
+			t.Errorf("DownloadFile() after one secondary limit = %v, want success on the retry", err)
+		}
+	})
+	t.Run("a rejected token", func(t *testing.T) {
+		fk := newFake(t)
+		fk.s.SetToken("another")
+		s := fk.session(day1, 0)
+		data, err := s.DownloadSmall(t.Context(), 52733423, a)
+		if err != nil || string(data) != "x" || !s.TokenRejected() {
+			t.Fatalf("DownloadSmall() with a rejected token = %q, %v; want the file, without the token", data, err)
+		}
+		if reqs := fk.s.Requests(); len(reqs) != 3 || reqs[0].Status != 401 || reqs[1].Authorization != "" {
+			t.Errorf("the requests = %+v; want a 401, then the download without the token", reqs)
+		}
+	})
+	t.Run("a session that only reads", func(t *testing.T) {
+		fk := newFake(t)
+		if _, err := NewSession(nil, fk.cache, day1, 0).DownloadSmall(t.Context(), 52733423, a); err == nil {
+			t.Error("DownloadSmall() in a session without a client succeeded")
+		}
+	})
 }

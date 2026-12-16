@@ -25,17 +25,18 @@ import (
 // as it appears in a URL: "api.github.com", or "127.0.0.1:41234" in tests.
 type Hosts struct {
 	API       string   // GitHub's API; the token goes here and nowhere else
-	Downloads []string // where release files start (github.com) and the asset hosts they redirect to
+	Downloads []string // the asset hosts GitHub's API redirects release files to
 	KeyServer string   // keys.openpgp.org
 }
 
 // GitHub returns the real hosts. The asset hosts were found in phase 2's
 // experiment: release-assets.githubusercontent.com today, and GitHub's
-// previous one in case it moves back.
+// previous one in case it moves back. github.com isn't one: release files
+// are downloaded by their ID through the API (15.9), never by name.
 func GitHub() Hosts {
 	return Hosts{
 		API:       "api.github.com",
-		Downloads: []string{"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"},
+		Downloads: []string{"release-assets.githubusercontent.com", "objects.githubusercontent.com"},
 		KeyServer: "keys.openpgp.org",
 	}
 }
@@ -186,6 +187,7 @@ func (e *RefusedError) Error() string { return fmt.Sprintf("refused %s: %s", e.U
 type StatusError struct {
 	URL    string // without its query
 	Status int
+	Header http.Header // the answer's: GitHub's rate limit headers
 }
 
 func (e *StatusError) Error() string {
@@ -210,9 +212,12 @@ func (c *Client) apiRow() row {
 	return row{start: api, redirect: api, token: true}
 }
 
+// downloadRow is for a release file: it starts at the API, by the file's
+// ID, with the token, and may redirect only to the asset hosts.
 func (c *Client) downloadRow() row {
+	api := func(h string) bool { return h == c.hosts.API }
 	dl := func(h string) bool { return slices.Contains(c.hosts.Downloads, h) }
-	return row{start: dl, redirect: dl}
+	return row{start: api, redirect: dl, token: true}
 }
 
 func (c *Client) keyServerRow() row {
@@ -263,24 +268,25 @@ func (c *Client) get(ctx context.Context, r row, u *url.URL, header http.Header)
 			return nil, fmt.Errorf("requesting %s: %w", redact(u), ErrStalled)
 		}
 		if ctx.Err() != nil {
-			return nil, stopped(ctx, redact(u))
+			return nil, fmt.Errorf("requesting %s: %w", redact(u), stopped(ctx))
 		}
 		return nil, clean(err)
 	}
 	timer := time.AfterFunc(c.idle, func() { cancel(ErrStalled) })
-	resp.Body = &idleBody{body: resp.Body, ctx: ctx, link: redact(u), timer: timer, idle: c.idle, cancel: cancel}
+	resp.Body = &idleBody{body: resp.Body, ctx: ctx, timer: timer, idle: c.idle, cancel: cancel}
 	return resp, nil
 }
 
 // stopped returns the error for a request its context ended: it wraps the
 // context's error and its cause (relup's stop signal, S1.3), so callers can
-// tell a stop from a network failure.
-func stopped(ctx context.Context, link string) error {
+// tell a stop from a network failure. It names no link: the caller's
+// message does.
+func stopped(ctx context.Context) error {
 	cause := context.Cause(ctx)
 	if cause == nil || cause == ctx.Err() { //nolint:errorlint // the same error, not a wrapped one
-		return fmt.Errorf("requesting %s: %w", link, ctx.Err())
+		return ctx.Err()
 	}
-	return fmt.Errorf("requesting %s: stopped: %w, %w", link, ctx.Err(), cause)
+	return fmt.Errorf("stopped: %w, %w", ctx.Err(), cause)
 }
 
 // check refuses u unless it is HTTPS, without a user name, on a host
@@ -307,10 +313,10 @@ func addHeaders(dst, src http.Header) {
 }
 
 // idleBody is an answer's body that stops when nothing arrives for idle.
+// Its errors name no link: the caller's message does.
 type idleBody struct {
 	body   io.ReadCloser
 	ctx    context.Context
-	link   string // redacted
 	timer  *time.Timer
 	idle   time.Duration
 	cancel context.CancelCauseFunc
@@ -326,7 +332,7 @@ func (b *idleBody) Read(p []byte) (int, error) {
 			return n, ErrStalled
 		}
 		if b.ctx.Err() != nil {
-			return n, stopped(b.ctx, b.link)
+			return n, stopped(b.ctx)
 		}
 		return n, clean(err)
 	}
@@ -473,7 +479,7 @@ func (c *Client) key(ctx context.Context, r row, u *url.URL) ([]byte, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, &StatusError{redact(resp.Request.URL), resp.StatusCode}
+		return nil, &StatusError{URL: redact(resp.Request.URL), Status: resp.StatusCode, Header: resp.Header}
 	}
 	body, err := readLimited(resp.Body, c.maxKeySize)
 	if err != nil {

@@ -210,7 +210,7 @@ type fileFacts struct {
 func classify(name string, t Target) fileFacts {
 	f := fileFacts{name: name}
 	lower := strings.ToLower(name)
-	f.kind, f.format = kindOf(lower)
+	f.kind, f.format, _ = kindOf(lower)
 	f.zip = strings.HasSuffix(lower, ".zip")
 	toks := tokens(lower)
 	for _, tok := range toks {
@@ -235,23 +235,27 @@ func classify(name string, t Target) fileFacts {
 	return f
 }
 
-// kindOf reads the kind from a name's ending.
-func kindOf(lower string) (Kind, system.Format) {
+// kindOf reads the kind from a lower-case name's ending, and returns the
+// ending the tools need to read the file (".AppImage" as the AppImage tools
+// write it; "" for a plain program), which LocalName keeps.
+func kindOf(lower string) (kind Kind, format system.Format, ending string) {
 	switch {
 	case strings.HasSuffix(lower, ".src.rpm"):
-		return NoKind, system.None
+		return NoKind, system.None, ""
 	case strings.HasSuffix(lower, ".rpm"):
-		return Package, system.RPM
+		return Package, system.RPM, ".rpm"
 	case strings.HasSuffix(lower, ".deb"):
-		return Package, system.Deb
-	case strings.HasSuffix(lower, ".pkg.tar.zst"), strings.HasSuffix(lower, ".pkg.tar.xz"):
-		return Package, system.Pacman
+		return Package, system.Deb, ".deb"
+	case strings.HasSuffix(lower, ".pkg.tar.zst"):
+		return Package, system.Pacman, ".pkg.tar.zst"
+	case strings.HasSuffix(lower, ".pkg.tar.xz"):
+		return Package, system.Pacman, ".pkg.tar.xz"
 	case strings.HasSuffix(lower, ".appimage"):
-		return AppImage, system.None
+		return AppImage, system.None, ".AppImage"
 	}
 	for _, ext := range []string{".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".tzst", ".tar", ".zip"} {
 		if strings.HasSuffix(lower, ext) {
-			return Archive, system.None
+			return Archive, system.None, ext
 		}
 	}
 	// A plain program has no extension, or ".bin"; any other extension
@@ -260,13 +264,13 @@ func kindOf(lower string) (Kind, system.Format) {
 	// extensions.
 	i := strings.LastIndexByte(lower, '.')
 	if i < 0 {
-		return Plain, system.None
+		return Plain, system.None, ""
 	}
 	ext := lower[i+1:]
 	if ext == "bin" || archOf(ext) != "" || !extPattern.MatchString(ext) {
-		return Plain, system.None
+		return Plain, system.None, ""
 	}
-	return NoKind, system.None
+	return NoKind, system.None, ""
 }
 
 // extPattern matches a file extension: letters and digits, a letter

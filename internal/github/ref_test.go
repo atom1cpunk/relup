@@ -3,6 +3,8 @@ package github
 import (
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 func TestParseRef(t *testing.T) {
@@ -99,6 +101,10 @@ func TestParseReleasesUploadTime(t *testing.T) {
 	}
 	if got := releases[0].Assets; len(got) != 1 || got[0].Name != "app" || got[0].Uploaded.IsZero() {
 		t.Errorf("parseReleases() files = %+v, want only app, with its upload time", got)
+	}
+	// The files left out are named, for the details (review of S3.1).
+	if diff := cmp.Diff([]string{"app.sig", "app.asc"}, releases[0].LeftOut); diff != "" {
+		t.Errorf("parseReleases() left out the wrong files (-want +got):\n%s", diff)
 	}
 }
 

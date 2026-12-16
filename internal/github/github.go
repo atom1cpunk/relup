@@ -1,9 +1,11 @@
 // Package github asks GitHub's API about repositories and their releases
-// (GO-PLAN.md, 3b and 4a): by repository ID, through relup's network rules
-// (package fetch), with conditional requests against saved answers, and
-// with GitHub's rate limits, a rejected token and being offline handled the
-// same way everywhere: the saved answer, marked with its age and the
-// reason, when there is one.
+// (GO-PLAN.md, 3b and 4a), and downloads release files, by repository ID,
+// through relup's network rules (package fetch), with conditional requests
+// against saved answers, and with GitHub's rate limits, a rejected token
+// and being offline handled the same way everywhere: the saved answer,
+// marked with its age and the reason, when there is one. Release files are
+// downloaded by their ID, never by name, so the bytes are always those of
+// the file whose details relup read (6b.6).
 package github
 
 import (
@@ -42,21 +44,29 @@ type Release struct {
 	Prerelease bool
 	Immutable  bool
 	// Published is when the release was published; zero if GitHub didn't
-	// say, which the date rules (6b.6) treat as unknown.
+	// say (only drafts, which are left out), which the date rules (6b.6)
+	// must treat as unknown: never as the oldest date, as ordering
+	// releases (core's choosing) may.
 	Published time.Time
 	// Owner and Repo are the repository's current names, read from the
 	// release's address (4a); empty if it couldn't be read.
 	Owner, Repo string
 	Assets      []Asset
+	// LeftOut names the files left out of Assets because GitHub gave no
+	// upload time for them: the date rules (6b.6) can't judge them. The
+	// verification details name them (6c.9), since a left-out file may
+	// be the one that would have been chosen.
+	LeftOut []string
 }
 
 // An Asset is a file of a release.
 type Asset struct {
+	// ID is GitHub's for this upload: a file uploaded again under the
+	// same name gets a new one. Downloads go by it (Session.DownloadFile).
 	ID     int64
 	Name   string
 	Size   int64
 	Digest string // "sha256:…"; empty for files uploaded before GitHub kept digests
-	URL    string // where it downloads from
 	// Uploaded is when the file was uploaded, often after the release
 	// was published (GO-PLAN.md, 6b.6); never zero: a file GitHub gives
 	// no upload time for is left out of its release.
@@ -218,52 +228,144 @@ func (s *Session) keep(path string, body []byte, from From) ([]byte, From, error
 	return body, from, nil
 }
 
-// ask sends one request, handling a rejected token and the rate limits.
+// ask sends one API request, handling a rejected token and the rate
+// limits.
 func (s *Session) ask(ctx context.Context, path, etag string) (*fetch.APIResponse, error) {
 	header := http.Header{}
 	if etag != "" {
 		header.Set("If-None-Match", etag)
 	}
-	resp, err := s.fetch.API(ctx, path, header)
+	var resp *fetch.APIResponse
+	err := s.send(ctx, func(f *fetch.Client) (int, http.Header, error) {
+		var err error
+		resp, err = f.API(ctx, path, header)
+		if err != nil {
+			return 0, nil, s.unavailable(ctx, err)
+		}
+		return resp.Status, resp.Header, nil
+	})
 	if err != nil {
-		return nil, s.unavailable(ctx, err)
+		return nil, err
 	}
-	if resp.Status == http.StatusUnauthorized && !s.tokenRejected {
+	return resp, nil
+}
+
+// send makes one request to GitHub's API with do, which returns the
+// answer's status and headers, or an error that ends it. A rejected token
+// is dropped for the rest of the run and the request sent again without
+// it; a rate limit is returned as a *RateLimitError, after one more try
+// for the secondary limit (3b.2). Any other status is the caller's.
+func (s *Session) send(ctx context.Context, do func(*fetch.Client) (int, http.Header, error)) error {
+	status, header, err := do(s.fetch)
+	if err != nil {
+		return err
+	}
+	if status == http.StatusUnauthorized && !s.tokenRejected {
 		// The token was rejected: on without it for the rest of the run.
 		s.tokenRejected = true
 		s.fetch = s.fetch.WithoutToken()
-		return s.ask(ctx, path, etag)
+		return s.send(ctx, do)
 	}
-	if resp.Status != http.StatusForbidden && resp.Status != http.StatusTooManyRequests {
-		return resp, nil
+	if status != http.StatusForbidden && status != http.StatusTooManyRequests {
+		return nil
 	}
-	if resp.Header.Get("X-RateLimit-Remaining") == "0" {
-		s.limited = &RateLimitError{Reset: resetTime(resp.Header)}
-		return nil, s.limited
+	if header.Get("X-RateLimit-Remaining") == "0" {
+		s.limited = &RateLimitError{Reset: resetTime(header)}
+		return s.limited
 	}
 	// Any other 403 or 429 is the secondary limit: wait as GitHub says,
 	// or a minute, then try once more (3b.2).
 	wait := s.secondaryWait
-	if secs, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && secs >= 0 {
+	if secs, err := strconv.Atoi(header.Get("Retry-After")); err == nil && secs >= 0 {
 		wait = time.Duration(secs) * time.Second
 	}
 	select {
 	case <-ctx.Done():
-		return nil, context.Cause(ctx)
+		return context.Cause(ctx)
 	case <-time.After(wait):
 	}
-	resp, err = s.fetch.API(ctx, path, header)
+	status, header, err = do(s.fetch)
 	if err != nil {
-		return nil, s.unavailable(ctx, err)
+		return err
 	}
-	if resp.Status == http.StatusForbidden || resp.Status == http.StatusTooManyRequests {
-		s.limited = &RateLimitError{Reset: resetTime(resp.Header)}
-		if resp.Header.Get("X-RateLimit-Remaining") != "0" {
+	if status == http.StatusForbidden || status == http.StatusTooManyRequests {
+		s.limited = &RateLimitError{Reset: resetTime(header)}
+		if header.Get("X-RateLimit-Remaining") != "0" {
 			s.limited.Reset = time.Time{} // never shown with a time
 		}
-		return nil, s.limited
+		return s.limited
 	}
-	return resp, nil
+	return nil
+}
+
+// ErrAssetGone reports a release file GitHub no longer has under the ID it
+// listed: removed, or uploaded again (which gives it a new ID).
+var ErrAssetGone = errors.New("removed or uploaded again since GitHub listed it")
+
+// assetPath is a release file's address in GitHub's API, by the
+// repository's ID and the file's. GitHub answers it only for that
+// repository's file, and a file uploaded again has a new ID, so what
+// downloads is always the file whose upload time, size and digest relup
+// read (6b.6), however old the answer it read them from.
+func assetPath(repoID, assetID int64) string {
+	return fmt.Sprintf("/repositories/%d/releases/assets/%d", repoID, assetID)
+}
+
+// DownloadFile downloads a, a file of a release of the repository with ID
+// repoID, into a new file called name in dir, by fetch.Client.DownloadFile's
+// rules. Each download is a request to GitHub's API and counts against its
+// rate limit (3b.2). A file no longer there under a's ID is ErrAssetGone.
+func (s *Session) DownloadFile(ctx context.Context, repoID int64, a Asset, dir, name string) error {
+	return s.download(ctx, repoID, a, func(f *fetch.Client, path string) error {
+		return f.DownloadFile(ctx, path, a.Size, dir, name)
+	})
+}
+
+// DownloadSmall downloads a, a small file such as a checksum list or a
+// signature, into memory, by fetch.Client.DownloadSmall's rules and
+// DownloadFile's.
+func (s *Session) DownloadSmall(ctx context.Context, repoID int64, a Asset) ([]byte, error) {
+	var data []byte
+	err := s.download(ctx, repoID, a, func(f *fetch.Client, path string) error {
+		var err error
+		data, err = f.DownloadSmall(ctx, path, a.Size)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// download runs one download through send.
+func (s *Session) download(ctx context.Context, repoID int64, a Asset, get func(*fetch.Client, string) error) error {
+	if s.fetch == nil {
+		return errors.New("downloading in a session that only reads saved answers")
+	}
+	if s.limited != nil {
+		return s.limited
+	}
+	path := assetPath(repoID, a.ID)
+	var failed error // the last answer that wasn't a success
+	err := s.send(ctx, func(f *fetch.Client) (int, http.Header, error) {
+		failed = get(f, path)
+		var se *fetch.StatusError
+		if errors.As(failed, &se) {
+			return se.Status, se.Header, nil
+		}
+		if failed != nil {
+			return 0, nil, failed
+		}
+		return http.StatusOK, nil, nil
+	})
+	if err != nil {
+		return err
+	}
+	var se *fetch.StatusError
+	if errors.As(failed, &se) && se.Status == http.StatusNotFound {
+		return fmt.Errorf("downloading %s: %w", a.Name, ErrAssetGone)
+	}
+	return failed
 }
 
 // unavailable turns a failed request into an *UnavailableError, unless the
@@ -389,7 +491,6 @@ type releaseJSON struct {
 		Name      string    `json:"name"`
 		Size      int64     `json:"size"`
 		Digest    string    `json:"digest"`
-		URL       string    `json:"browser_download_url"`
 		CreatedAt time.Time `json:"created_at"`
 	} `json:"assets"`
 }
@@ -413,10 +514,11 @@ func parseReleases(body []byte) (releases []Release, n int, err error) {
 		for _, a := range r.Assets {
 			if a.CreatedAt.IsZero() {
 				// No upload time: the date rules (6b.6) can't judge the
-				// file, so it's left out, as if not uploaded.
+				// file, so it's left out, as if not uploaded, and named.
+				rel.LeftOut = append(rel.LeftOut, a.Name)
 				continue
 			}
-			rel.Assets = append(rel.Assets, Asset{ID: a.ID, Name: a.Name, Size: a.Size, Digest: a.Digest, URL: a.URL, Uploaded: a.CreatedAt})
+			rel.Assets = append(rel.Assets, Asset{ID: a.ID, Name: a.Name, Size: a.Size, Digest: a.Digest, Uploaded: a.CreatedAt})
 		}
 		releases = append(releases, rel)
 	}

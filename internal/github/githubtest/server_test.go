@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -118,7 +117,6 @@ type releaseJSON struct {
 		Name   string `json:"name"`
 		Size   int    `json:"size"`
 		Digest string `json:"digest"`
-		URL    string `json:"browser_download_url"`
 	} `json:"assets"`
 }
 
@@ -141,32 +139,68 @@ func TestReleases(t *testing.T) {
 		t.Errorf("the old file's digest = %q, want none", a.Digest)
 	}
 
-	// The file's address redirects to the asset server, with a signature
-	// in the query, and downloads there, without the API's limit.
-	s.SetRateLimit(0, time.Now())
-	if !strings.HasPrefix(r.Assets[0].URL, s.WebURL+"/") {
-		t.Errorf("the AppImage's address %q isn't on the web server %q", r.Assets[0].URL, s.WebURL)
-	}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, r.Assets[0].URL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := s.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK || string(body) != "appimage" {
-		t.Errorf("downloading the AppImage = %d %q, want 200 %q", resp.StatusCode, body, "appimage")
+	// The file's API address redirects to the asset server, with a
+	// signature in the query, and downloads there; the redirect counts
+	// against the rate limit, the asset server doesn't.
+	s.SetRateLimit(1, time.Now())
+	resp := download(t, s, AssetPath(52733423, 20))
+	if resp.status != http.StatusOK || string(resp.body) != "appimage" {
+		t.Errorf("downloading the AppImage = %d %q, want 200 %q", resp.status, resp.body, "appimage")
 	}
 	reqs := s.Requests()
 	if len(reqs) < 2 {
 		t.Fatalf("Requests() = %+v, want the release list and the download", reqs)
 	}
-	web, assets := reqs[len(reqs)-2], reqs[len(reqs)-1]
-	if web.Server != "web" || web.Status != http.StatusFound || assets.Server != "assets" || assets.Query != "X-Amz-Signature="+SignatureMarker {
-		t.Errorf("the download's requests = %+v, %+v; want a 302 on web, then assets with the signature", web, assets)
+	api, assets := reqs[len(reqs)-2], reqs[len(reqs)-1]
+	if api.Server != "api" || api.Status != http.StatusFound || assets.Server != "assets" || assets.Query != "X-Amz-Signature="+SignatureMarker {
+		t.Errorf("the download's requests = %+v, %+v; want a 302 on the API, then assets with the signature", api, assets)
+	}
+	if a := download(t, s, AssetPath(52733423, 20)); a.status != http.StatusForbidden {
+		t.Errorf("a download past the rate limit = %d, want 403", a.status)
+	}
+}
+
+// download sends a GET for a release file's API address as relup does,
+// following the redirect to the asset server.
+func download(t *testing.T, s *Server, path string) answer {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "application/octet-stream")
+	resp, err := s.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("GET %s: reading: %v", path, err)
+	}
+	return answer{resp.StatusCode, resp.Header, body}
+}
+
+// TestAssetByID checks a release file's API address as GitHub answers it
+// (checked live, 2026-12-16): only under its own repository, a file gone
+// or uploaded again (a new ID) is 404, and without the octet-stream Accept
+// the answer is the file's details.
+func TestAssetByID(t *testing.T) {
+	s := NewServer(t)
+	s.AddRepo(keepass())
+	s.AddRepo(Repo{ID: 9, Owner: "other", Name: "repo"})
+	for _, path := range []string{AssetPath(9, 20), AssetPath(52733423, 99)} {
+		if a := download(t, s, path); a.status != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path, a.status)
+		}
+	}
+	a := get(t, s, AssetPath(52733423, 20))
+	got := decode[struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}](t, a)
+	if a.status != http.StatusOK || got.ID != 20 || got.Name != "KeePassXC-2.8.0-x86_64.AppImage" {
+		t.Errorf("GET %s as JSON = %d %+v, want the file's details", AssetPath(52733423, 20), a.status, got)
 	}
 }
 
@@ -404,11 +438,11 @@ func TestStalledDownload(t *testing.T) {
 	s.StallDownloads(3)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	url := s.DownloadURL(repo, repo.Releases[1], repo.Releases[1].Assets[0])
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL+AssetPath(repo.ID, repo.Releases[1].Assets[0].ID), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("Accept", "application/octet-stream")
 	resp, err := s.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -436,31 +470,5 @@ func TestStalledDownload(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the read didn't end when the client gave up")
-	}
-}
-
-// TestDownloadSameAssetID checks that a download serves the file asked for
-// even when another release has a file with the same ID.
-func TestDownloadSameAssetID(t *testing.T) {
-	s := NewServer(t)
-	repo := Repo{ID: 1, Owner: "o", Name: "r", Releases: []Release{
-		{ID: 2, TagName: "v2", Assets: []Asset{{ID: 1, Name: "app", Data: []byte("new")}}},
-		{ID: 1, TagName: "v1", Assets: []Asset{{ID: 1, Name: "app", Data: []byte("old")}}},
-	}}
-	s.AddRepo(repo)
-	for _, rel := range repo.Releases {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.DownloadURL(repo, rel, rel.Assets[0]), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, err := s.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if want := string(rel.Assets[0].Data); string(body) != want {
-			t.Errorf("downloading %s's file = %q, want %q", rel.TagName, body, want)
-		}
 	}
 }

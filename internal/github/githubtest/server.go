@@ -1,5 +1,6 @@
 // Package githubtest is a fake GitHub for tests (GO-PLAN.md §7): an HTTPS
-// server with the parts of the REST API relup uses, release downloads, and
+// server with the parts of the REST API relup uses, release downloads by
+// ID through the API, and
 // GitHub's behaviour around them: conditional requests, rate limits, a
 // rejected token, and faults (slow, failing, dropped and stalled answers).
 //
@@ -59,6 +60,8 @@ type Release struct {
 
 // An Asset is a file attached to a Release.
 type Asset struct {
+	// ID is unique across the server, as on GitHub: files are downloaded
+	// by it.
 	ID          int64
 	Name        string
 	ContentType string // "application/octet-stream" if empty
@@ -79,7 +82,7 @@ const SignatureMarker = "secret-signature-marker"
 
 // A Request is one request the server received.
 type Request struct {
-	Server              string // "api", "web" or "assets"
+	Server              string // "api" or "assets"
 	Method, Path, Query string
 	Accept              string
 	Authorization       string // the header as sent; "" if none
@@ -90,12 +93,12 @@ type Request struct {
 // A Server is a running fake GitHub. Its methods may be called while
 // requests are served.
 type Server struct {
-	// URL is the API's address (api.github.com). WebURL is where release
-	// files are downloaded from (github.com): it answers with a redirect to
-	// AssetsURL (release-assets.githubusercontent.com), which sends the
-	// bytes. Three servers, so tests can tell where a request went.
-	URL, WebURL, AssetsURL   string
-	apiSrv, webSrv, assetSrv *httptest.Server
+	// URL is the API's address (api.github.com). A release file's API
+	// address, with Accept: application/octet-stream, answers with a
+	// redirect to AssetsURL (release-assets.githubusercontent.com), which
+	// sends the bytes. Two servers, so tests can tell where a request went.
+	URL, AssetsURL   string
+	apiSrv, assetSrv *httptest.Server
 
 	mu       sync.Mutex
 	repos    map[int64]Repo
@@ -138,29 +141,26 @@ func NewServer(t testing.TB) *Server {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /repositories/{id}", s.api(s.repoByID))
 	api.HandleFunc("GET /repositories/{id}/releases", s.api(s.releasesByID))
+	api.HandleFunc("GET /repositories/{id}/releases/assets/{asset}", s.api(s.assetByID))
 	api.HandleFunc("GET /repos/{owner}/{repo}", s.api(s.repoByName))
 	api.HandleFunc("GET /repos/{owner}/{repo}/releases", s.api(s.releasesByName))
 	api.HandleFunc("GET /rate_limit", s.rateLimit)
 	api.HandleFunc("/", notFoundOn("api"))
-	web := http.NewServeMux()
-	web.HandleFunc("GET /{owner}/{repo}/releases/download/{tag}/{name}", s.download)
-	web.HandleFunc("/", notFoundOn("web"))
 	assets := http.NewServeMux()
 	assets.HandleFunc("GET /assets/{repo}/{release}/{id}", s.asset)
 	assets.HandleFunc("/", notFoundOn("assets"))
 
-	s.apiSrv, s.webSrv, s.assetSrv = httptest.NewTLSServer(api), httptest.NewTLSServer(web), httptest.NewTLSServer(assets)
-	s.URL, s.WebURL, s.AssetsURL = s.apiSrv.URL, s.webSrv.URL, s.assetSrv.URL
+	s.apiSrv, s.assetSrv = httptest.NewTLSServer(api), httptest.NewTLSServer(assets)
+	s.URL, s.AssetsURL = s.apiSrv.URL, s.assetSrv.URL
 	t.Cleanup(func() {
 		s.apiSrv.Close()
-		s.webSrv.Close()
 		s.assetSrv.Close()
 	})
 	return s
 }
 
 // Client returns a new HTTP client that trusts the servers' certificate
-// (the three share httptest's); changing it changes no other.
+// (the two share httptest's); changing it changes no other.
 func (s *Server) Client() *http.Client {
 	c := *s.apiSrv.Client()
 	return &c
@@ -181,9 +181,10 @@ func (s *Server) SetToken(token string) {
 }
 
 // SetRateLimit sets the API requests left until reset. Every API request
-// counts, except an unchanged answer (304) with a token: without one it
-// costs a request too (GO-PLAN.md, 3b.1). /rate_limit costs nothing, and
-// neither do downloads.
+// counts, a release file's redirect to the asset server too, except an
+// unchanged answer (304) with a token: without one it costs a request too
+// (GO-PLAN.md, 3b.1). /rate_limit costs nothing, and neither does the asset
+// server.
 func (s *Server) SetRateLimit(remaining int, reset time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -252,9 +253,10 @@ func (s *Server) Requests() []Request {
 	return append([]Request(nil), s.requests...)
 }
 
-// DownloadURL returns where asset of release in repo is downloaded from.
-func (s *Server) DownloadURL(repo Repo, release Release, asset Asset) string {
-	return fmt.Sprintf("%s/%s/%s/releases/download/%s/%s", s.WebURL, repo.Owner, repo.Name, release.TagName, asset.Name)
+// AssetPath returns a release file's address in the API, by the
+// repository's ID and the file's, as relup downloads it.
+func AssetPath(repoID, assetID int64) string {
+	return fmt.Sprintf("/repositories/%d/releases/assets/%d", repoID, assetID)
 }
 
 // message is GitHub's error body.
@@ -542,7 +544,8 @@ func (s *Server) releaseJSON(repo Repo, rel Release) map[string]any {
 			"name":                 a.Name,
 			"size":                 len(a.Data),
 			"content_type":         ct,
-			"browser_download_url": s.DownloadURL(repo, rel, a),
+			"url":                  s.URL + AssetPath(repo.ID, a.ID),
+			"browser_download_url": fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/%s", repo.Owner, repo.Name, rel.TagName, a.Name),
 		}
 		uploaded := a.UploadedAt
 		if uploaded.IsZero() {
@@ -569,30 +572,28 @@ func (s *Server) releaseJSON(repo Repo, rel Release) map[string]any {
 	}
 }
 
-// download answers a release file's address with a redirect to the asset
-// server, as github.com does. Downloads aren't the API: no rate limit, no
-// token needed.
-func (s *Server) download(w http.ResponseWriter, r *http.Request) {
-	s.serve(w, r, "web", func() (int, any) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		for _, repo := range s.repos {
-			if !strings.EqualFold(repo.Owner, r.PathValue("owner")) || !strings.EqualFold(repo.Name, r.PathValue("repo")) {
+// assetByID answers a release file's API address, as GitHub does (checked
+// live, 2026-12-16): only for a file of that repository; with Accept:
+// application/octet-stream, a redirect to the asset server; otherwise the
+// file's details. Each answer counts against the rate limit.
+func (s *Server) assetByID(r *http.Request) (int, any) {
+	repo, ok := s.findByID(r.PathValue("id"))
+	id, err := strconv.ParseInt(r.PathValue("asset"), 10, 64)
+	if !ok || err != nil {
+		return http.StatusNotFound, notFound
+	}
+	for _, rel := range repo.Releases {
+		for _, a := range rel.Assets {
+			if a.ID != id {
 				continue
 			}
-			for _, rel := range repo.Releases {
-				if rel.TagName != r.PathValue("tag") {
-					continue
-				}
-				for _, a := range rel.Assets {
-					if a.Name == r.PathValue("name") {
-						return http.StatusFound, redirect(fmt.Sprintf("%s/assets/%d/%d/%d?X-Amz-Signature=%s", s.AssetsURL, repo.ID, rel.ID, a.ID, SignatureMarker))
-					}
-				}
+			if r.Header.Get("Accept") == "application/octet-stream" {
+				return http.StatusFound, redirect(fmt.Sprintf("%s/assets/%d/%d/%d?X-Amz-Signature=%s", s.AssetsURL, repo.ID, rel.ID, a.ID, SignatureMarker))
 			}
+			return http.StatusOK, map[string]any{"id": a.ID, "name": a.Name, "size": len(a.Data)}
 		}
-		return http.StatusNotFound, notFound
-	})
+	}
+	return http.StatusNotFound, notFound
 }
 
 // asset sends a release file's bytes, found by repository, release and

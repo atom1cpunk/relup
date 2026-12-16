@@ -55,17 +55,21 @@ func freeBytes(st syscall.Statfs_t) uint64 {
 	return st.Bavail * uint64(unit) //nolint:gosec // G115: a size is never negative
 }
 
-// DownloadFile downloads the release file at link into a new file called
-// name in dir (a name relup chose, 15.1: no folders in it), readable only by
-// the user. size is the size GitHub's API declared: there must be room for
-// it before the download starts, and a download that turns out larger or
-// smaller fails (15.5). The link must be on a download host, and so must
-// every redirect. A failed download leaves no file.
-func (c *Client) DownloadFile(ctx context.Context, link string, size int64, dir, name string) (err error) {
+// DownloadFile downloads the release file at path in GitHub's API (by its
+// ID: "/repositories/<id>/releases/assets/<id>") into a new file called
+// name in dir (a name relup chose, 15.1: no folders in it), readable only
+// by the user. size is the size GitHub's API declared: there must be room
+// for it before the download starts, and a download that turns out larger
+// or smaller fails (15.5). The request goes to the API host, with the
+// token, and may redirect only to a download host, which never gets it. A
+// failed download leaves no file. An answer that isn't a success is a
+// *StatusError: what it means (a rate limit, a rejected token) is for the
+// caller.
+func (c *Client) DownloadFile(ctx context.Context, path string, size int64, dir, name string) (err error) {
 	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') {
 		return fmt.Errorf("a download's file name %q isn't a plain name", name)
 	}
-	u, err := c.downloadURL(link, size)
+	u, err := c.downloadURL(path, size)
 	if err != nil {
 		return err
 	}
@@ -78,8 +82,8 @@ func (c *Client) DownloadFile(ctx context.Context, link string, size int64, dir,
 		return &SpaceError{dir, need, free}
 	}
 
-	path := filepath.Join(dir, name)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: a plain name relup chose, in its own temp folder
+	file := filepath.Join(dir, name)
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: a plain name relup chose, in its own temp folder
 	if err != nil {
 		return fmt.Errorf("saving a download: %w", err)
 	}
@@ -88,18 +92,18 @@ func (c *Client) DownloadFile(ctx context.Context, link string, size int64, dir,
 			err = fmt.Errorf("saving a download: %w", cerr)
 		}
 		if err != nil {
-			_ = os.Remove(path)
+			_ = os.Remove(file)
 		}
 	}()
 	return c.download(ctx, u, size, f)
 }
 
-// DownloadSmall downloads a small release file at link, such as a checksum
+// DownloadSmall downloads a small release file at path, such as a checksum
 // list or a signature, into memory, by the same rules as DownloadFile. A
 // declared size over the limit for small files (15.5) fails with
 // ErrTooLarge before anything is downloaded.
-func (c *Client) DownloadSmall(ctx context.Context, link string, size int64) ([]byte, error) {
-	u, err := c.downloadURL(link, size)
+func (c *Client) DownloadSmall(ctx context.Context, path string, size int64) ([]byte, error) {
+	u, err := c.downloadURL(path, size)
 	if err != nil {
 		return nil, err
 	}
@@ -113,30 +117,35 @@ func (c *Client) DownloadSmall(ctx context.Context, link string, size int64) ([]
 	return buf.Bytes(), nil
 }
 
-// downloadURL reads and checks a download link and its declared size.
-func (c *Client) downloadURL(link string, size int64) (*url.URL, error) {
+// downloadURL returns a release file's API path as a link, after checking
+// it and its declared size.
+func (c *Client) downloadURL(path string, size int64) (*url.URL, error) {
 	if size < 0 {
 		return nil, fmt.Errorf("a download's size %d", size)
 	}
-	u, err := url.Parse(link)
-	if err != nil {
-		return nil, errors.New("a download link that can't be read") // the parse error would quote it, query and all
+	if !strings.HasPrefix(path, "/") {
+		return nil, fmt.Errorf("a download's API path must start with /: %q", path)
 	}
-	if err := check(c.downloadRow().start, u); err != nil {
-		return nil, err
+	u, err := url.Parse("https://" + c.hosts.API + path)
+	if err != nil {
+		return nil, fmt.Errorf("a download's API path %q: %v", path, err)
 	}
 	return u, nil
 }
 
-// download writes exactly size bytes from u to w: more or fewer fail.
+// download writes exactly size bytes from the file at u to w: more or
+// fewer fail.
 func (c *Client) download(ctx context.Context, u *url.URL, size int64, w io.Writer) error {
-	resp, err := c.get(ctx, c.downloadRow(), u, nil)
+	h := http.Header{}
+	h.Set("Accept", "application/octet-stream") // the file, not its details
+	h.Set("X-GitHub-Api-Version", apiVersion)
+	resp, err := c.get(ctx, c.downloadRow(), u, h)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return &StatusError{redact(resp.Request.URL), resp.StatusCode}
+		return &StatusError{URL: redact(resp.Request.URL), Status: resp.StatusCode, Header: resp.Header}
 	}
 	if resp.ContentLength > size {
 		return fmt.Errorf("downloading %s: %d bytes, %d declared: %w", redact(u), resp.ContentLength, size, ErrTooLarge)

@@ -30,8 +30,8 @@ func host(t *testing.T, addr string) string {
 	return u.Host
 }
 
-// newFake returns a fake GitHub with one release of one file, and a Client
-// pointed at it with a token.
+// newFake returns a fake GitHub with one release of one file, a Client
+// pointed at it with a token, and the file's API path.
 func newFake(t *testing.T, opts ...func(*Options)) (*githubtest.Server, *Client, string) {
 	t.Helper()
 	s := githubtest.NewServer(t)
@@ -44,7 +44,7 @@ func newFake(t *testing.T, opts ...func(*Options)) (*githubtest.Server, *Client,
 	o := Options{
 		Hosts: Hosts{
 			API:       host(t, s.URL),
-			Downloads: []string{host(t, s.WebURL), host(t, s.AssetsURL)},
+			Downloads: []string{host(t, s.AssetsURL)},
 			KeyServer: host(t, s.AssetsURL),
 		},
 		Token:     testToken,
@@ -54,7 +54,7 @@ func newFake(t *testing.T, opts ...func(*Options)) (*githubtest.Server, *Client,
 	for _, f := range opts {
 		f(&o)
 	}
-	return s, New(o), s.DownloadURL(repo, repo.Releases[0], repo.Releases[0].Assets[0])
+	return s, New(o), githubtest.AssetPath(1, 100)
 }
 
 func TestAPI(t *testing.T) {
@@ -109,29 +109,43 @@ func TestAPITooLarge(t *testing.T) {
 	}
 }
 
+// TestDownloadFile downloads a file by its ID through the API: the token
+// goes to the API and never to the asset host, and the Accept header asks
+// for the file, not its details.
 func TestDownloadFile(t *testing.T) {
-	s, c, link := newFake(t)
+	s, c, path := newFake(t)
 	dir := t.TempDir()
-	if err := c.DownloadFile(t.Context(), link, 10, dir, "download.AppImage"); err != nil {
+	if err := c.DownloadFile(t.Context(), path, 10, dir, "download.AppImage"); err != nil {
 		t.Fatalf("DownloadFile() returned error %v", err)
 	}
-	path := filepath.Join(dir, "download.AppImage")
-	got, err := os.ReadFile(path)
+	file := filepath.Join(dir, "download.AppImage")
+	got, err := os.ReadFile(file)
 	if err != nil || string(got) != "0123456789" {
 		t.Errorf("the download holds %q, %v; want the file", got, err)
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("the download's mode = %v, %v; want 0600", info.Mode().Perm(), err)
 	}
-	// The token went to neither download host.
-	for _, r := range s.Requests() {
-		if r.Authorization != "" {
-			t.Errorf("a request to the %s server carried %q", r.Server, r.Authorization)
-		}
-	}
+	checkDownloadRequests(t, s.Requests())
 	// An existing file is never overwritten.
-	if err := c.DownloadFile(t.Context(), link, 10, dir, "download.AppImage"); err == nil {
+	if err := c.DownloadFile(t.Context(), path, 10, dir, "download.AppImage"); err == nil {
 		t.Error("DownloadFile() over an existing file succeeded")
+	}
+}
+
+// checkDownloadRequests checks a download's two requests: the API's,
+// with the token and the octet-stream Accept, then the asset host's,
+// without the token.
+func checkDownloadRequests(t *testing.T, reqs []githubtest.Request) {
+	t.Helper()
+	if len(reqs) != 2 {
+		t.Fatalf("the download's requests = %+v, want two", reqs)
+	}
+	if r := reqs[0]; r.Server != "api" || r.Authorization != "Bearer "+testToken || r.Accept != "application/octet-stream" || r.Status != http.StatusFound {
+		t.Errorf("the download's first request = %+v; want a 302 from the API, asked with the token for the file itself", r)
+	}
+	if r := reqs[1]; r.Server != "assets" || r.Authorization != "" {
+		t.Errorf("the download's second request = %+v; want the asset host, without the token", r)
 	}
 }
 
@@ -142,7 +156,7 @@ func TestDownloadFileFails(t *testing.T) {
 		name    string
 		setup   func(s *githubtest.Server)
 		opts    func(*Options)
-		link    func(s *githubtest.Server, link string) string
+		path    string
 		size    int64
 		fileOut string
 		wantErr func(error) bool
@@ -170,38 +184,31 @@ func TestDownloadFileFails(t *testing.T) {
 			wantErr: func(err error) bool { return errors.Is(err, ErrStalled) },
 		},
 		{
-			name: "not found",
-			size: 10,
-			link: func(s *githubtest.Server, link string) string {
-				return strings.Replace(link, "app.AppImage", "nosuch", 1)
-			},
+			name:    "not found",
+			size:    10,
+			path:    githubtest.AssetPath(1, 999),
 			wantErr: func(err error) bool { var e *StatusError; return errors.As(err, &e) && e.Status == 404 },
+		},
+		{
+			name:  "the rate limit, with GitHub's headers",
+			size:  10,
+			setup: func(s *githubtest.Server) { s.SetRateLimit(0, time.Unix(1800000000, 0)) },
+			wantErr: func(err error) bool {
+				var e *StatusError
+				return errors.As(err, &e) && e.Status == 403 && e.Header.Get("X-RateLimit-Remaining") == "0"
+			},
 		},
 		{
 			name:    "a redirect to a host outside the row",
 			size:    10,
-			opts:    func(o *Options) { o.Hosts.Downloads = o.Hosts.Downloads[:1] }, // only the web host
+			opts:    func(o *Options) { o.Hosts.Downloads = nil },
 			wantErr: func(err error) bool { var e *RefusedError; return errors.As(err, &e) },
 		},
 		{
-			name:    "plain HTTP",
+			name:    "a path that isn't one",
 			size:    10,
-			link:    func(_ *githubtest.Server, link string) string { return strings.Replace(link, "https://", "http://", 1) },
-			wantErr: func(err error) bool { var e *RefusedError; return errors.As(err, &e) },
-		},
-		{
-			name:    "a link on the API host",
-			size:    10,
-			link:    func(s *githubtest.Server, link string) string { return strings.Replace(link, s.WebURL, s.URL, 1) },
-			wantErr: func(err error) bool { var e *RefusedError; return errors.As(err, &e) },
-		},
-		{
-			name: "a link with a user name",
-			size: 10,
-			link: func(_ *githubtest.Server, link string) string {
-				return strings.Replace(link, "https://", "https://user:pw@", 1)
-			},
-			wantErr: func(err error) bool { var e *RefusedError; return errors.As(err, &e) },
+			path:    "@evil.example/x",
+			wantErr: func(err error) bool { return err != nil },
 		},
 		{
 			name:    "a dropped connection",
@@ -222,19 +229,19 @@ func TestDownloadFileFails(t *testing.T) {
 			if tt.opts != nil {
 				opts = append(opts, tt.opts)
 			}
-			s, c, link := newFake(t, opts...)
+			s, c, path := newFake(t, opts...)
 			if tt.setup != nil {
 				tt.setup(s)
 			}
-			if tt.link != nil {
-				link = tt.link(s, link)
+			if tt.path != "" {
+				path = tt.path
 			}
 			name := "download"
 			if tt.fileOut != "" {
 				name = tt.fileOut
 			}
 			dir := t.TempDir()
-			err := c.DownloadFile(t.Context(), link, tt.size, dir, name)
+			err := c.DownloadFile(t.Context(), path, tt.size, dir, name)
 			if !tt.wantErr(err) {
 				t.Fatalf("DownloadFile() = %v, not the error wanted", err)
 			}
@@ -252,30 +259,25 @@ func TestDownloadFileFails(t *testing.T) {
 // signatures: the same rules as DownloadFile (the declared size, the
 // download hosts), and its own size limit, applied before any request.
 func TestDownloadSmall(t *testing.T) {
-	s, c, link := newFake(t)
-	got, err := c.DownloadSmall(t.Context(), link, 10)
+	s, c, path := newFake(t)
+	got, err := c.DownloadSmall(t.Context(), path, 10)
 	if err != nil || string(got) != "0123456789" {
 		t.Fatalf("DownloadSmall() = %q, %v; want the file", got, err)
 	}
-	for _, r := range s.Requests() {
-		if r.Authorization != "" {
-			t.Errorf("a request to the %s server carried %q", r.Server, r.Authorization)
-		}
-	}
+	checkDownloadRequests(t, s.Requests())
 
 	tests := []struct {
 		name    string
-		link    string
+		path    string
 		size    int64
 		limit   int64
 		wantErr func(error) bool
 	}{
-		{"larger than declared", link, 5, 0, func(err error) bool { return errors.Is(err, ErrTooLarge) }},
-		{"smaller than declared", link, 20, 0, func(err error) bool { return errors.Is(err, errShort) }},
-		{"over the limit", link, 10, 9, func(err error) bool { return errors.Is(err, ErrTooLarge) }},
-		{"on the API host", strings.Replace(link, s.WebURL, s.URL, 1), 10, 0, func(err error) bool { var e *RefusedError; return errors.As(err, &e) }},
-		{"plain HTTP", strings.Replace(link, "https://", "http://", 1), 10, 0, func(err error) bool { var e *RefusedError; return errors.As(err, &e) }},
-		{"a negative size", link, -1, 0, func(err error) bool { return err != nil }},
+		{"larger than declared", path, 5, 0, func(err error) bool { return errors.Is(err, ErrTooLarge) }},
+		{"smaller than declared", path, 20, 0, func(err error) bool { return errors.Is(err, errShort) }},
+		{"over the limit", path, 10, 9, func(err error) bool { return errors.Is(err, ErrTooLarge) }},
+		{"not found", githubtest.AssetPath(1, 999), 10, 0, func(err error) bool { var e *StatusError; return errors.As(err, &e) && e.Status == 404 }},
+		{"a negative size", path, -1, 0, func(err error) bool { return err != nil }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -284,7 +286,7 @@ func TestDownloadSmall(t *testing.T) {
 				c.maxSmallSize = tt.limit
 			}
 			before := len(s.Requests())
-			got, err := c.DownloadSmall(t.Context(), tt.link, tt.size)
+			got, err := c.DownloadSmall(t.Context(), tt.path, tt.size)
 			if !tt.wantErr(err) || got != nil {
 				t.Fatalf("DownloadSmall() = %q, %v; not the error wanted", got, err)
 			}
@@ -324,13 +326,17 @@ func TestStopped(t *testing.T) {
 		}
 	})
 	t.Run("reading a download", func(t *testing.T) {
-		s, c, link := newFake(t)
+		s, c, path := newFake(t)
 		s.StallDownloads(3)
 		ctx, cancel := context.WithCancelCause(t.Context())
 		time.AfterFunc(200*time.Millisecond, func() { cancel(stop) })
-		err := c.DownloadFile(ctx, link, 10, t.TempDir(), "download")
+		err := c.DownloadFile(ctx, path, 10, t.TempDir(), "download")
 		if !errors.Is(err, stop) || !errors.Is(err, context.Canceled) || errors.Is(err, ErrStalled) {
 			t.Errorf("DownloadFile() stopped = %v, want the stop's cause and context.Canceled", err)
+		}
+		// The message names the link once (review of S3.1).
+		if n := strings.Count(err.Error(), "/releases/assets/100"); n != 1 {
+			t.Errorf("DownloadFile() stopped = %q, names the link %d times, want once", err, n)
 		}
 	})
 }
