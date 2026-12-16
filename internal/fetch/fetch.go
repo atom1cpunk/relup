@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -71,7 +72,8 @@ type Options struct {
 // A Client makes relup's requests.
 type Client struct {
 	hosts      Hosts
-	transport  http.RoundTripper
+	base       http.RoundTripper
+	token      string
 	userAgent  string
 	idle       time.Duration
 	maxAPISize int64
@@ -99,7 +101,8 @@ func New(o Options) *Client {
 	}
 	return &Client{
 		hosts:      o.Hosts,
-		transport:  &tokenTransport{base: base, apiHost: o.Hosts.API, token: o.Token},
+		base:       base,
+		token:      o.Token,
 		userAgent:  o.UserAgent,
 		idle:       idle,
 		maxAPISize: maxAPISize,
@@ -110,7 +113,10 @@ func New(o Options) *Client {
 // tokenTransport attaches the token at the lowest level that sends
 // requests, to every request (redirects included) that goes to exactly
 // https://<API host>, and removes any Authorization header from every other:
-// Go's client would otherwise copy it onto redirects (15.9).
+// Go's client would otherwise copy it onto redirects (15.9). It is given
+// the token only for API calls, so no other kind of request (a key link
+// redirected to the API host) ever carries it. It also removes the Referer
+// Go's client sets on redirects: the previous link, query and all.
 type tokenTransport struct {
 	base    http.RoundTripper
 	apiHost string
@@ -120,6 +126,7 @@ type tokenTransport struct {
 func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Del("Authorization")
+	req.Header.Del("Referer")
 	if t.token != "" && req.URL.Scheme == "https" && req.URL.Host == t.apiHost {
 		req.Header.Set("Authorization", "Bearer "+t.token)
 	}
@@ -151,15 +158,16 @@ var ErrStalled = errors.New("no data received for too long")
 // ErrTooLarge reports an answer larger than its limit or declared size.
 var ErrTooLarge = errors.New("larger than allowed")
 
-// A row is one kind of request: the hosts it may start at, and the hosts
-// its redirects may lead to.
+// A row is one kind of request: the hosts it may start at, the hosts its
+// redirects may lead to, and whether it may carry the token.
 type row struct {
 	start, redirect func(host string) bool
+	token           bool
 }
 
 func (c *Client) apiRow() row {
 	api := func(h string) bool { return h == c.hosts.API }
-	return row{start: api, redirect: api}
+	return row{start: api, redirect: api, token: true}
 }
 
 func (c *Client) downloadRow() row {
@@ -189,14 +197,18 @@ func (c *Client) get(ctx context.Context, r row, u *url.URL, header http.Header)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		cancel(nil)
-		return nil, fmt.Errorf("requesting %s: %v", redact(u), err)
+		return nil, fmt.Errorf("requesting %s: %v", redact(u), redactText(err.Error()))
 	}
 	addHeaders(req.Header, header)
 	if c.userAgent != "" {
 		req.Header.Set("User-Agent", c.userAgent)
 	}
+	tr := &tokenTransport{base: c.base, apiHost: c.hosts.API}
+	if r.token {
+		tr.token = c.token
+	}
 	client := &http.Client{
-		Transport: c.transport,
+		Transport: tr,
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return &RefusedError{redact(next.URL), "too many redirects"}
@@ -206,12 +218,26 @@ func (c *Client) get(ctx context.Context, r row, u *url.URL, header http.Header)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		cancel(nil)
+		defer cancel(nil)
+		if ctx.Err() != nil {
+			return nil, stopped(ctx, redact(u))
+		}
 		return nil, clean(err)
 	}
 	timer := time.AfterFunc(c.idle, func() { cancel(ErrStalled) })
-	resp.Body = &idleBody{body: resp.Body, ctx: ctx, timer: timer, idle: c.idle, cancel: cancel}
+	resp.Body = &idleBody{body: resp.Body, ctx: ctx, link: redact(u), timer: timer, idle: c.idle, cancel: cancel}
 	return resp, nil
+}
+
+// stopped returns the error for a request its context ended: it wraps the
+// context's error and its cause (relup's stop signal, S1.3), so callers can
+// tell a stop from a network failure.
+func stopped(ctx context.Context, link string) error {
+	cause := context.Cause(ctx)
+	if cause == nil || cause == ctx.Err() { //nolint:errorlint // the same error, not a wrapped one
+		return fmt.Errorf("requesting %s: %w", link, ctx.Err())
+	}
+	return fmt.Errorf("requesting %s: %w (%w)", link, cause, ctx.Err())
 }
 
 // check refuses u unless it is HTTPS, without a user name, on a host
@@ -241,6 +267,7 @@ func addHeaders(dst, src http.Header) {
 type idleBody struct {
 	body   io.ReadCloser
 	ctx    context.Context
+	link   string // redacted
 	timer  *time.Timer
 	idle   time.Duration
 	cancel context.CancelCauseFunc
@@ -252,8 +279,11 @@ func (b *idleBody) Read(p []byte) (int, error) {
 		b.timer.Reset(b.idle)
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
-		if cause := context.Cause(b.ctx); errors.Is(cause, ErrStalled) {
+		if errors.Is(context.Cause(b.ctx), ErrStalled) {
 			return n, ErrStalled
+		}
+		if b.ctx.Err() != nil {
+			return n, stopped(b.ctx, b.link)
 		}
 		return n, clean(err)
 	}
@@ -288,12 +318,24 @@ func clean(err error) error {
 	if errors.As(inner, &refused) {
 		return refused
 	}
-	if errors.Is(inner, context.Canceled) || errors.Is(inner, context.DeadlineExceeded) {
-		return fmt.Errorf("%s %s: %w", ue.Op, shown, inner)
-	}
-	// The inner error may quote the link too (a TLS or DNS error doesn't,
-	// but be sure): shown as text without it.
-	return fmt.Errorf("%s %s: %v", ue.Op, shown, strings.ReplaceAll(inner.Error(), ue.URL, shown))
+	// The inner error may quote links (Go's error for a bad Location
+	// header does): shown as text, every link in it redacted.
+	return fmt.Errorf("%s %s: %v", ue.Op, shown, redactText(inner.Error()))
+}
+
+// linkPattern finds links in an error's text.
+var linkPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]*`)
+
+// redactText returns s with every link in it redacted; one that can't be
+// read is replaced whole.
+func redactText(s string) string {
+	return linkPattern.ReplaceAllStringFunc(s, func(link string) string {
+		u, err := url.Parse(link)
+		if err != nil {
+			return "a link"
+		}
+		return redact(u)
+	})
 }
 
 // An APIResponse is an answer from GitHub's API, read whole.
@@ -347,7 +389,7 @@ func (c *Client) KeyServer(ctx context.Context, path string) ([]byte, error) {
 func (c *Client) KeyLink(ctx context.Context, link string) ([]byte, error) {
 	u, err := url.Parse(link)
 	if err != nil {
-		return nil, fmt.Errorf("a key link: %v", err)
+		return nil, errors.New("a key link that can't be read") // the parse error would quote it, query and all
 	}
 	return c.key(ctx, keyLinkRow(), u)
 }

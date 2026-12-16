@@ -140,7 +140,7 @@ func NewServer(t testing.TB) *Server {
 	web.HandleFunc("GET /{owner}/{repo}/releases/download/{tag}/{name}", s.download)
 	web.HandleFunc("/", notFoundOn("web"))
 	assets := http.NewServeMux()
-	assets.HandleFunc("GET /assets/{id}", s.asset)
+	assets.HandleFunc("GET /assets/{repo}/{release}/{id}", s.asset)
 	assets.HandleFunc("/", notFoundOn("assets"))
 
 	s.apiSrv, s.webSrv, s.assetSrv = httptest.NewTLSServer(api), httptest.NewTLSServer(web), httptest.NewTLSServer(assets)
@@ -556,7 +556,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 				}
 				for _, a := range rel.Assets {
 					if a.Name == r.PathValue("name") {
-						return http.StatusFound, redirect(fmt.Sprintf("%s/assets/%d?X-Amz-Signature=%s", s.AssetsURL, a.ID, SignatureMarker))
+						return http.StatusFound, redirect(fmt.Sprintf("%s/assets/%d/%d/%d?X-Amz-Signature=%s", s.AssetsURL, repo.ID, rel.ID, a.ID, SignatureMarker))
 					}
 				}
 			}
@@ -565,16 +565,30 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// asset sends a release file's bytes.
+// asset sends a release file's bytes, found by repository, release and
+// file, so two files with the same ID in different releases never mix.
 func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
 	s.serve(w, r, "assets", func() (int, any) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		var ids [3]int64
+		for i, key := range []string{"repo", "release", "id"} {
+			n, err := strconv.ParseInt(r.PathValue(key), 10, 64)
+			if err != nil {
+				return http.StatusNotFound, notFound
+			}
+			ids[i] = n
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for _, repo := range s.repos {
+			if repo.ID != ids[0] {
+				continue
+			}
 			for _, rel := range repo.Releases {
+				if rel.ID != ids[1] {
+					continue
+				}
 				for _, a := range rel.Assets {
-					if err == nil && a.ID == id {
+					if a.ID == ids[2] {
 						return http.StatusOK, rawBody{a.Data, s.faults.stallAt, r.Context()}
 					}
 				}

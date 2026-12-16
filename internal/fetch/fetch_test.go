@@ -250,42 +250,58 @@ func TestDownloadFileFails(t *testing.T) {
 // never uses a proxy for the fake's loopback address.
 func TestNoProxy(t *testing.T) {
 	_, c, _ := newFake(t)
-	base := c.transport.(*tokenTransport).base.(*http.Transport)
+	base := c.base.(*http.Transport)
 	if base.Proxy != nil {
 		t.Error("the transport has a proxy function, want none")
 	}
 }
 
+// TestStopped checks that a stop reaches the caller as one: its cause
+// (relup's stop signal) and context.Canceled, never a network failure.
 func TestStopped(t *testing.T) {
-	s, c, _ := newFake(t)
-	s.SetDelay(time.Minute)
-	ctx, cancel := context.WithCancel(t.Context())
-	time.AfterFunc(50*time.Millisecond, cancel)
-	if _, err := c.API(ctx, "/repositories/1", nil); !errors.Is(err, context.Canceled) {
-		t.Errorf("API() stopped by its context = %v, want context.Canceled", err)
-	}
+	stop := errors.New("stopped by interrupt")
+	t.Run("waiting for the answer", func(t *testing.T) {
+		s, c, _ := newFake(t)
+		s.SetDelay(time.Minute)
+		ctx, cancel := context.WithCancelCause(t.Context())
+		time.AfterFunc(50*time.Millisecond, func() { cancel(stop) })
+		_, err := c.API(ctx, "/repositories/1", nil)
+		if !errors.Is(err, stop) || !errors.Is(err, context.Canceled) {
+			t.Errorf("API() stopped = %v, want the stop's cause and context.Canceled", err)
+		}
+	})
+	t.Run("reading a download", func(t *testing.T) {
+		s, c, link := newFake(t)
+		s.StallDownloads(3)
+		ctx, cancel := context.WithCancelCause(t.Context())
+		time.AfterFunc(200*time.Millisecond, func() { cancel(stop) })
+		err := c.DownloadFile(ctx, link, 10, t.TempDir(), "download")
+		if !errors.Is(err, stop) || !errors.Is(err, context.Canceled) || errors.Is(err, ErrStalled) {
+			t.Errorf("DownloadFile() stopped = %v, want the stop's cause and context.Canceled", err)
+		}
+	})
 }
 
 func TestKeys(t *testing.T) {
 	s, c, _ := newFake(t)
 	// The fake's asset server stands in for the keyserver and a key link.
-	key, err := c.KeyServer(t.Context(), "/assets/100")
+	key, err := c.KeyServer(t.Context(), "/assets/1/10/100")
 	if err != nil || string(key) != "0123456789" {
 		t.Errorf("KeyServer() = %q, %v; want the file", key, err)
 	}
-	if key, err := c.KeyLink(t.Context(), s.AssetsURL+"/assets/100"); err != nil || string(key) != "0123456789" {
+	if key, err := c.KeyLink(t.Context(), s.AssetsURL+"/assets/1/10/100"); err != nil || string(key) != "0123456789" {
 		t.Errorf("KeyLink() = %q, %v; want the file", key, err)
 	}
 	var refused *RefusedError
-	if _, err := c.KeyLink(t.Context(), strings.Replace(s.AssetsURL, "https", "http", 1)+"/assets/100"); !errors.As(err, &refused) {
+	if _, err := c.KeyLink(t.Context(), strings.Replace(s.AssetsURL, "https", "http", 1)+"/assets/1/10/100"); !errors.As(err, &refused) {
 		t.Errorf("KeyLink() over plain HTTP = %v, want refused", err)
 	}
 	var status *StatusError
-	if _, err := c.KeyServer(t.Context(), "/assets/999"); !errors.As(err, &status) || status.Status != 404 {
+	if _, err := c.KeyServer(t.Context(), "/assets/1/10/999"); !errors.As(err, &status) || status.Status != 404 {
 		t.Errorf("KeyServer() of a missing key = %v, want a 404 StatusError", err)
 	}
 	c.maxKeySize = 5
-	if _, err := c.KeyServer(t.Context(), "/assets/100"); !errors.Is(err, ErrTooLarge) {
+	if _, err := c.KeyServer(t.Context(), "/assets/1/10/100"); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("KeyServer() over the limit = %v, want ErrTooLarge", err)
 	}
 	for _, r := range s.Requests() {
@@ -313,6 +329,60 @@ func TestKeyLinkRedirectToHTTP(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), githubtest.SignatureMarker) {
 		t.Errorf("the error %q shows the redirect's query", err)
+	}
+}
+
+// TestKeyLinkRedirects checks what a key link's redirects carry: no
+// Referer with the previous link, and no token even on the API host.
+func TestKeyLinkRedirects(t *testing.T) {
+	s, c, _ := newFake(t)
+	var referers []string
+	target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		referers = append(referers, r.Header.Get("Referer"))
+		_, _ = w.Write([]byte("key"))
+	}))
+	target.StartTLS()
+	defer target.Close()
+	redirector := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		to := target.URL + "/key"
+		if r.URL.Path == "/to-api" {
+			to = s.URL + "/repositories/1"
+		}
+		http.Redirect(w, r, to, http.StatusFound)
+	}))
+	redirector.StartTLS()
+	defer redirector.Close()
+
+	if _, err := c.KeyLink(t.Context(), redirector.URL+"/key?token="+githubtest.SignatureMarker); err != nil {
+		t.Fatalf("KeyLink() through a redirect = %v", err)
+	}
+	if len(referers) != 1 || referers[0] != "" {
+		t.Errorf("the redirect carried Referer %q, want none", referers)
+	}
+	if _, err := c.KeyLink(t.Context(), redirector.URL+"/to-api"); err != nil {
+		t.Fatalf("KeyLink() redirected to the API host = %v", err)
+	}
+	reqs := s.Requests()
+	if last := reqs[len(reqs)-1]; last.Server != "api" || last.Authorization != "" {
+		t.Errorf("a key link redirected to the API host sent %+v, want no token", last)
+	}
+}
+
+// TestErrorsHideQueries checks the errors that quote links.
+func TestErrorsHideQueries(t *testing.T) {
+	_, c, _ := newFake(t)
+	if _, err := c.KeyLink(t.Context(), "https://h.example/%zz?token="+githubtest.SignatureMarker); err == nil || strings.Contains(err.Error(), githubtest.SignatureMarker) {
+		t.Errorf("KeyLink() of a bad link = %v, want an error without its query", err)
+	}
+	bad := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "https://other.example/%zz?sig="+githubtest.SignatureMarker)
+		w.WriteHeader(http.StatusFound)
+	}))
+	bad.StartTLS()
+	defer bad.Close()
+	_, err := c.KeyLink(t.Context(), bad.URL+"/key")
+	if err == nil || strings.Contains(err.Error(), githubtest.SignatureMarker) {
+		t.Errorf("KeyLink() redirected to a bad Location = %v, want an error without its query", err)
 	}
 }
 

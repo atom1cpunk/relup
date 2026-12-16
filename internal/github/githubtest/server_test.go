@@ -398,3 +398,29 @@ func TestStalledDownload(t *testing.T) {
 		t.Fatal("the read didn't end when the client gave up")
 	}
 }
+
+// TestDownloadSameAssetID checks that a download serves the file asked for
+// even when another release has a file with the same ID.
+func TestDownloadSameAssetID(t *testing.T) {
+	s := NewServer(t)
+	repo := Repo{ID: 1, Owner: "o", Name: "r", Releases: []Release{
+		{ID: 2, TagName: "v2", Assets: []Asset{{ID: 1, Name: "app", Data: []byte("new")}}},
+		{ID: 1, TagName: "v1", Assets: []Asset{{ID: 1, Name: "app", Data: []byte("old")}}},
+	}}
+	s.AddRepo(repo)
+	for _, rel := range repo.Releases {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.DownloadURL(repo, rel, rel.Assets[0]), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := s.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if want := string(rel.Assets[0].Data); string(body) != want {
+			t.Errorf("downloading %s's file = %q, want %q", rel.TagName, body, want)
+		}
+	}
+}
