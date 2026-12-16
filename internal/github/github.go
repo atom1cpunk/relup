@@ -40,7 +40,9 @@ type Release struct {
 	Body       string
 	Prerelease bool
 	Immutable  bool
-	Published  time.Time
+	// Published is when the release was published; zero if GitHub didn't
+	// say, which the date rules (6b.6) treat as unknown.
+	Published time.Time
 	// Owner and Repo are the repository's current names, read from the
 	// release's address (4a); empty if it couldn't be read.
 	Owner, Repo string
@@ -55,7 +57,8 @@ type Asset struct {
 	Digest string // "sha256:…"; empty for files uploaded before GitHub kept digests
 	URL    string // where it downloads from
 	// Uploaded is when the file was uploaded, often after the release
-	// was published (GO-PLAN.md, 6b.6).
+	// was published (GO-PLAN.md, 6b.6); never zero: a file GitHub gives
+	// no upload time for is left out of its release.
 	Uploaded time.Time
 }
 
@@ -371,6 +374,11 @@ func parseReleases(body []byte) (releases []Release, n int, err error) {
 		}
 		rel.Owner, rel.Repo, _ = OwnerFromURL(r.HTMLURL)
 		for _, a := range r.Assets {
+			if a.CreatedAt.IsZero() {
+				// No upload time: the date rules (6b.6) can't judge the
+				// file, so it's left out, as if not uploaded.
+				continue
+			}
 			rel.Assets = append(rel.Assets, Asset{ID: a.ID, Name: a.Name, Size: a.Size, Digest: a.Digest, URL: a.URL, Uploaded: a.CreatedAt})
 		}
 		releases = append(releases, rel)
