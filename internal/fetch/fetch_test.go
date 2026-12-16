@@ -2,13 +2,16 @@ package fetch
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -424,15 +427,76 @@ func TestErrorsHideQueries(t *testing.T) {
 	if _, err := c.KeyLink(t.Context(), "https://h.example/%zz?token="+githubtest.SignatureMarker); err == nil || strings.Contains(err.Error(), githubtest.SignatureMarker) {
 		t.Errorf("KeyLink() of a bad link = %v, want an error without its query", err)
 	}
-	bad := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Location", "https://other.example/%zz?sig="+githubtest.SignatureMarker)
-		w.WriteHeader(http.StatusFound)
-	}))
-	bad.StartTLS()
-	defer bad.Close()
-	_, err := c.KeyLink(t.Context(), bad.URL+"/key")
-	if err == nil || strings.Contains(err.Error(), githubtest.SignatureMarker) {
-		t.Errorf("KeyLink() redirected to a bad Location = %v, want an error without its query", err)
+	// Locations Go can't read, which it quotes as they came: absolute,
+	// relative, from "//", or with a space (review of S2.3).
+	for _, loc := range []string{
+		"https://other.example/%zz?sig=" + githubtest.SignatureMarker,
+		"/x%zz?sig=" + githubtest.SignatureMarker,
+		"//user:" + githubtest.SignatureMarker + "@h.example/%zz?sig=1",
+		"https://other.example/p%zz?a=1 sig=" + githubtest.SignatureMarker,
+	} {
+		bad := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", loc)
+			w.WriteHeader(http.StatusFound)
+		}))
+		bad.StartTLS()
+		_, err := c.KeyLink(t.Context(), bad.URL+"/key")
+		bad.Close()
+		if err == nil || strings.Contains(err.Error(), githubtest.SignatureMarker) {
+			t.Errorf("KeyLink() redirected to %q = %v, want an error without the link's query or user", loc, err)
+		}
+	}
+}
+
+// TestNetErrorCause checks that a network failure keeps its cause behind
+// the redacted text, so callers can tell being offline from a server that
+// doesn't answer properly (review of S2.3).
+func TestNetErrorCause(t *testing.T) {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	c := New(Options{}) // the system's certificates: the test server's isn't among them
+	_, err := c.KeyLink(t.Context(), srv.URL+"/key?token="+githubtest.SignatureMarker)
+	var cert *tls.CertificateVerificationError
+	var ne *NetError
+	if !errors.As(err, &cert) || !errors.As(err, &ne) || strings.Contains(err.Error(), githubtest.SignatureMarker) {
+		t.Errorf("KeyLink(an unknown certificate) = %v (%T), want a NetError with the certificate error behind it", err, err)
+	}
+
+	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	_, err = c.KeyLink(t.Context(), "https://"+addr+"/key")
+	var op *net.OpError
+	if !errors.As(err, &op) || op.Op != "dial" {
+		t.Errorf("KeyLink(nothing listening) = %v, want a dial error behind it", err)
+	}
+}
+
+// TestRedirectBodyStalls checks a redirect whose body stops arriving: Go's
+// client reads it before following the redirect, so the stall limit must
+// cover it too (review of S2.3).
+func TestRedirectBodyStalls(t *testing.T) {
+	for _, target := range []string{"https://h.example/key", "http://h.example/key"} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", target)
+			w.Header().Set("Content-Length", "100")
+			w.WriteHeader(http.StatusFound)
+			_, _ = w.Write([]byte("abc"))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}))
+		c := New(Options{RootCAs: srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs, IdleTimeout: 200 * time.Millisecond})
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		start := time.Now()
+		_, err := c.KeyLink(ctx, srv.URL+"/key")
+		cancel()
+		srv.Close()
+		if !errors.Is(err, ErrStalled) || errors.Is(err, context.Canceled) || time.Since(start) > 3*time.Second {
+			t.Errorf("KeyLink(a redirect to %s whose body stalls) = %v after %v, want ErrStalled, not a stop", target, err, time.Since(start))
+		}
 	}
 }
 
@@ -481,5 +545,22 @@ func TestWithoutToken(t *testing.T) {
 	reqs := s.Requests()
 	if reqs[0].Authorization != "" || reqs[1].Authorization != "Bearer "+testToken {
 		t.Errorf("Authorization without and with the token = %q, %q; want none, then the token", reqs[0].Authorization, reqs[1].Authorization)
+	}
+}
+
+// TestFreeBytes checks the unit of the free block count: the fragment
+// size, the block size only without one (review of S2.3).
+func TestFreeBytes(t *testing.T) {
+	tests := []struct {
+		st   syscall.Statfs_t
+		want uint64
+	}{
+		{syscall.Statfs_t{Bavail: 10, Bsize: 4096, Frsize: 1024}, 10 * 1024},
+		{syscall.Statfs_t{Bavail: 10, Bsize: 4096}, 10 * 4096},
+	}
+	for _, tt := range tests {
+		if got := freeBytes(tt.st); got != tt.want {
+			t.Errorf("freeBytes(%d blocks, bsize %d, frsize %d) = %d, want %d", tt.st.Bavail, tt.st.Bsize, tt.st.Frsize, got, tt.want)
+		}
 	}
 }

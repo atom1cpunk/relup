@@ -196,6 +196,23 @@ func TestOffline(t *testing.T) {
 	}
 }
 
+// TestNotOfflineOnCertificate checks that a certificate that doesn't
+// verify, which may mean the connection is intercepted, is GitHub not
+// answering properly, not "offline" (review of S2.3).
+func TestNotOfflineOnCertificate(t *testing.T) {
+	fk := newFake(t)
+	if _, _, _, err := fk.session(day1, 0).Releases(t.Context(), 52733423, 1); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(fk.s.URL)
+	untrusting := fetch.New(fetch.Options{Hosts: fetch.Hosts{API: u.Host}}) // the system's certificates only
+	_, _, from, err := NewSession(untrusting, fk.cache, day1.Add(time.Hour), 0).Releases(t.Context(), 52733423, 1)
+	var un *UnavailableError
+	if err != nil || !errors.As(from.Problem, &un) || un.Offline {
+		t.Errorf("Releases() with a certificate that doesn't verify = %+v, %v; want GitHub not responding, not offline", from, err)
+	}
+}
+
 func TestServerError(t *testing.T) {
 	fk := newFake(t)
 	if _, _, _, err := fk.session(day1, 0).Releases(t.Context(), 52733423, 1); err != nil {

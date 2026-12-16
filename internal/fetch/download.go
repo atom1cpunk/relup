@@ -41,7 +41,18 @@ func FreeSpace(dir string) (uint64, error) {
 	if err := syscall.Statfs(dir, &st); err != nil {
 		return 0, fmt.Errorf("free space in %s: %w", dir, err)
 	}
-	return st.Bavail * uint64(st.Bsize), nil //nolint:gosec // G115: a block size is never negative
+	return freeBytes(st), nil
+}
+
+// freeBytes is the room st reports for the user: its block counts are in
+// fragment-size units (statvfs(3)), the block size only where the system
+// gives no fragment size.
+func freeBytes(st syscall.Statfs_t) uint64 {
+	unit := st.Frsize
+	if unit <= 0 {
+		unit = st.Bsize
+	}
+	return st.Bavail * uint64(unit) //nolint:gosec // G115: a size is never negative
 }
 
 // DownloadFile downloads the release file at link into a new file called
@@ -93,7 +104,7 @@ func (c *Client) DownloadSmall(ctx context.Context, link string, size int64) ([]
 		return nil, err
 	}
 	if size > c.maxSmallSize {
-		return nil, fmt.Errorf("downloading %s: %w (%d bytes declared, at most %d for a checksum list or signature)", redact(u), ErrTooLarge, size, c.maxSmallSize)
+		return nil, fmt.Errorf("downloading %s: %d bytes declared, at most %d for a checksum list or signature: %w", redact(u), size, c.maxSmallSize, ErrTooLarge)
 	}
 	var buf bytes.Buffer
 	if err := c.download(ctx, u, size, &buf); err != nil {
@@ -128,7 +139,7 @@ func (c *Client) download(ctx context.Context, u *url.URL, size int64, w io.Writ
 		return &StatusError{redact(resp.Request.URL), resp.StatusCode}
 	}
 	if resp.ContentLength > size {
-		return fmt.Errorf("downloading %s: %w (%d bytes, %d declared)", redact(u), ErrTooLarge, resp.ContentLength, size)
+		return fmt.Errorf("downloading %s: %d bytes, %d declared: %w", redact(u), resp.ContentLength, size, ErrTooLarge)
 	}
 	n, err := io.Copy(w, io.LimitReader(resp.Body, size+1))
 	if err != nil {
@@ -136,9 +147,9 @@ func (c *Client) download(ctx context.Context, u *url.URL, size int64, w io.Writ
 	}
 	switch {
 	case n > size:
-		return fmt.Errorf("downloading %s: %w (more than the %d bytes declared)", redact(u), ErrTooLarge, size)
+		return fmt.Errorf("downloading %s: more than the %d bytes declared: %w", redact(u), size, ErrTooLarge)
 	case n < size:
-		return fmt.Errorf("downloading %s: %w (%d of %d bytes)", redact(u), errShort, n, size)
+		return fmt.Errorf("downloading %s: %d of %d bytes: %w", redact(u), n, size, errShort)
 	}
 	return nil
 }

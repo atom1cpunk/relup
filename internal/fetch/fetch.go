@@ -132,6 +132,11 @@ type tokenTransport struct {
 	base    http.RoundTripper
 	apiHost string
 	token   string
+	// idle and stall watch a redirect's body, which Go's client reads
+	// before it follows the redirect, outside get's own watch: stall is
+	// called when nothing arrives for idle.
+	idle  time.Duration
+	stall func()
 }
 
 func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -141,7 +146,31 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if t.token != "" && req.URL.Scheme == "https" && req.URL.Host == t.apiHost {
 		req.Header.Set("Authorization", "Bearer "+t.token)
 	}
-	return t.base.RoundTrip(req)
+	resp, err := t.base.RoundTrip(req)
+	if err == nil && t.stall != nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		resp.Body = &stallBody{body: resp.Body, timer: time.AfterFunc(t.idle, t.stall), idle: t.idle}
+	}
+	return resp, err
+}
+
+// stallBody is a redirect's body, watched for stalling.
+type stallBody struct {
+	body  io.ReadCloser
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (b *stallBody) Read(p []byte) (int, error) {
+	n, err := b.body.Read(p)
+	if n > 0 {
+		b.timer.Reset(b.idle)
+	}
+	return n, err
+}
+
+func (b *stallBody) Close() error {
+	b.timer.Stop()
+	return b.body.Close()
 }
 
 // A RefusedError reports a request or redirect that breaks the network
@@ -214,7 +243,7 @@ func (c *Client) get(ctx context.Context, r row, u *url.URL, header http.Header)
 	if c.userAgent != "" {
 		req.Header.Set("User-Agent", c.userAgent)
 	}
-	tr := &tokenTransport{base: c.base, apiHost: c.hosts.API}
+	tr := &tokenTransport{base: c.base, apiHost: c.hosts.API, idle: c.idle, stall: func() { cancel(ErrStalled) }}
 	if r.token {
 		tr.token = c.token
 	}
@@ -230,6 +259,9 @@ func (c *Client) get(ctx context.Context, r row, u *url.URL, header http.Header)
 	resp, err := client.Do(req)
 	if err != nil {
 		defer cancel(nil)
+		if errors.Is(context.Cause(ctx), ErrStalled) {
+			return nil, fmt.Errorf("requesting %s: %w", redact(u), ErrStalled)
+		}
 		if ctx.Err() != nil {
 			return nil, stopped(ctx, redact(u))
 		}
@@ -248,7 +280,7 @@ func stopped(ctx context.Context, link string) error {
 	if cause == nil || cause == ctx.Err() { //nolint:errorlint // the same error, not a wrapped one
 		return fmt.Errorf("requesting %s: %w", link, ctx.Err())
 	}
-	return fmt.Errorf("requesting %s: %w (%w)", link, cause, ctx.Err())
+	return fmt.Errorf("requesting %s: stopped: %w, %w", link, ctx.Err(), cause)
 }
 
 // check refuses u unless it is HTTPS, without a user name, on a host
@@ -308,8 +340,6 @@ func (b *idleBody) Close() error {
 	return err
 }
 
-// redact returns u without its query, fragment or user information: what
-// may be shown and logged (13c.5).
 // Redact returns link as relup shows and logs it: without its query,
 // fragment or user name, which may hold a secret; "a link" if it can't be
 // read.
@@ -321,9 +351,24 @@ func Redact(link string) string {
 	return redact(u)
 }
 
+// redact returns u without its query, fragment or user information: what
+// may be shown and logged (13c.5).
 func redact(u *url.URL) string {
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }
+
+// A NetError is a request that failed on the network: its text shows
+// links redacted, and it unwraps to the cause (a *net.DNSError, a
+// timeout, a certificate error), so callers can tell being offline from a
+// server that doesn't answer.
+type NetError struct {
+	text string
+	err  error
+}
+
+func (e *NetError) Error() string { return e.text }
+
+func (e *NetError) Unwrap() error { return e.err }
 
 // clean returns err with any link in it redacted.
 func clean(err error) error {
@@ -340,9 +385,14 @@ func clean(err error) error {
 	if errors.As(inner, &refused) {
 		return refused
 	}
-	// The inner error may quote links (Go's error for a bad Location
-	// header does): shown as text, every link in it redacted.
-	return fmt.Errorf("%s %s: %v", ue.Op, shown, redactText(inner.Error()))
+	// Go's error for a redirect it can't read quotes the link as it came,
+	// relative or with spaces, where no pattern finds it: never shown.
+	if strings.Contains(inner.Error(), "failed to parse Location header") {
+		return &NetError{text: fmt.Sprintf("%s %s: a redirect to a link that can't be read", ue.Op, shown)}
+	}
+	// Other inner errors may quote links too: every link in the text is
+	// redacted.
+	return &NetError{text: fmt.Sprintf("%s %s: %s", ue.Op, shown, redactText(inner.Error())), err: inner}
 }
 
 // linkPattern finds links in an error's text.

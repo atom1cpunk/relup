@@ -11,6 +11,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -272,7 +273,21 @@ func (s *Session) unavailable(ctx context.Context, err error) error {
 	if errors.As(err, &refused) {
 		return err
 	}
-	return &UnavailableError{Offline: true, Err: err}
+	return &UnavailableError{Offline: offline(err), Err: err}
+}
+
+// offline reports whether err means the network can't be reached: the
+// name doesn't resolve, or no connection can be made. A timeout waiting
+// for an answer, a certificate that doesn't verify (which may mean the
+// connection is intercepted) or a stalled answer is GitHub not answering
+// properly (13e.8).
+func offline(err error) bool {
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return true
+	}
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
 
 func resetTime(h http.Header) time.Time {
