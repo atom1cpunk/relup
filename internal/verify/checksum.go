@@ -29,6 +29,10 @@ type Hashes struct {
 
 // HashFile reads the file at path once and returns its hashes. It stops
 // when ctx is done (verifying is waiting: Ctrl-C stops it at once, 9a.3).
+// The file is a download in the run's own temp folder (0700), which is
+// then installed without being downloaded again (6a.4); only a program
+// running as the user could swap it in between, which the threat model
+// leaves out (GO-PLAN.md §1).
 func HashFile(ctx context.Context, path string) (Hashes, error) {
 	f, err := os.Open(path) //nolint:gosec // G304: a download in relup's own temp folder
 	if err != nil {
@@ -94,15 +98,16 @@ type Check struct {
 }
 
 // CheckDigest checks GitHub's digest for a file (6a.1): "sha256:<hex>", or
-// "sha512:<hex>"; "" when GitHub gave none. A digest of a kind relup
-// doesn't know is absent; one it can't read fails.
+// "sha512:<hex>", the kind in any case; "" when GitHub gave none. A digest
+// of a kind relup doesn't know is absent, with a reason saying so; one it
+// can't read fails.
 func CheckDigest(digest string, h Hashes) Check {
 	if digest == "" {
 		return Check{Absent, "GitHub digest: none"}
 	}
 	alg, sum, ok := strings.Cut(digest, ":")
 	var want []byte
-	switch alg {
+	switch strings.ToLower(alg) {
 	case "sha256":
 		want = h.SHA256[:]
 	case "sha512":
@@ -120,34 +125,38 @@ func CheckDigest(digest string, h Hashes) Check {
 	return Check{Passed, "GitHub digest: matches"}
 }
 
-// ErrClearsigned reports a checksum list inside an OpenPGP clearsigned
+// ErrClearsigned reports a checksum list holding an OpenPGP clearsigned
 // message: its checksums are read only from the signed text (6a.2), which
 // the signature code takes out first.
 var ErrClearsigned = errors.New("a clearsigned checksum list")
 
+const clearsignedMarker = "-----BEGIN PGP SIGNED MESSAGE-----"
+
 // An Entry is one line of a checksum list.
 type Entry struct {
-	// Name is the file named; "" for a list holding only a hash, which
-	// is for the file the list is named after.
-	Name string
-	Sum  []byte // 32 bytes for SHA-256, 64 for SHA-512
+	// Path is the file named, as the list names it, cleaned ("./a" is
+	// "a"); Name is the same without folders. Both are "" for a list
+	// holding only a hash, which is for the file the list is named after.
+	Path, Name string
+	Sum        []byte // 32 bytes for SHA-256, 64 for SHA-512
 }
 
 // ParseChecksums reads a checksum list (6a.2): lines in the form of
 // sha256sum and sha512sum ("<hex>  <name>", "<hex> *<name>", and a
 // backslash in front for names with escapes), the BSD form
-// ("SHA256 (<name>) = <hex>"), or a hash alone. The hash's length says
-// which: 64 hex digits SHA-256, 128 SHA-512; any other (MD5, SHA-1) is
-// skipped, and so is every line that isn't a checksum. A name is taken
-// without folders ("dist/app.tar.gz" names "app.tar.gz"), as the release
-// holds files, not folders.
+// ("SHA256 (<name>) = <hex>"), or a hash alone. The hash's length gives
+// its size: 64 hex digits for SHA-256, 128 for SHA-512; any other (MD5,
+// SHA-1) is skipped, and so is every line that isn't a checksum. A list
+// with a clearsigned message anywhere in it fails with ErrClearsigned:
+// nothing around the signed text may count.
 func ParseChecksums(data []byte) ([]Entry, error) {
-	if bytes.HasPrefix(bytes.TrimLeft(data, " \t\r\n"), []byte("-----BEGIN PGP SIGNED MESSAGE-----")) {
-		return nil, ErrClearsigned
-	}
+	text := strings.TrimPrefix(string(data), "\uFEFF")
 	var entries []Entry
-	for line := range strings.Lines(string(data)) {
-		line = strings.TrimRight(line, "\r\n")
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		if line == clearsignedMarker {
+			return nil, ErrClearsigned
+		}
 		if e, ok := parseLine(line); ok {
 			entries = append(entries, e)
 		}
@@ -156,7 +165,6 @@ func ParseChecksums(data []byte) ([]Entry, error) {
 }
 
 func parseLine(line string) (Entry, bool) {
-	line = strings.TrimSpace(line)
 	if line == "" || line[0] == '#' {
 		return Entry{}, false
 	}
@@ -214,11 +222,12 @@ func entry(name string, sum []byte, escaped bool) (Entry, bool) {
 			return Entry{}, false
 		}
 	}
-	name = path.Base(name)
-	if name == "" || name == "." || name == "/" || name == ".." {
+	p := path.Clean(name)
+	base := path.Base(p)
+	if base == "." || base == "/" || base == ".." {
 		return Entry{}, false
 	}
-	return Entry{Name: name, Sum: sum}, true
+	return Entry{Path: p, Name: base, Sum: sum}, true
 }
 
 // unescape undoes sha256sum's escapes: "\\" and "\n".
@@ -244,33 +253,95 @@ func unescape(s string) (string, bool) {
 	return b.String(), true
 }
 
+// listKind reads which hash a list holds from its name: 32 for a name
+// saying SHA-256, 64 for SHA-512, 0 when it says neither (each line's
+// length decides). other is true for a list of a hash relup doesn't use
+// (BLAKE2, BLAKE3, SHA-3, SHA-224, SHA-384, MD5, SHA-1: "b2sums.txt",
+// "B3SUMS", "SHA3-256SUMS"), whose lengths would otherwise pass for
+// SHA-256 or SHA-512.
+func listKind(name string) (size int, other bool) {
+	words := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	})
+	for _, w := range words {
+		for _, p := range []string{"b2", "b3", "blake", "sha3", "sha224", "sha384", "md5", "sha1"} {
+			if strings.HasPrefix(w, p) {
+				return 0, true
+			}
+		}
+	}
+	s256 := strings.Contains(strings.ToLower(name), "sha256")
+	s512 := strings.Contains(strings.ToLower(name), "sha512")
+	switch {
+	case s256 && !s512:
+		return sha256.Size, false
+	case s512 && !s256:
+		return sha512.Size, false
+	}
+	return 0, false
+}
+
 // A List is a checksum list from a release: its file name and contents.
 type List struct {
 	Name string
 	Data []byte
 }
 
-// CheckLists checks file's hashes against every line naming it in the
-// release's checksum lists (6a.2). Passed when at least one line names it
-// and all of them match; Failed when any doesn't (a file listed twice with
-// different hashes fails, since one of them can't match) or a list can't
-// be read; Absent when no list names it. A hash alone counts only in a
-// list named after the file ("app.tar.gz.sha256"). A clearsigned list
-// must be given as its signed text.
+// CheckLists checks file's hashes against the release's checksum lists
+// (6a.2). In each list, the lines naming the file count: by its exact name
+// when the list has one, otherwise by the name without folders, but only
+// if that names a single path (a list of "amd64/app" and "arm64/app" is
+// unclear for "app" and counts as not naming it). A hash alone counts only
+// in a list named after the file ("app.tar.gz.sha256"). A list of a hash
+// relup doesn't use (listKind) is skipped, and so is a clearsigned one,
+// which is checked through its signed text.
+//
+// Passed when at least one line counts and all that count match; Failed
+// when any doesn't (a file listed twice with different hashes fails, since
+// one of them can't match); Absent when no list names the file.
 func CheckLists(lists []List, file string, h Hashes) Check {
-	var matched, failed []string
+	var matched, failed, notes []string
 	for _, l := range lists {
-		entries, err := ParseChecksums(l.Data)
-		if err != nil {
-			failed = append(failed, l.Name+" can't be read")
+		size, other := listKind(l.Name)
+		if other {
+			notes = append(notes, l.Name+" holds hashes relup doesn't use")
 			continue
 		}
-		listed, ok := false, true
+		entries, err := ParseChecksums(l.Data)
+		if errors.Is(err, ErrClearsigned) {
+			notes = append(notes, l.Name+" is clearsigned, read through its signature")
+			continue
+		}
+		var exact, byName, bare []Entry
+		paths := map[string]bool{}
 		for _, e := range entries {
-			if e.Name != file && (e.Name != "" || !namedAfter(l.Name, file)) {
+			if size != 0 && len(e.Sum) != size {
 				continue
 			}
-			listed = true
+			switch {
+			case e.Name == "" && namedAfter(l.Name, file):
+				bare = append(bare, e)
+			case e.Name == "":
+			case e.Path == file:
+				exact = append(exact, e)
+			case e.Name == file:
+				byName = append(byName, e)
+				paths[e.Path] = true
+			}
+		}
+		counted := append(exact, bare...)
+		if len(exact) == 0 {
+			if len(paths) > 1 {
+				notes = append(notes, l.Name+" names several files called "+file)
+			} else {
+				counted = append(counted, byName...)
+			}
+		}
+		if len(counted) == 0 {
+			continue
+		}
+		ok := true
+		for _, e := range counted {
 			want := h.SHA256[:]
 			if len(e.Sum) == sha512.Size {
 				want = h.SHA512[:]
@@ -279,21 +350,26 @@ func CheckLists(lists []List, file string, h Hashes) Check {
 				ok = false
 			}
 		}
-		switch {
-		case !listed:
-		case ok:
+		if ok {
 			matched = append(matched, l.Name)
-		default:
+		} else {
 			failed = append(failed, l.Name+" doesn't match")
 		}
 	}
+	var reason string
+	out := Absent
 	switch {
 	case len(failed) > 0:
-		return Check{Failed, "checksum list: " + strings.Join(failed, ", ")}
+		out, reason = Failed, strings.Join(failed, ", ")
 	case len(matched) > 0:
-		return Check{Passed, "checksum list: " + strings.Join(matched, ", ") + " matches"}
+		out, reason = Passed, strings.Join(matched, ", ")+" matches"
+	default:
+		reason = "none for this file"
 	}
-	return Check{Absent, "checksum list: none for this file"}
+	if len(notes) > 0 {
+		reason += "; " + strings.Join(notes, "; ")
+	}
+	return Check{out, "checksum list: " + reason}
 }
 
 // The endings of a list named after one file.
@@ -307,46 +383,65 @@ func namedAfter(list, file string) bool {
 	return slices.Contains(perFileEndings, strings.ToLower(list[len(file):]))
 }
 
-// perFileList reports whether name ends like a list named after one file.
-func perFileList(name string) bool {
-	lower := strings.ToLower(name)
-	for _, e := range perFileEndings {
-		if strings.HasSuffix(lower, e) && len(lower) > len(e) {
+// Signature and attestation endings: never a checksum list.
+var signatureEndings = []string{".asc", ".sig", ".gpg", ".minisig", ".sigstore", ".sigstore.json", ".pem", ".crt", ".cert", ".bundle", ".intoto.jsonl"}
+
+// Words that make a file a release-wide checksum list wherever they are
+// in its name ("SHA256SUMS", "SHASUMS256.txt", "checksums.sha256",
+// "Files-SHA256-Hashes.txt", "digests.txt"), and endings that do
+// ("B3SUMS" ends so too, but listKind leaves it out).
+var (
+	listWords   = []string{"sha256", "sha512", "shasum", "checksum", "digest", "hashes"}
+	listEndings = []string{"sums", "sum"}
+)
+
+// ChecksumLists returns the names among a release's files that may be
+// checksum lists for file, to download and check: file's own list
+// ("<file>.sha256", "<file>.DIGEST" …) and every release-wide list. Left
+// out: signatures (they come with S3.3's signature check), lists of hashes
+// relup doesn't use (listKind), and another file's own list, which is one
+// named "<x>.sha256" (or another per-file ending) when the release has a
+// file called exactly "<x>". Lists that turn out not to name file are left
+// out by CheckLists.
+func ChecksumLists(names []string, file string) []string {
+	var lists []string
+	for _, n := range names {
+		lower := strings.ToLower(n)
+		switch {
+		case n == file:
+			continue
+		case namedAfter(n, file):
+			lists = append(lists, n)
+			continue
+		case hasEnding(lower, signatureEndings), otherFilesList(n, names):
+			continue
+		}
+		if _, other := listKind(n); other {
+			continue
+		}
+		trimmed := strings.TrimSuffix(lower, ".txt")
+		if hasWord(lower, listWords) || hasEnding(trimmed, listEndings) {
+			lists = append(lists, n)
+		}
+	}
+	return lists
+}
+
+// otherFilesList reports whether name is the own list of another of the
+// release's files.
+func otherFilesList(name string, names []string) bool {
+	for _, n := range names {
+		if n != name && namedAfter(name, n) {
 			return true
 		}
 	}
 	return false
 }
 
-// The endings of a release-wide checksum list, without ".txt":
-// "SHA256SUMS", "chezmoi_2.75.0_checksums.txt", "Files-SHA256-Hashes.txt".
-var listEndings = []string{"sums", "sum", "checksums", "checksum", "hashes"}
+func hasEnding(s string, endings []string) bool {
+	return slices.ContainsFunc(endings, func(e string) bool { return strings.HasSuffix(s, e) })
+}
 
-// ChecksumLists returns the names among a release's files that may be
-// checksum lists for file, to download and check: file's own list
-// ("<file>.sha256", "<file>.DIGEST" …) and every release-wide list. Lists
-// that turn out not to name file are left out by CheckLists. Clearsigned
-// and signed lists come with the signatures.
-func ChecksumLists(names []string, file string) []string {
-	var lists []string
-	for _, n := range names {
-		if n == file {
-			continue
-		}
-		if namedAfter(n, file) {
-			lists = append(lists, n)
-			continue
-		}
-		if perFileList(n) {
-			continue // another file's own list
-		}
-		lower := strings.TrimSuffix(strings.ToLower(n), ".txt")
-		for _, e := range listEndings {
-			if strings.HasSuffix(lower, e) {
-				lists = append(lists, n)
-				break
-			}
-		}
-	}
-	return lists
+func hasWord(s string, words []string) bool {
+	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(s, w) })
 }

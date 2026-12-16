@@ -120,29 +120,32 @@ func TestParseChecksums(t *testing.T) {
 	s256 := strings.Repeat("ab", 32)
 	s512 := strings.Repeat("cd", 64)
 	sum := func(s string) []byte { b, _ := hex.DecodeString(s); return b }
+	e := func(p, name, s string) Entry { return Entry{Path: p, Name: name, Sum: sum(s)} }
 	tests := []struct {
 		name string
 		list string
 		want []Entry
 	}{
-		{"two spaces", s256 + "  app.tar.gz\n", []Entry{{"app.tar.gz", sum(s256)}}},
-		{"binary marker", s256 + " *app.tar.gz\n", []Entry{{"app.tar.gz", sum(s256)}}},
-		{"SHA-512", s512 + "  app\n", []Entry{{"app", sum(s512)}}},
-		{"CRLF", s256 + "  app\r\n" + s256 + "  b\r\n", []Entry{{"app", sum(s256)}, {"b", sum(s256)}}},
-		{"no final newline", s256 + "  app", []Entry{{"app", sum(s256)}}},
-		{"a folder", s256 + "  ./dist/app\n", []Entry{{"app", sum(s256)}}},
-		{"a hash alone", s256 + "\n", []Entry{{"", sum(s256)}}},
+		{"two spaces", s256 + "  app.tar.gz\n", []Entry{e("app.tar.gz", "app.tar.gz", s256)}},
+		{"binary marker", s256 + " *app.tar.gz\n", []Entry{e("app.tar.gz", "app.tar.gz", s256)}},
+		{"SHA-512", s512 + "  app\n", []Entry{e("app", "app", s512)}},
+		{"CRLF", s256 + "  app\r\n" + s256 + "  b\r\n", []Entry{e("app", "app", s256), e("b", "b", s256)}},
+		{"no final newline", s256 + "  app", []Entry{e("app", "app", s256)}},
+		{"a byte order mark", "\uFEFF" + s256 + "  app\n", []Entry{e("app", "app", s256)}},
+		{"a folder", s256 + "  ./dist/app\n", []Entry{e("dist/app", "app", s256)}},
+		{"a hash alone", s256 + "\n", []Entry{{Sum: sum(s256)}}},
+		{"trailing spaces: a hash alone", s256 + "  \n", []Entry{{Sum: sum(s256)}}},
 		{"BSD", "SHA256 (app.tar.gz) = " + s256 + "\nSHA512 (app (1).zip) = " + s512 + "\n",
-			[]Entry{{"app.tar.gz", sum(s256)}, {"app (1).zip", sum(s512)}}},
+			[]Entry{e("app.tar.gz", "app.tar.gz", s256), e("app (1).zip", "app (1).zip", s512)}},
 		{"BSD with the wrong length", "SHA256 (app) = " + s512 + "\n", nil},
-		{"escaped", `\` + s256 + `  a\\b\nc` + "\n", []Entry{{"a\\b\nc", sum(s256)}}},
+		{"BLAKE2 in BSD form skipped", "BLAKE2b (app) = " + s512 + "\n", nil},
+		{"escaped", `\` + s256 + `  a\\b\nc` + "\n", []Entry{e("a\\b\nc", "a\\b\nc", s256)}},
 		{"a bad escape", `\` + s256 + `  a\x` + "\n", nil},
 		{"MD5 and SHA-1 skipped", strings.Repeat("a", 32) + "  app\n" + strings.Repeat("a", 40) + "  app\n", nil},
 		{"MD5 in BSD form skipped", "MD5 (app) = " + strings.Repeat("a", 32) + "\n", nil},
-		{"comments and blanks", "# sums\n\n   \n" + s256 + "  app\n", []Entry{{"app", sum(s256)}}},
+		{"comments and blanks", "# sums\n\n   \n" + s256 + "  app\n", []Entry{e("app", "app", s256)}},
 		{"one space", s256 + " app\n", nil},
 		{"not hex", strings.Repeat("zz", 32) + "  app\n", nil},
-		{"trailing spaces: a hash alone", s256 + "  \n", []Entry{{"", sum(s256)}}},
 		{"a name of only a folder", s256 + "  ../\n", nil},
 	}
 	for _, tt := range tests {
@@ -157,10 +160,50 @@ func TestParseChecksums(t *testing.T) {
 	}
 }
 
+// TestParseChecksumsClearsigned checks that a clearsigned message anywhere
+// in a list refuses the whole list: lines before or after the signed text
+// must never count (6a.2).
 func TestParseChecksumsClearsigned(t *testing.T) {
-	list := "\n-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n" + strings.Repeat("ab", 32) + "  app\n"
-	if _, err := ParseChecksums([]byte(list)); !errors.Is(err, ErrClearsigned) {
-		t.Errorf("ParseChecksums(a clearsigned list) = %v, want ErrClearsigned", err)
+	line := strings.Repeat("ab", 32) + "  app\n"
+	signed := "-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n" + line
+	for name, list := range map[string]string{
+		"at the start":            "\n" + signed,
+		"after a byte order mark": "\uFEFF" + signed,
+		"after a line of text":    line + signed,
+		"indented":                "  " + signed,
+	} {
+		if _, err := ParseChecksums([]byte(list)); !errors.Is(err, ErrClearsigned) {
+			t.Errorf("ParseChecksums(clearsigned, %s) = %v, want ErrClearsigned", name, err)
+		}
+	}
+}
+
+func TestListKind(t *testing.T) {
+	tests := []struct {
+		name  string
+		size  int
+		other bool
+	}{
+		{"SHA256SUMS", 32, false},
+		{"SHASUMS256.txt", 0, false},
+		{"Files-SHA256-Hashes.txt", 32, false},
+		{"SHA512SUMS.txt", 64, false},
+		{"checksums.txt", 0, false},
+		{"app.DIGEST", 0, false},
+		{"b2sums.txt", 0, true},
+		{"B3SUMS", 0, true},
+		{"app.tar.gz.blake3", 0, true},
+		{"SHA3-256SUMS", 0, true},
+		{"sha384sums", 0, true},
+		{"MD5SUMS", 0, true},
+		{"SHA1SUMS", 0, true},
+		{"web2-checksums.txt", 0, false},
+	}
+	for _, tt := range tests {
+		size, other := listKind(tt.name)
+		if size != tt.size || other != tt.other {
+			t.Errorf("listKind(%q) = %d, %v; want %d, %v", tt.name, size, other, tt.size, tt.other)
+		}
 	}
 }
 
@@ -176,6 +219,8 @@ func TestCheckLists(t *testing.T) {
 	wrong512 := h
 	wrong512.SHA512[0] ^= 1
 
+	s256 := hex.EncodeToString(h.SHA256[:])
+	zero := strings.Repeat("00", 32)
 	bare := List{"app.tar.gz.sha256", []byte(hex.EncodeToString(h.SHA256[:]) + "\n")}
 	twice := List{"SUMS", []byte(hex.EncodeToString(h.SHA256[:]) + "  " + file + "\n" + strings.Repeat("00", 32) + "  " + file + "\n")}
 
@@ -195,7 +240,16 @@ func TestCheckLists(t *testing.T) {
 		{"a hash alone, in the file's own list", []List{bare}, "app.tar.gz", h, Passed},
 		{"a hash alone, in another file's list", []List{bare}, "app.zip", h, Absent},
 		{"a hash alone, in a release-wide list", []List{{"SHA256SUMS", bare.Data}}, "app.tar.gz", h, Absent},
-		{"a list that can't be read", []List{l256, {"SHA256SUMS.asc", []byte("-----BEGIN PGP SIGNED MESSAGE-----\n")}}, file, h, Failed},
+		{"a clearsigned list is left to the signature check", []List{{"hashes.txt", []byte("-----BEGIN PGP SIGNED MESSAGE-----\n")}}, file, h, Absent},
+		{"a clearsigned list beside a good one", []List{l256, {"SHA256SUMS", []byte("-----BEGIN PGP SIGNED MESSAGE-----\n")}}, file, h, Passed},
+		{"a BLAKE3 list of 64 hex digits is skipped", []List{{"B3SUMS", []byte(strings.Repeat("00", 32) + "  " + file + "\n")}}, file, h, Absent},
+		{"a BLAKE2 list of 128 hex digits is skipped", []List{l256, {"b2sums.txt", []byte(strings.Repeat("00", 64) + "  " + file + "\n")}}, file, h, Passed},
+		{"a SHA-256 list's other lengths are skipped", []List{{"SHA256SUMS", []byte(strings.Repeat("00", 64) + "  " + file + "\n")}}, file, h, Absent},
+		{"a file in one folder", []List{{"SUMS", []byte(s256 + "  linux-amd64/" + file + "\n")}}, file, h, Passed},
+		{"the exact name beats folders", []List{{"SUMS", []byte(s256 + "  " + file + "\n" + zero + "  linux-arm64/" + file + "\n")}}, file, h, Passed},
+		{"the exact name doesn't match", []List{{"SUMS", []byte(zero + "  " + file + "\n" + s256 + "  linux-amd64/" + file + "\n")}}, file, h, Failed},
+		{"several folders, no exact name: unclear", []List{{"SUMS", []byte(s256 + "  linux-amd64/" + file + "\n" + zero + "  linux-arm64/" + file + "\n")}}, file, h, Absent},
+		{"one folder listed twice, differently", []List{{"SUMS", []byte(s256 + "  dist/" + file + "\n" + zero + "  dist/" + file + "\n")}}, file, h, Failed},
 	}
 	for _, tt := range tests {
 		got := CheckLists(tt.lists, tt.file, tt.h)
@@ -232,7 +286,7 @@ func TestChecksumLists(t *testing.T) {
 		},
 		{
 			"KeePassXC",
-			[]string{"KeePassXC-2.8.0-1-x86_64.AppImage", "KeePassXC-2.8.0-1-x86_64.AppImage.DIGEST", "KeePassXC-2.8.0-1-x86_64.AppImage.sig", "KeePassXC-2.8.0-1-x86_64.AppImage.zsync.DIGEST"},
+			[]string{"KeePassXC-2.8.0-1-x86_64.AppImage", "KeePassXC-2.8.0-1-x86_64.AppImage.DIGEST", "KeePassXC-2.8.0-1-x86_64.AppImage.sig", "KeePassXC-2.8.0-1-x86_64.AppImage.zsync", "KeePassXC-2.8.0-1-x86_64.AppImage.zsync.DIGEST"},
 			"KeePassXC-2.8.0-1-x86_64.AppImage",
 			[]string{"KeePassXC-2.8.0-1-x86_64.AppImage.DIGEST"},
 		},
@@ -244,7 +298,19 @@ func TestChecksumLists(t *testing.T) {
 		},
 		{
 			"signatures and other files' lists left out",
-			[]string{"app", "SHA256SUMS", "SHA256SUMS.asc", "SHA256SUMS.sig", "other.sha256sum", "other.sha512", "app.md5", "app.sha1"},
+			[]string{"app", "other", "SHA256SUMS", "SHA256SUMS.asc", "SHA256SUMS.sig", "checksums.txt.sigstore.json", "other.sha256sum", "other.sha512", "app.md5", "app.sha1"},
+			"app",
+			[]string{"SHA256SUMS"},
+		},
+		{
+			"common release-wide names",
+			[]string{"app.tar.gz", "SHASUMS256.txt", "checksums.sha256", "project.sha256", "sha256.txt", "digests.txt", "sha512sum"},
+			"app.tar.gz",
+			[]string{"SHASUMS256.txt", "checksums.sha256", "project.sha256", "sha256.txt", "digests.txt", "sha512sum"},
+		},
+		{
+			"lists of hashes relup doesn't use left out",
+			[]string{"app", "b2sums.txt", "B3SUMS", "SHA3-256SUMS", "MD5SUMS", "SHA1SUMS", "SHA256SUMS"},
 			"app",
 			[]string{"SHA256SUMS"},
 		},
