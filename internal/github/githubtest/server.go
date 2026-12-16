@@ -113,11 +113,13 @@ type rateLimit struct {
 }
 
 type faults struct {
-	delay   time.Duration
-	fail    int // how many more requests fail with failStatus
-	status  int
-	drop    int // how many more requests have their connection dropped
-	stallAt int // downloads stop after this many bytes; -1: never
+	delay     time.Duration
+	delayFrom int // the first request (counting from 1) delay applies to
+	started   int // requests started so far
+	fail      int // how many more requests fail with failStatus
+	status    int
+	drop      int // how many more requests have their connection dropped
+	stallAt   int // downloads stop after this many bytes; -1: never
 }
 
 // NewServer starts a fake GitHub with no repositories and no rate limit. It
@@ -198,9 +200,24 @@ func (s *Server) SetSecondaryLimit(n int, retryAfter time.Duration) {
 
 // SetDelay makes every answer wait d first, or until the client gives up.
 func (s *Server) SetDelay(d time.Duration) {
+	s.SetDelayAfter(0, d)
+}
+
+// SetDelayAfter answers the next n requests at once, then makes every
+// answer wait d first, or until the client gives up: with Started, a test
+// can stop a client during a chosen request.
+func (s *Server) SetDelayAfter(n int, d time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.faults.delay = d
+	s.faults.delay, s.faults.delayFrom = d, s.faults.started+n+1
+}
+
+// Started returns how many requests have started, answered or not
+// (Requests lists them once answered).
+func (s *Server) Started() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.faults.started
 }
 
 // FailNext makes the next n requests answer status, such as 500 or 502.
@@ -261,7 +278,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, server string, an
 		s.requests = append(s.requests, rec)
 		s.mu.Unlock()
 	}()
-	if !s.wait(r) {
+	s.mu.Lock()
+	s.faults.started++
+	n := s.faults.started
+	s.mu.Unlock()
+	if !s.wait(r, n) {
 		return
 	}
 	if s.takeDrop() {
@@ -615,9 +636,14 @@ type rawBody struct {
 	ctx     context.Context
 }
 
-func (s *Server) wait(r *http.Request) bool {
+// wait delays the nth request as SetDelayAfter says; false when the
+// client gave up.
+func (s *Server) wait(r *http.Request, n int) bool {
 	s.mu.Lock()
 	d := s.faults.delay
+	if n < s.faults.delayFrom {
+		d = 0
+	}
 	s.mu.Unlock()
 	if d <= 0 {
 		return true

@@ -354,6 +354,46 @@ func TestDelay(t *testing.T) {
 	}
 }
 
+// TestDelayAfter checks that SetDelayAfter answers the first requests at
+// once and delays the next, and that Started counts a request still
+// waiting.
+func TestDelayAfter(t *testing.T) {
+	s := NewServer(t)
+	s.AddRepo(keepass())
+	s.SetDelayAfter(1, time.Minute)
+	get := func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL+"/repositories/52733423", nil)
+		if err != nil {
+			return err
+		}
+		resp, err := s.Client().Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		return err
+	}
+	if err := get(t.Context()); err != nil {
+		t.Fatalf("the first request = %v, want an answer at once", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- get(ctx) }()
+	for deadline := time.Now().Add(5 * time.Second); s.Started() < 2; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("Started() = %d, want 2", s.Started())
+		}
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the second request = %v before it was stopped, want it delayed", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("the second request, stopped = %v, want context.Canceled", err)
+	}
+}
+
 // TestStalledDownload checks that a stalled download sends its first bytes
 // and then nothing, until the client gives up, and that the server still
 // shuts down.

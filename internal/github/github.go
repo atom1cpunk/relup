@@ -347,7 +347,11 @@ func (s *Session) Releases(ctx context.Context, repoID int64, page int) (release
 // it back.
 func (s *Session) forget(path string) {
 	delete(s.answers, path)
-	_ = s.cache.Delete(path) // a file left behind is asked about again with its ETag; no worse than before
+	// A file left behind is asked about again with its ETag: no worse than
+	// before. list takes no lock, so it may delete a good answer a check
+	// saved meanwhile: that costs one request later, nothing more (the
+	// cache can be deleted at any time, 2b).
+	_ = s.cache.Delete(path)
 }
 
 type repoJSON struct {

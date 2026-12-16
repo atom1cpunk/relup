@@ -25,9 +25,16 @@ import (
 const name = "relup"
 
 func main() {
-	ctx, _ := stopOnSignal(context.Background())      // caught until relup exits
-	home, _ := os.UserHomeDir()                       // checked where it's needed, by store.XDGDirs
-	inTerminal := term.IsTerminal(int(os.Stdin.Fd())) //nolint:gosec // G115: a file descriptor fits in an int
+	ctx, _ := stopOnSignal(context.Background())                 // caught until relup exits
+	home, _ := os.UserHomeDir()                                  // checked where it's needed, by store.XDGDirs
+	inTerminal := term.IsTerminal(int(os.Stdin.Fd()))            //nolint:gosec // G115: a file descriptor fits in an int
+	person := inTerminal && term.IsTerminal(int(os.Stderr.Fd())) //nolint:gosec // G115: a file descriptor fits in an int
+	var tty io.Writer
+	if inTerminal && !person {
+		if f, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0); err == nil {
+			tty = f // closed when relup exits
+		}
+	}
 	code := run(ctx, os.Args[1:], env{
 		stdout:       os.Stdout,
 		stderr:       os.Stderr,
@@ -37,8 +44,9 @@ func main() {
 		getenv:       os.Getenv,
 		home:         home,
 		inTerminal:   inTerminal,
-		person:       inTerminal && term.IsTerminal(int(os.Stderr.Fd())), //nolint:gosec // G115: a file descriptor fits in an int
-		terminal:     term.IsTerminal(int(os.Stdout.Fd())),               //nolint:gosec // G115: a file descriptor fits in an int
+		person:       person,
+		tty:          tty,
+		terminal:     term.IsTerminal(int(os.Stdout.Fd())), //nolint:gosec // G115: a file descriptor fits in an int
 		now:          time.Now,
 		goarch:       runtime.GOARCH,
 		fetchOptions: fetch.Options{Hosts: fetch.GitHub()},
@@ -70,8 +78,17 @@ func readHidden(ctx context.Context, f *os.File) (string, error) {
 	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &hidden); err != nil {
 		return "", err
 	}
-	defer func() { _ = unix.IoctlSetTermios(fd, unix.TCSETS, old) }()
-	return readLine(ctx, bufio.NewReader(f), maxLine)
+	line, err := readLine(ctx, bufio.NewReader(f), maxLine)
+	restore := uint(unix.TCSETS)
+	if ctx.Err() != nil {
+		// Stopped: what was typed so far is dropped too, or a half-typed
+		// token would be read by the shell next, shown and kept in its
+		// history. (A Ctrl-C typed there drops it anyway; a signal sent
+		// from elsewhere doesn't.)
+		restore = unix.TCSETSF
+	}
+	_ = unix.IoctlSetTermios(fd, restore, old)
+	return line, err
 }
 
 // env is what a run of relup gets from the world outside its arguments.
@@ -84,9 +101,10 @@ type env struct {
 	root           bool // running as root (either user ID 0)
 	getenv         func(string) string
 	home           string
-	inTerminal     bool // stdin is a terminal: a secret typed there is never shown (3a)
-	person         bool // stdin and stderr are terminals: someone sees questions and can answer (9b.1)
-	terminal       bool // stdout is a terminal: tables rather than tab-separated lines (10b)
+	inTerminal     bool      // stdin is a terminal: a secret typed there is never shown (3a)
+	tty            io.Writer // that terminal, when stderr isn't one: where the token prompt goes; else nil
+	person         bool      // stdin and stderr are terminals: someone sees questions and can answer (9b.1)
+	terminal       bool      // stdout is a terminal: tables rather than tab-separated lines (10b)
 	now            func() time.Time
 	goarch         string
 	fetchOptions   fetch.Options // the hosts (and in tests the fake's certificate); the token is added per run

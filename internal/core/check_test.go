@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,6 +73,19 @@ func TestProgramName(t *testing.T) {
 	}
 }
 
+// TestProgramNameLong checks that a name made from a long repository name
+// keeps to MaxNameLen, with its number.
+func TestProgramNameLong(t *testing.T) {
+	long := github.Repo{Name: strings.Repeat("a", 100)}
+	first, _ := ProgramName(store.Config{}, long, "", false, "relup")
+	second, _ := ProgramName(store.Config{Programs: []store.Program{{Name: first}}}, long, "", false, "relup")
+	for _, n := range []string{first, second} {
+		if err := CheckName(store.Config{}, n, "relup"); err != nil {
+			t.Errorf("ProgramName() of a 100-character repository = %q, which CheckName refuses: %v", n, err)
+		}
+	}
+}
+
 func TestCheckName(t *testing.T) {
 	c := store.Config{Programs: []store.Program{{Name: "localsend"}}}
 	tests := []struct {
@@ -92,6 +106,8 @@ func TestCheckName(t *testing.T) {
 		{"a/b", false},
 		{"zen$(x)", false},
 		{"zën", false},
+		{strings.Repeat("a", MaxNameLen), true},
+		{strings.Repeat("a", MaxNameLen+1), false},
 	}
 	for _, tt := range tests {
 		if err := CheckName(c, tt.name, "relup"); (err == nil) != tt.ok {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"syscall"
 	"testing"
@@ -142,4 +143,67 @@ func TestReadHidden(t *testing.T) {
 		t.Error("echo is off after readHidden() was stopped while waiting")
 	}
 	_, _ = screen.WriteString("\n") // lets the abandoned read finish
+}
+
+// hiddenChildTTY names the environment variable that makes
+// TestReadHiddenChild read from that terminal, as relup's own process.
+const hiddenChildTTY = "RELUP_TEST_HIDDEN_TTY"
+
+// TestReadHiddenChild is the child process of TestReadHiddenStopDropsTyped:
+// readHidden in a process of its own, stopped by a signal as relup is.
+func TestReadHiddenChild(t *testing.T) {
+	path := os.Getenv(hiddenChildTTY)
+	if path == "" {
+		t.Skip("runs only as TestReadHiddenStopDropsTyped's child")
+	}
+	tty, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, _ := stopOnSignal(context.Background())
+	_, _ = readHidden(ctx, tty)
+	os.Exit(stopExitCode(ctx, exitFailure))
+}
+
+// TestReadHiddenStopDropsTyped checks that a token half typed when relup
+// is stopped by a signal from elsewhere (SIGTERM; Ctrl-C typed at the
+// terminal drops it anyway) doesn't stay in the terminal's input for the
+// shell to read, show and keep in its history. The reading runs in a child
+// process: in this one, the read left waiting would take the input itself.
+func TestReadHiddenStopDropsTyped(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a process")
+	}
+	screen, tty := openPTY(t)
+	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestReadHiddenChild$")
+	child.Env = append(os.Environ(), hiddenChildTTY+"="+tty.Name())
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	typeHidden(t, screen, tty, "github_pat_ab") // no Enter yet
+	time.Sleep(100 * time.Millisecond)
+	if err := child.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	var exit *exec.ExitError
+	if err := child.Wait(); !errors.As(err, &exit) || exit.ExitCode() != exitSIGTERM {
+		t.Fatalf("the child stopped with SIGTERM = %v, want exit %d", err, exitSIGTERM)
+	}
+	if !echoOn(t, tty) {
+		t.Error("echo is off after a stop")
+	}
+	// Byte by byte, as a shell's line editor reads: the queue holds what
+	// was typed, whole lines or not.
+	fd := int(tty.Fd()) //nolint:gosec // G115: a file descriptor fits in an int
+	tios, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tios.Lflag &^= unix.ICANON
+	if err := unix.IoctlSetTermios(fd, unix.TCSETS, tios); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := unix.IoctlGetInt(fd, unix.TIOCINQ); err != nil || n != 0 {
+		t.Errorf("after a stop, %d typed bytes wait to be read (%v); want none", n, err)
+	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -32,6 +33,7 @@ type world struct {
 	person bool
 	// inTerminal: stdin alone is a terminal (stderr isn't); person implies it.
 	inTerminal bool
+	tty        *bytes.Buffer // that terminal's screen, when set
 	stdin      string
 }
 
@@ -77,6 +79,7 @@ func (w *world) runCtx(ctx context.Context, stdin io.Reader, args ...string) (in
 		home:       w.home,
 		person:     w.person,
 		inTerminal: w.person || w.inTerminal,
+		tty:        w.ttyWriter(),
 		now:        func() time.Time { return testNow },
 		goarch:     "amd64",
 		fetchOptions: fetch.Options{
@@ -91,6 +94,14 @@ func (w *world) runCtx(ctx context.Context, stdin io.Reader, args ...string) (in
 	}
 	code := run(ctx, args, e)
 	return code, stdout.String(), stderr.String()
+}
+
+// ttyWriter returns w.tty as env's tty: nil when unset.
+func (w *world) ttyWriter() io.Writer {
+	if w.tty == nil {
+		return nil
+	}
+	return w.tty
 }
 
 func (w *world) dirs() store.Dirs {
@@ -530,6 +541,12 @@ func TestTokenHiddenWhenStdinIsATerminal(t *testing.T) {
 	if code != exitOK || !strings.Contains(stderr, "GitHub token (not shown): ") {
 		t.Errorf("token set, stdin a terminal and stderr not = %d, %q; want the hidden prompt", code, stderr)
 	}
+	// With the terminal known, the prompt goes there, where it's seen.
+	w.tty = &bytes.Buffer{}
+	code, _, stderr = w.run("token", "set")
+	if code != exitOK || w.tty.String() != "GitHub token (not shown): \n" || strings.Contains(stderr, "not shown") {
+		t.Errorf("token set, stderr not the terminal = %d, terminal %q, stderr %q; want the prompt on the terminal", code, w.tty.String(), stderr)
+	}
 }
 
 // TestTokenStopWhileReading checks that a script's token set waiting for
@@ -758,10 +775,14 @@ func TestAddNameTaken(t *testing.T) {
 		t.Errorf("add of a program called relup = %d, %q; want it named relup-2", code, stderr)
 	}
 	w.run("add", "keepassxreboot/keepassxc")
-	w.person, w.stdin = true, "zen$(x)\nrelup-2\nkpx\n"
+	w.person, w.stdin = true, "zen$(x)\nrelup-2\n"+strings.Repeat("a", 65)+"\nKPX\n"
 	code, _, stderr := w.run("add", "fork/KeePassXC")
-	if code != exitOK || !strings.Contains(stderr, "The name keepassxc is taken. Name for this program [keepassxc-2]: ") || !strings.Contains(stderr, "another program is called relup-2") || !strings.Contains(stderr, "Added kpx ") {
-		t.Errorf("add with its name taken = %d, %q; want asked until a free name", code, stderr)
+	if code != exitOK || !strings.Contains(stderr, "The name keepassxc is taken. Name for this program [keepassxc-2]: ") || !strings.Contains(stderr, "another program is called relup-2") || !strings.Contains(stderr, "at most 64 characters") || !strings.Contains(stderr, "Added kpx ") {
+		t.Errorf("add with its name taken = %d, %q; want asked until a free name, kept lowercase", code, stderr)
+	}
+	// The name as saved is the one commands find.
+	if code, _, stderr := w.run("info", "kpx"); code != exitOK {
+		t.Errorf("info kpx = %d, %q", code, stderr)
 	}
 }
 
@@ -795,7 +816,7 @@ func TestRemoveForgetsRecord(t *testing.T) {
 		t.Errorf("remove --yes of a program with a trusted key, nobody to ask = %d, %q; want exit 3", code, stderr)
 	}
 	w.person, w.stdin = true, "\n"
-	if code, _, stderr := w.run("remove", "--yes", "keepassxc"); code != exitOK || !strings.Contains(stderr, "Forget the signing key trusted for keepassxc? [y/N] ") || !strings.Contains(stderr, "Cancelled.") {
+	if code, _, stderr := w.run("remove", "--yes", "keepassxc"); code != exitOK || !strings.Contains(stderr, "Forget keepassxc's signing key 0123456789ABCDEF0123456789ABCDEF01234567? [y/N] ") || !strings.Contains(stderr, "Cancelled.") {
 		t.Errorf("remove --yes, forgetting the key declined = %d, %q; want asked, cancelled", code, stderr)
 	}
 	if n := len(w.config().Programs); n != 1 {
@@ -815,17 +836,120 @@ func TestRemoveForgetsRecord(t *testing.T) {
 }
 
 // TestAddStoppedQuietly checks that Ctrl-C during add's release lookups
-// ends it with no error message: main's exit code says how it stopped.
+// ends it with nothing said, not even what was learned about the token:
+// main's exit code says how it stopped.
 func TestAddStoppedQuietly(t *testing.T) {
 	w := newWorld(t)
-	w.gh.SetDelay(500 * time.Millisecond)
+	w.gh.SetToken("github_pat_good")
+	w.vars["GITHUB_TOKEN"] = "github_pat_bad"
+	// The repository, rejected with the token and asked again without it,
+	// then the releases, which wait until the stop.
+	w.gh.SetDelayAfter(2, time.Minute)
 	ctx, cancel := context.WithCancel(t.Context())
-	time.AfterFunc(750*time.Millisecond, cancel) // during the second request, the releases
+	go func() {
+		for w.gh.Started() < 3 && ctx.Err() == nil {
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+	}()
 	code, _, stderr := w.runCtx(ctx, strings.NewReader(""), "add", "keepassxreboot/keepassxc")
 	if code != exitFailure || stderr != "" {
 		t.Errorf("add stopped during its lookups = %d, %q; want 1 and nothing said", code, stderr)
 	}
-	if n := len(w.gh.Requests()); n < 2 {
-		t.Errorf("add made %d requests before the stop, want it stopped in the second", n)
+	if r := w.gh.Requests(); len(r) < 2 || r[0].Status != http.StatusUnauthorized {
+		t.Errorf("requests before the stop = %+v; want the token rejected first", r)
+	}
+}
+
+// TestRemoveSavedKeyWithoutTrustedKey checks that a key saved in a
+// program's record needs the forget-key question even when config.json
+// names no trusted key (after config.json was reset, 2a): removing and
+// adding again never gets round a key (12a.4).
+func TestRemoveSavedKeyWithoutTrustedKey(t *testing.T) {
+	w := newWorld(t)
+	w.run("add", "keepassxreboot/keepassxc")
+	d := w.dirs()
+	l, err := store.AcquireLock(t.Context(), d.LockFile(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = l.UpdateState(d, func(s *store.State) error {
+		s.Program("keepassxc").Key = []byte("key")
+		return nil
+	})
+	if err := errors.Join(err, l.Release()); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := w.run("remove", "--yes", "keepassxc"); code != exitSkipped || !strings.Contains(stderr, "needs a person") {
+		t.Errorf("remove --yes of a program with a saved key, nobody to ask = %d, %q; want exit 3", code, stderr)
+	}
+	w.person, w.stdin = true, "y\n"
+	if code, _, stderr := w.run("remove", "keepassxc"); code != exitOK || !strings.Contains(stderr, "Forget keepassxc's saved signing key? [y/N] ") || !strings.Contains(stderr, "Cancelled.") {
+		t.Errorf("remove, the forget-key question unanswered = %d, %q; want asked, cancelled", code, stderr)
+	}
+	if s, _, err := store.LoadState(d); err != nil || len(s.Programs) != 1 {
+		t.Errorf("after a cancelled remove, state.json = %+v, %v; want the record kept", s.Programs, err)
+	}
+}
+
+// TestRemoveStateFile checks state.json at remove, as 2a asks of a
+// changing command: a newer file stops it before any question, and a
+// damaged one needs a person, who is offered starting again.
+func TestRemoveStateFile(t *testing.T) {
+	w := newWorld(t)
+	w.run("add", "keepassxreboot/keepassxc")
+	path := w.dirs().StateFile()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"format": 99, "programs": []}`)
+	w.person, w.stdin = true, "y\n"
+	if code, _, stderr := w.run("remove", "keepassxc"); code != exitFailure || strings.Contains(stderr, "Stop tracking") || !strings.Contains(stderr, "newer version") {
+		t.Errorf("remove with a newer state.json = %d, %q; want refused before the question", code, stderr)
+	}
+
+	write(`{"format": 1, "programs": [`)
+	w.person = false
+	if code, _, stderr := w.run("remove", "--yes", "keepassxc"); code != exitSkipped || !strings.Contains(stderr, "state.json is damaged") {
+		t.Errorf("remove --yes with a damaged state.json, nobody to ask = %d, %q; want exit 3", code, stderr)
+	}
+	w.person, w.stdin = true, "y\ny\n"
+	code, _, stderr := w.run("remove", "keepassxc")
+	if code != exitOK || !strings.Contains(stderr, "Start again with no records? relup will no longer know what it installed") || !strings.Contains(stderr, "Stopped tracking keepassxc.") {
+		t.Errorf("remove with a damaged state.json, starting again = %d, %q", code, stderr)
+	}
+	if _, err := os.Stat(path + ".damaged"); err != nil {
+		t.Errorf("the damaged state.json wasn't kept: %v", err)
+	}
+}
+
+func TestBoundedLine(t *testing.T) {
+	max := 8
+	tests := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"12345678\n", "12345678", false},
+		{"12345678\r\n", "12345678", false},
+		{"12345678", "12345678", false},
+		{"123456789\n", "", true},
+		{"123456789", "", true},
+		{"\n", "", false},
+	}
+	for _, tt := range tests {
+		got, err := boundedLine(bufio.NewReaderSize(strings.NewReader(tt.in), 16), max)
+		if got != tt.want || (err != nil) != tt.wantErr {
+			t.Errorf("boundedLine(%q, %d) = %q, %v; want %q, error %v", tt.in, max, got, err, tt.want, tt.wantErr)
+		}
+	}
+	if _, err := boundedLine(bufio.NewReaderSize(strings.NewReader(strings.Repeat("a", 100)+"\n"), 16), max); err == nil {
+		t.Error("boundedLine() of a line longer than the reader's buffer = nil error")
 	}
 }

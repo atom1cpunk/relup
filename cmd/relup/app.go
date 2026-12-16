@@ -180,33 +180,64 @@ func (a *app) changingConfig(ctx context.Context, l *store.Lock) (store.Config, 
 	if status != store.Damaged {
 		return c, err
 	}
-	a.say("%s: %v\n", name, err)
-	if store.HasPreviousConfig(a.dirs) {
-		yes, err := a.confirmAlways(ctx, "Restore the previous good copy?")
-		if err != nil {
-			return c, err
-		}
-		if yes {
-			if err := l.RestoreConfig(a.dirs); err != nil {
-				return c, err
-			}
-			a.say("Restored from the previous copy; the last change may be missing.\n")
-			c, _, err := store.LoadConfig(a.dirs)
-			return c, err
-		}
-	}
-	yes, err := a.confirmAlways(ctx, "Start again with no programs? (The damaged file is kept as config.json.damaged.)")
+	err = a.repair(ctx, err, store.HasPreviousConfig(a.dirs),
+		func() error { return l.RestoreConfig(a.dirs) },
+		func() error { return l.ResetConfig(a.dirs) },
+		"Start again with no programs? (The damaged file is kept as config.json.damaged.)")
 	if err != nil {
-		return c, err
-	}
-	if !yes {
-		return c, errCancelled
-	}
-	if err := l.ResetConfig(a.dirs); err != nil {
 		return c, err
 	}
 	c, _, err = store.LoadConfig(a.dirs)
 	return c, err
+}
+
+// changingState reads state.json for a changing command that will save it,
+// holding the lock, as changingConfig reads config.json: a newer file stops
+// the command before it asks anything, and a damaged one is offered its
+// previous good copy, then starting again, which means relup no longer
+// knows what it installed (2a).
+func (a *app) changingState(ctx context.Context, l *store.Lock) (store.State, error) {
+	s, status, err := store.LoadState(a.dirs)
+	if status != store.Damaged {
+		return s, err
+	}
+	err = a.repair(ctx, err, store.HasPreviousState(a.dirs),
+		func() error { return l.RestoreState(a.dirs) },
+		func() error { return l.ResetState(a.dirs) },
+		"Start again with no records? relup will no longer know what it installed; the files stay. (The damaged file is kept as state.json.damaged.)")
+	if err != nil {
+		return s, err
+	}
+	s, _, err = store.LoadState(a.dirs)
+	return s, err
+}
+
+// repair offers a damaged file's previous good copy (restore), then
+// starting again (reset), with startAgain as that question (2a). Both
+// questions need a person, even under --yes. nil means one was done.
+func (a *app) repair(ctx context.Context, damaged error, hasPrevious bool, restore, reset func() error, startAgain string) error {
+	a.say("%s: %v\n", name, damaged)
+	if hasPrevious {
+		yes, err := a.confirmAlways(ctx, "Restore the previous good copy?")
+		if err != nil {
+			return err
+		}
+		if yes {
+			if err := restore(); err != nil {
+				return err
+			}
+			a.say("Restored from the previous copy; the last change may be missing.\n")
+			return nil
+		}
+	}
+	yes, err := a.confirmAlways(ctx, startAgain)
+	if err != nil {
+		return err
+	}
+	if !yes {
+		return errCancelled
+	}
+	return reset()
 }
 
 // ask asks a person a question on stderr and reads one line. It fails when
@@ -280,7 +311,7 @@ func boundedLine(r *bufio.Reader, max int) (string, error) {
 	for {
 		chunk, err := r.ReadSlice('\n')
 		line = append(line, chunk...)
-		if len(line) > max+1 { // +1: the line end
+		if len(line) > max+2 { // +2: the line end, \r\n
 			return "", fmt.Errorf("a line longer than %d bytes", max)
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
@@ -289,7 +320,11 @@ func boundedLine(r *bufio.Reader, max int) (string, error) {
 		if errors.Is(err, io.EOF) && len(line) > 0 {
 			err = nil
 		}
-		return strings.TrimRight(string(line), "\r\n"), err
+		s := strings.TrimRight(string(line), "\r\n")
+		if len(s) > max {
+			return "", fmt.Errorf("a line longer than %d bytes", max)
+		}
+		return s, err
 	}
 }
 

@@ -67,6 +67,9 @@ func ProgramName(c store.Config, repo github.Repo, product string, several bool,
 		return '-'
 	}, base)
 	base = strings.TrimLeft(base, ".-")
+	if len(base) > MaxNameLen-4 { // room for a number: "-99"
+		base = base[:MaxNameLen-4]
+	}
 	if base == "" {
 		base = "program"
 	}
@@ -80,12 +83,18 @@ func ProgramName(c store.Config, repo github.Repo, product string, several bool,
 	return name, taken
 }
 
+// MaxNameLen is the longest program name: names reach file names later.
+const MaxNameLen = 64
+
 // CheckName reports why name can't be a new program's name, or nil: it
-// keeps to 15.1's characters, isn't reserved (relup's own name, 15.8) and
-// no other program has it (15.8).
+// keeps to 15.1's characters and MaxNameLen, isn't reserved (relup's own
+// name, 15.8) and no other program has it (15.8).
 func CheckName(c store.Config, name, reserved string) error {
 	if name == "" || name[0] == '.' || name[0] == '-' {
 		return errors.New("a name starts with a letter, a digit, _ or +")
+	}
+	if len(name) > MaxNameLen {
+		return fmt.Errorf("a name has at most %d characters", MaxNameLen)
 	}
 	for _, r := range name {
 		ok := ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z') || ('0' <= r && r <= '9') || strings.ContainsRune("._+-", r)

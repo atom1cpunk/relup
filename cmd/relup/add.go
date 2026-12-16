@@ -38,7 +38,11 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	}
 
 	s, hasToken := a.session(true, 0)
-	defer a.tokenNotes(s, hasToken)
+	defer func() {
+		if ctx.Err() == nil { // stopped: nothing more is said
+			a.tokenNotes(s, hasToken)
+		}
+	}()
 	repo, from, err := s.RepoByName(ctx, owner, repoName)
 	if err == nil {
 		err = offline(from)
@@ -187,6 +191,7 @@ func (a *app) programName(ctx context.Context, cfg store.Config, repo github.Rep
 		if err != nil || answer == "" {
 			return offered, err
 		}
+		answer = strings.ToLower(answer) // as every name relup makes; commands find names by exact text
 		err = core.CheckName(cfg, answer, name)
 		if err == nil {
 			return answer, nil
@@ -238,8 +243,9 @@ func (a *app) answered(err error) (code int, done bool) {
 // (12a.4: a later program given the same name inherits nothing). A
 // confirmation first, whose default is no: a script needs --yes, or it
 // stops with exit 3 rather than taking the default. A program with a
-// trusted key also gets the security question about forgetting it (12a.4,
-// 6b.7), which --yes never answers.
+// trusted key, or a key saved in its record, also gets the security
+// question about forgetting it (12a.4, 6b.7), which --yes never answers:
+// removing and adding a program again must never get round a key.
 func cmdRemove(ctx context.Context, a *app, args []string) int {
 	l, err := a.lock(ctx)
 	if err != nil {
@@ -250,11 +256,21 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 	if code, done := a.answered(err); done {
 		return code
 	}
+	st, err := a.changingState(ctx, l)
+	if code, done := a.answered(err); done {
+		return code
+	}
 	i, err := core.FindProgram(cfg, args[0])
 	if err != nil {
 		return a.fail("%v", err)
 	}
 	p := cfg.Programs[i]
+	var savedKey []byte
+	for _, r := range st.Programs {
+		if r.Name == p.Name {
+			savedKey = r.Key
+		}
+	}
 	if !a.person && !a.flags.yes {
 		message(a.stderr, name+": removing needs a person to confirm it, or --yes\n")
 		return exitSkipped
@@ -263,8 +279,12 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 	if code, done := a.answered(err); done {
 		return code
 	}
-	if yes && p.TrustedKey != "" {
-		yes, err = a.confirmAlways(ctx, "Forget the signing key trusted for "+p.Name+"?")
+	if yes && (p.TrustedKey != "" || len(savedKey) > 0) {
+		q := "Forget " + p.Name + "'s saved signing key?"
+		if p.TrustedKey != "" {
+			q = "Forget " + p.Name + "'s signing key " + p.TrustedKey + "?"
+		}
+		yes, err = a.confirmAlways(ctx, q)
 		if code, done := a.answered(err); done {
 			return code
 		}
@@ -331,9 +351,13 @@ func cmdToken(ctx context.Context, a *app, args []string) int {
 	var token string
 	var err error
 	if a.inTerminal {
-		message(a.stderr, "GitHub token (not shown): ")
+		prompt := a.stderr
+		if a.tty != nil {
+			prompt = a.tty // stderr goes elsewhere: the prompt goes where the person types
+		}
+		message(prompt, "GitHub token (not shown): ")
 		token, err = a.readSecret(ctx)
-		message(a.stderr, "\n")
+		message(prompt, "\n")
 	} else {
 		token, err = a.readLine(ctx)
 	}
