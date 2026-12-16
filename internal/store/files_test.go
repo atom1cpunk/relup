@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
 // testDirs returns relup's folders in a new temporary home, and a lock.
@@ -75,7 +76,7 @@ func TestUpdateConfig(t *testing.T) {
 		t.Fatalf("LoadConfig() = %v, %v; want Loaded", status, err)
 	}
 	want := Config{Format: ConfigFormat, Programs: []Program{{Name: "localsend", RepoID: 1}, {Name: "zen", RepoID: 2}}}
-	if diff := cmp.Diff(want, c); diff != "" {
+	if diff := cmp.Diff(want, c, cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("LoadConfig() differs (-want +got):\n%s", diff)
 	}
 	if got := readRaw(t, d.ConfigFile()+".bak"); got != first {

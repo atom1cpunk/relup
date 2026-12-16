@@ -1,0 +1,323 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/atom1cpunk/relup/internal/core"
+	"github.com/atom1cpunk/relup/internal/github"
+	"github.com/atom1cpunk/relup/internal/safetext"
+	"github.com/atom1cpunk/relup/internal/store"
+)
+
+// none is shown for a field with no value.
+const none = "-"
+
+// table writes rows: aligned under a header in a terminal; otherwise one
+// tab-separated line per row, no header (10b). Every cell is cleaned
+// (15.6): much of it comes from GitHub.
+func (a *app) table(header []string, rows [][]string) int {
+	rows = cleanCells(rows)
+	var b strings.Builder
+	if !a.terminal {
+		for _, r := range rows {
+			b.WriteString(strings.Join(r, "\t") + "\n")
+		}
+		return output(a.stdout, a.stderr, b.String())
+	}
+	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	for _, r := range append([][]string{header}, rows...) {
+		_, _ = fmt.Fprintln(w, strings.Join(r, "\t"))
+	}
+	_ = w.Flush()
+	return output(a.stdout, a.stderr, b.String())
+}
+
+// programs reads the tracked programs, saying how to add one when there
+// are none.
+func (a *app) programs() (store.Config, bool, int) {
+	cfg, err := a.loadConfig()
+	if err != nil {
+		return cfg, false, a.fail("%v", err)
+	}
+	if len(cfg.Programs) == 0 {
+		a.say("No programs yet: add one with '%s add <link | owner/repo>'.\n", name)
+		return cfg, false, exitOK
+	}
+	return cfg, true, exitOK
+}
+
+// cmdList shows the tracked programs without asking GitHub (10a): the
+// newest version from the last check. Piped, each line has these fields,
+// tab-separated, in this order: name, owner/repo, installed version, newest
+// version, when GitHub last confirmed it (RFC 3339); "-" for none.
+func cmdList(ctx context.Context, a *app, _ []string) int {
+	cfg, ok, code := a.programs()
+	if !ok {
+		return code
+	}
+	t, _, err := a.target()
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	s, _ := a.session(false, 0)
+	var rows [][]string
+	for _, p := range cfg.Programs {
+		c, err := core.CheckProgram(ctx, s, p, t, "")
+		newest, checked := none, none
+		if err == nil && c.Search.Choice.Found() {
+			newest = c.Search.Choice.Best.Version
+		}
+		if err == nil {
+			checked = a.when(c.Search.From.Saved)
+		} else if !errors.Is(err, github.ErrNotChecked) {
+			return a.fail("%s: %v", p.Name, err)
+		}
+		rows = append(rows, []string{p.Name, p.Owner + "/" + p.Repo, none, newest, checked})
+	}
+	return a.table([]string{"PROGRAM", "REPOSITORY", "INSTALLED", "NEWEST", "CHECKED"}, rows)
+}
+
+// when shows a time: its age in a terminal, RFC 3339 for scripts.
+func (a *app) when(t time.Time) string {
+	if t.IsZero() {
+		return none
+	}
+	if a.terminal {
+		return core.Age(a.now(), t)
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// cmdCheck asks GitHub what's new for every program and changes nothing
+// (10a). Exit 4 when an update is available, 1 when a program couldn't be
+// checked (offline, the rate limit, a repository gone; 3b.4). Piped, each
+// line has these fields, tab-separated, in this order: name, installed
+// version, newest version, status (update, current, unknown, none,
+// unclear, failed).
+func cmdCheck(ctx context.Context, a *app, _ []string) int {
+	cfg, ok, code := a.programs()
+	if !ok {
+		return code
+	}
+	t, _, err := a.target()
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	s, hasToken := a.session(true, 0)
+	var rows [][]string
+	var notes []string
+	exit := exitOK
+	limited := false
+	for _, p := range cfg.Programs {
+		c, err := core.CheckProgram(ctx, s, p, t, "")
+		if ctx.Err() != nil {
+			return exitFailure // stopped: main's exit code says how
+		}
+		status, word := checkStatus(c, err, a.now())
+		if err != nil || c.Search.From.Problem != nil {
+			exit = combineExit(exit, exitFailure)
+		} else if c.Update {
+			exit = combineExit(exit, exitUpdates)
+		}
+		var rl *github.RateLimitError
+		if errors.As(err, &rl) || errors.As(c.Search.From.Problem, &rl) {
+			limited = true
+		}
+		newest := none
+		if v := c.Search.Choice.Best.Version; v != "" {
+			newest = v
+		}
+		if a.terminal {
+			rows = append(rows, []string{p.Name, none, newest, status})
+		} else {
+			rows = append(rows, []string{p.Name, none, newest, word})
+		}
+		notes = append(notes, checkNotes(a, c)...)
+	}
+	if code := a.table([]string{"PROGRAM", "INSTALLED", "NEWEST", "STATUS"}, rows); code != exitOK {
+		return code
+	}
+	for _, n := range notes {
+		a.say("%s\n", n)
+	}
+	if s.TokenRejected() {
+		a.say("GitHub rejected the token (expired or revoked?): replace it with '%s token set'.\n", name)
+	}
+	if limited && !hasToken {
+		a.say("A GitHub token raises the limit: '%s token set'.\n", name)
+	}
+	return exit
+}
+
+// checkStatus returns a program's status for a person and for scripts.
+func checkStatus(c core.Check, err error, now time.Time) (string, string) {
+	var nf *github.NotFoundError
+	var rl *github.RateLimitError
+	var un *github.UnavailableError
+	switch {
+	case errors.As(err, &nf):
+		return "the repository is gone from GitHub", "failed"
+	case errors.As(err, &rl):
+		return rl.Error(), "failed"
+	case errors.As(err, &un):
+		return un.Error(), "failed"
+	case err != nil:
+		return safetext.Line(err.Error()), "failed"
+	}
+	ch := c.Search.Choice
+	var status, word string
+	switch {
+	case len(ch.Unclear) > 0:
+		status, word = fmt.Sprintf("versions %s and %s can't be compared", ch.Unclear[0].Version, ch.Unclear[1].Version), "unclear"
+	case !ch.Found() && c.Search.GaveUp:
+		status, word = fmt.Sprintf("no file for this system in the last %d releases", core.MaxPages*github.PerPage), "none"
+	case !ch.Found():
+		status, word = "no release with a file for this system", "none"
+	case c.Update:
+		status, word = "update available", "update"
+	case c.CantCompare:
+		status, word = "versions can't be compared", "unclear"
+	case c.InstalledNewer:
+		status, word = "installed version is newer; never downgraded", "current"
+	case c.Installed == "":
+		status, word = "installed version unknown", "unknown"
+	default:
+		status, word = "up to date", "current"
+	}
+	if p := c.Search.From.Problem; p != nil {
+		status += fmt.Sprintf(" (saved answer, %s; %v)", core.Age(now, c.Search.From.Saved), p)
+	}
+	return status, word
+}
+
+// checkNotes returns the one-line notes about a program (4a, 4c.6, 4d.6,
+// 5b.7): never questions.
+func checkNotes(a *app, c core.Check) []string {
+	var notes []string
+	p := c.Program.Name
+	if c.MovedTo != "" {
+		notes = append(notes, fmt.Sprintf("%s: the repository is now %s (was %s/%s)", p, safetext.Line(c.MovedTo), c.Program.Owner, c.Program.Repo))
+	}
+	if r := c.RenamedProduct; r != nil {
+		notes = append(notes, fmt.Sprintf("%s: no release since %s; the repository now also publishes %q", p, r.First.Format("January 2006"), safetext.Line(r.Name)))
+	}
+	if c.Misses >= core.MissRun && c.Search.Choice.Found() {
+		notes = append(notes, fmt.Sprintf("%s: no matching file in the last %d releases", p, c.Misses))
+	}
+	if r := c.Search.Choice.Reset; r != nil {
+		notes = append(notes, fmt.Sprintf("%s: %s was published %s, after %s: the version numbers may have been reset", p, r.Version, a.when(r.Release.Published), c.Search.Choice.Best.Version))
+	}
+	return notes
+}
+
+// cmdInfo shows everything about one program, or without one, the system
+// check (10a; basic until later phases add installs and keys).
+func cmdInfo(_ context.Context, a *app, args []string) int {
+	if len(args) == 0 {
+		return a.systemInfo()
+	}
+	cfg, err := a.loadConfig()
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	i, err := core.FindProgram(cfg, args[0])
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	p := cfg.Programs[i]
+	product := p.Product
+	if product == "" {
+		product = "plain version tags"
+	}
+	file := p.FilePattern
+	if file == "" {
+		file = "chosen at each check"
+	}
+	rows := [][]string{
+		{"Program", p.Name},
+		{"Repository", fmt.Sprintf("%s/%s (GitHub ID %d)", p.Owner, p.Repo, p.RepoID)},
+		{"Product", product},
+		{"Pre-releases", yesNo(p.Prereleases)},
+		{"File", file},
+		{"Single file", yesNo(p.SingleFile)},
+		{"Installed", "unknown"},
+	}
+	return a.pairs(rows)
+}
+
+// systemInfo shows the system check: what relup found about this system.
+func (a *app) systemInfo() int {
+	_, sys, err := a.target()
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	token := "none ('" + name + " token set' raises GitHub's limit)"
+	switch {
+	case strings.TrimSpace(a.getenv("GITHUB_TOKEN")) != "":
+		token = "from GITHUB_TOKEN" //nolint:gosec // G101: where the token came from, not a token
+	default:
+		_, err := store.ReadToken(a.dirs.TokenFile())
+		var tfe *store.TokenFileError
+		switch {
+		case err == nil:
+			token = "saved"
+		case errors.As(err, &tfe):
+			token = fmt.Sprintf("not used: %s %s (%s)", tfe.Path, tfe.Problem, tfe.Fix)
+		}
+	}
+	formatText := sys.Format.String()
+	if formatText == "none" {
+		formatText = "none: single files only"
+	}
+	return a.pairs([][]string{
+		{"System", safetext.Line(sys.OS.PrettyName)},
+		{"Packages", formatText},
+		{"Processor", sys.Arch},
+		{"GitHub token", token},
+		{"Settings", a.dirs.Config},
+		{"Records", a.dirs.State},
+		{"Cache", a.dirs.Cache},
+	})
+}
+
+// pairs writes name and value pairs: aligned in a terminal, tab-separated
+// otherwise. Values are cleaned, as in table.
+func (a *app) pairs(rows [][]string) int {
+	rows = cleanCells(rows)
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	sep := "\t"
+	for _, r := range rows {
+		if a.terminal {
+			_, _ = fmt.Fprintln(w, r[0]+":"+sep+r[1])
+		} else {
+			b.WriteString(r[0] + "\t" + r[1] + "\n")
+		}
+	}
+	_ = w.Flush()
+	return output(a.stdout, a.stderr, b.String())
+}
+
+// cleanCells returns rows with every cell made safe for one line (15.6).
+func cleanCells(rows [][]string) [][]string {
+	out := make([][]string, len(rows))
+	for i, r := range rows {
+		out[i] = make([]string, len(r))
+		for j, c := range r {
+			out[i][j] = safetext.Line(c)
+		}
+	}
+	return out
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}

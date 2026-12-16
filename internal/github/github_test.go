@@ -220,3 +220,22 @@ func TestRepo(t *testing.T) {
 		t.Error("RepoByName() with a slash in the owner succeeded")
 	}
 }
+
+func TestSavedOnly(t *testing.T) {
+	fk := newFake(t)
+	s := NewSession(nil, fk.cache, day1, 0)
+	if _, _, _, err := s.Releases(t.Context(), 52733423, 1); !errors.Is(err, ErrNotChecked) {
+		t.Errorf("Releases() with nothing saved and no client = %v, want ErrNotChecked", err)
+	}
+	if _, _, _, err := fk.session(day1, 0).Releases(t.Context(), 52733423, 1); err != nil {
+		t.Fatal(err)
+	}
+	before := len(fk.s.Requests())
+	releases, _, from, err := NewSession(nil, fk.cache, day1.Add(48*time.Hour), 0).Releases(t.Context(), 52733423, 1)
+	if err != nil || len(releases) != 2 || !from.Saved.Equal(day1) || from.Problem != nil {
+		t.Errorf("Releases() from saved answers only = %d, %+v, %v; want the saved answer", len(releases), from, err)
+	}
+	if n := len(fk.s.Requests()); n != before {
+		t.Errorf("a session without a client made %d requests", n-before)
+	}
+}

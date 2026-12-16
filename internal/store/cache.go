@@ -73,6 +73,7 @@ func (c *Cache) Put(key string, a Answer) error {
 // Clean removes answers not saved for maxAge (3b.5: 30 days), and any file
 // that isn't an answer.
 func (c *Cache) Clean(now time.Time, maxAge time.Duration) error {
+	const staleTemp = time.Hour
 	entries, err := os.ReadDir(c.dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -86,7 +87,16 @@ func (c *Cache) Clean(now time.Time, maxAge time.Duration) error {
 		if err != nil {
 			continue
 		}
-		if !strings.HasSuffix(e.Name(), ".json") || !info.Mode().IsRegular() || now.Sub(info.ModTime()) > maxAge {
+		age := now.Sub(info.ModTime())
+		if isTemp(e.Name()) {
+			// Another run may be about to rename it (list and check take
+			// no lock): only one left by a crash goes.
+			if age > staleTemp {
+				errs = append(errs, removeAll(filepath.Join(c.dir, e.Name())))
+			}
+			continue
+		}
+		if !strings.HasSuffix(e.Name(), ".json") || !info.Mode().IsRegular() || age > maxAge {
 			errs = append(errs, removeAll(filepath.Join(c.dir, e.Name())))
 		}
 	}
@@ -94,4 +104,9 @@ func (c *Cache) Clean(now time.Time, maxAge time.Duration) error {
 		return fmt.Errorf("cleaning the GitHub cache: %w", err)
 	}
 	return nil
+}
+
+// isTemp reports whether name is WriteFile's temporary file.
+func isTemp(name string) bool {
+	return strings.HasPrefix(name, ".") && strings.Contains(name, ".tmp-")
 }

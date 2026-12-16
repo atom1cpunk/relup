@@ -171,12 +171,6 @@ func TestRun(t *testing.T) {
 			wantCode:   1,
 			wantStderr: "relup: update isn't built yet\n",
 		},
-		{
-			name:       "an action not built yet",
-			args:       []string{"token", "set"},
-			wantCode:   1,
-			wantStderr: "relup: token isn't built yet\n",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

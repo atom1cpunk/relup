@@ -1,0 +1,498 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/atom1cpunk/relup/internal/fetch"
+	"github.com/atom1cpunk/relup/internal/github/githubtest"
+	"github.com/atom1cpunk/relup/internal/store"
+	"github.com/atom1cpunk/relup/internal/system"
+)
+
+var testNow = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+
+// world is a test's outside world: the fake GitHub, a Fedora system, and
+// relup's folders in a temporary home.
+type world struct {
+	t      *testing.T
+	gh     *githubtest.Server
+	home   string
+	vars   map[string]string
+	person bool
+	stdin  string
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	gh := githubtest.NewServer(t)
+	gh.AddRepo(githubtest.Repo{ID: 52733423, Owner: "keepassxreboot", Name: "keepassxc", Releases: []githubtest.Release{
+		{ID: 3, TagName: "2.8.0", PublishedAt: testNow.Add(-48 * time.Hour), Assets: []githubtest.Asset{
+			{ID: 30, Name: "KeePassXC-2.8.0-1-x86_64.AppImage", Data: []byte("a")},
+			{ID: 31, Name: "KeePassXC-2.8.0-x86_64.AppImage", Data: []byte("a")},
+			{ID: 32, Name: "KeePassXC-2.8.0-x64.zip", Data: []byte("w")},
+		}},
+		{ID: 2, TagName: "2.7.10", PublishedAt: testNow.Add(-90 * 24 * time.Hour), Assets: []githubtest.Asset{
+			{ID: 20, Name: "KeePassXC-2.7.10-x86_64.AppImage", Data: []byte("a")},
+		}},
+	}})
+	gh.AddRepo(githubtest.Repo{ID: 2, Owner: "ente-io", Name: "ente", Releases: []githubtest.Release{
+		{ID: 5, TagName: "auth-v4.4.27", Name: "Ente Auth v4.4.27", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 50, Name: "ente-auth-v4.4.27-x86_64.AppImage", Data: []byte("a")}}},
+		{ID: 4, TagName: "cli-v0.2.3", Name: "Ente CLI v0.2.3", PublishedAt: testNow.Add(-2 * time.Hour), Assets: []githubtest.Asset{{ID: 40, Name: "ente-cli-v0.2.3-linux-amd64.tar.gz", Data: []byte("a")}}},
+	}})
+	gh.AddRepo(githubtest.Repo{ID: selfRepoID, Owner: "atom1cpunk", Name: "relup"})
+	home := t.TempDir()
+	return &world{t: t, gh: gh, home: home, vars: map[string]string{}}
+}
+
+// run runs relup in the world and returns its exit code, stdout and stderr.
+func (w *world) run(args ...string) (int, string, string) {
+	w.t.Helper()
+	return w.runCtx(w.t.Context(), strings.NewReader(w.stdin), args...)
+}
+
+// runCtx runs relup with its own context and standard input.
+func (w *world) runCtx(ctx context.Context, stdin io.Reader, args ...string) (int, string, string) {
+	w.t.Helper()
+	var stdout, stderr bytes.Buffer
+	u, _ := url.Parse(w.gh.URL)
+	e := env{
+		stdout:  &stdout,
+		stderr:  &stderr,
+		stdin:   stdin,
+		version: testRelease,
+		getenv:  func(k string) string { return w.vars[k] },
+		home:    w.home,
+		person:  w.person,
+		now:     func() time.Time { return testNow },
+		goarch:  "amd64",
+		fetchOptions: fetch.Options{
+			Hosts:   fetch.Hosts{API: u.Host},
+			RootCAs: w.gh.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+		},
+		detect: func() (*system.System, error) {
+			return &system.System{OS: system.OSRelease{ID: "fedora", VersionID: "45", PrettyName: "Fedora Linux 45"}, Format: system.RPM, Arch: "x86_64"}, nil
+		},
+		readSecret: func(context.Context) (string, error) { return w.stdin, nil },
+		lockWait:   300 * time.Millisecond,
+	}
+	code := run(ctx, args, e)
+	return code, stdout.String(), stderr.String()
+}
+
+func (w *world) dirs() store.Dirs {
+	w.t.Helper()
+	d, err := store.XDGDirs(func(k string) string { return w.vars[k] }, w.home, name)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return d
+}
+
+func (w *world) config() store.Config {
+	w.t.Helper()
+	c, _, err := store.LoadConfig(w.dirs())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return c
+}
+
+func TestAdd(t *testing.T) {
+	w := newWorld(t)
+	code, _, stderr := w.run("add", "https://github.com/keepassxreboot/keepassxc/releases")
+	if code != exitOK || stderr != "Added keepassxc (keepassxreboot/keepassxc): 2.8.0, KeePassXC-2.8.0-1-x86_64.AppImage.\n" {
+		t.Fatalf("add = %d, %q; want the program added", code, stderr)
+	}
+	c := w.config()
+	if len(c.Programs) != 1 {
+		t.Fatalf("config has %+v, want one program", c.Programs)
+	}
+	p := c.Programs[0]
+	if p.Name != "keepassxc" || p.RepoID != 52733423 || p.FilePattern != "KeePassXC-{version}-x86_64.AppImage" || p.Product != "" {
+		t.Errorf("the program = %+v", p)
+	}
+
+	// Again: already tracked, nothing changes.
+	code, _, stderr = w.run("add", "keepassxreboot/keepassxc")
+	if code != exitOK || !strings.Contains(stderr, "already tracked as keepassxc") {
+		t.Errorf("add again = %d, %q; want already tracked", code, stderr)
+	}
+	if n := len(w.config().Programs); n != 1 {
+		t.Errorf("add again left %d programs, want 1", n)
+	}
+}
+
+func TestAddRefused(t *testing.T) {
+	tests := []struct {
+		name       string
+		arg        string
+		person     bool
+		wantCode   int
+		wantStderr string
+	}{
+		{"relup itself", "atom1cpunk/relup", false, exitFailure, "relup updates itself: run 'relup self-update'"},
+		{"a missing repository, nobody to search", "nosuch/repo", false, exitSkipped, "nosuch/repo doesn't exist on GitHub"},
+		{"a missing repository", "nosuch/repo", true, exitFailure, "nosuch/repo doesn't exist on GitHub"},
+		{"a name: searching comes later", "keepassxc", false, exitFailure, "searching by name comes in a later version"},
+		{"another site", "https://gitlab.com/o/r", false, exitFailure, "isn't a github.com link"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.person = tt.person
+			code, _, stderr := w.run("add", tt.arg)
+			if code != tt.wantCode || !strings.Contains(stderr, tt.wantStderr) {
+				t.Errorf("add %s = %d, %q; want %d, %q", tt.arg, code, stderr, tt.wantCode, tt.wantStderr)
+			}
+			if c := w.config(); len(c.Programs) != 0 {
+				t.Errorf("add %s saved %+v", tt.arg, c.Programs)
+			}
+		})
+	}
+}
+
+func TestAddSeveralProducts(t *testing.T) {
+	w := newWorld(t)
+	if code, _, stderr := w.run("add", "ente-io/ente"); code != exitSkipped || !strings.Contains(stderr, "needs a person") {
+		t.Errorf("add of two products with nobody to choose = %d, %q; want exit 3", code, stderr)
+	}
+	w.person, w.stdin = true, "2\n"
+	code, _, stderr := w.run("add", "ente-io/ente")
+	if code != exitOK || !strings.Contains(stderr, "Which one?\n  1. Ente Auth\n  2. Ente CLI\n") || !strings.Contains(stderr, "Added ente-cli (ente-io/ente): 0.2.3") {
+		t.Fatalf("add choosing the CLI = %d, %q", code, stderr)
+	}
+	if p := w.config().Programs[0]; p.Product != "cli-" || len(p.Prefixes) != 2 {
+		t.Errorf("the program = %+v, want the cli- product with both prefixes known", p)
+	}
+	// The other one: chosen silently, named with its product.
+	w.person = false
+	code, _, stderr = w.run("add", "ente-io/ente")
+	if code != exitOK || !strings.Contains(stderr, "Added ente-auth (ente-io/ente)") {
+		t.Errorf("add of the remaining product = %d, %q", code, stderr)
+	}
+	// owner/repo names neither now.
+	if code, _, stderr := w.run("info", "ente-io/ente"); code != exitFailure || !strings.Contains(stderr, "name one of ente-cli, ente-auth") {
+		t.Errorf("info ente-io/ente = %d, %q; want the two names", code, stderr)
+	}
+}
+
+func TestListAndCheck(t *testing.T) {
+	w := newWorld(t)
+	if code, stdout, stderr := w.run("list"); code != exitOK || stdout != "" || !strings.Contains(stderr, "No programs yet") {
+		t.Errorf("list with no programs = %d, %q, %q", code, stdout, stderr)
+	}
+	if code, _, stderr := w.run("add", "keepassxreboot/keepassxc"); code != exitOK {
+		t.Fatalf("add = %d, %q", code, stderr)
+	}
+	code, stdout, _ := w.run("list")
+	if want := "keepassxc\tkeepassxreboot/keepassxc\t-\t2.8.0\t2026-12-15T12:00:00Z\n"; code != exitOK || stdout != want {
+		t.Errorf("list = %d, %q; want %q", code, stdout, want)
+	}
+	before := len(w.gh.Requests())
+	w.run("list")
+	if n := len(w.gh.Requests()); n != before {
+		t.Errorf("list asked GitHub %d times, want never", n-before)
+	}
+
+	code, stdout, _ = w.run("check")
+	if want := "keepassxc\t-\t2.8.0\tunknown\n"; code != exitOK || stdout != want {
+		t.Errorf("check = %d, %q; want %q", code, stdout, want)
+	}
+
+	// Offline: the saved answer, marked, and exit 1 (3b.4).
+	w.gh.FailNext(1, http.StatusBadGateway)
+	code, stdout, _ = w.run("check")
+	if code != exitFailure || !strings.Contains(stdout, "keepassxc\t-\t2.8.0\t") {
+		t.Errorf("check with GitHub failing = %d, %q; want exit 1 with the saved answer", code, stdout)
+	}
+
+	// The rate limit, without a token: suggest one.
+	w.gh.SetRateLimit(0, testNow.Add(time.Hour))
+	code, _, stderr := w.run("check")
+	if code != exitFailure || !strings.Contains(stderr, "A GitHub token raises the limit") {
+		t.Errorf("check at the rate limit = %d, %q; want exit 1 and the token suggested", code, stderr)
+	}
+}
+
+func TestCheckTerminal(t *testing.T) {
+	w := newWorld(t)
+	w.run("add", "keepassxreboot/keepassxc")
+	var stdout, stderr bytes.Buffer
+	u, _ := url.Parse(w.gh.URL)
+	e := env{
+		stdout: &stdout, stderr: &stderr, stdin: strings.NewReader(""), version: testRelease,
+		getenv: func(string) string { return "" }, home: w.home, terminal: true,
+		now: func() time.Time { return testNow }, goarch: "amd64",
+		fetchOptions: fetch.Options{Hosts: fetch.Hosts{API: u.Host}, RootCAs: w.gh.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs},
+		detect: func() (*system.System, error) {
+			return &system.System{OS: system.OSRelease{ID: "fedora", VersionID: "45"}, Format: system.RPM, Arch: "x86_64"}, nil
+		},
+		lockWait: time.Second,
+	}
+	if code := run(t.Context(), []string{"check"}, e); code != exitOK {
+		t.Fatalf("check = %d, %q", code, stderr.String())
+	}
+	want := "PROGRAM    INSTALLED  NEWEST  STATUS\nkeepassxc  -          2.8.0   installed version unknown\n"
+	if stdout.String() != want {
+		t.Errorf("check in a terminal = %q, want %q", stdout.String(), want)
+	}
+}
+
+func TestRemove(t *testing.T) {
+	w := newWorld(t)
+	w.run("add", "keepassxreboot/keepassxc")
+	if code, _, stderr := w.run("remove", "keepassxc"); code != exitSkipped || !strings.Contains(stderr, "needs a person") {
+		t.Errorf("remove with nobody to confirm = %d, %q; want exit 3", code, stderr)
+	}
+	w.person, w.stdin = true, "\n"
+	if code, _, stderr := w.run("remove", "keepassxc"); code != exitOK || !strings.Contains(stderr, "Cancelled") || len(w.config().Programs) != 1 {
+		t.Errorf("remove answered with Enter = %d, %q; want cancelled, nothing removed", code, stderr)
+	}
+	w.person = false
+	if code, _, stderr := w.run("remove", "--yes", "keepassxreboot/keepassxc"); code != exitOK || stderr != "Stopped tracking keepassxc.\n" {
+		t.Errorf("remove --yes = %d, %q", code, stderr)
+	}
+	if n := len(w.config().Programs); n != 0 {
+		t.Errorf("after remove the config has %d programs", n)
+	}
+	if code, _, stderr := w.run("remove", "--yes", "keepassxc"); code != exitFailure || !strings.Contains(stderr, "no such program") {
+		t.Errorf("remove of a program not tracked = %d, %q", code, stderr)
+	}
+}
+
+func TestToken(t *testing.T) {
+	w := newWorld(t)
+	w.stdin = "github_pat_abc\n"
+	if code, _, stderr := w.run("token", "set"); code != exitOK || stderr != "Token saved.\n" {
+		t.Fatalf("token set = %d, %q", code, stderr)
+	}
+	path := w.dirs().TokenFile()
+	if tok, err := store.ReadToken(path); err != nil || tok != "github_pat_abc" {
+		t.Errorf("the saved token = %q, %v", tok, err)
+	}
+	// The token goes to the API with check.
+	w.gh.SetToken("github_pat_abc")
+	w.run("add", "keepassxreboot/keepassxc")
+	if r := w.gh.Requests(); r[len(r)-1].Authorization != "Bearer github_pat_abc" {
+		t.Errorf("the API request carried %q, want the saved token", r[len(r)-1].Authorization)
+	}
+	// From the terminal, not shown.
+	w.person, w.stdin = true, "github_pat_def"
+	if code, _, stderr := w.run("token", "set"); code != exitOK || !strings.Contains(stderr, "GitHub token (not shown): ") {
+		t.Errorf("token set in a terminal = %d, %q", code, stderr)
+	}
+	if code, _, _ := w.run("token", "remove"); code != exitOK {
+		t.Errorf("token remove = %d", code)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("after token remove the file is still there: %v", err)
+	}
+	w.person, w.stdin = false, "has spaces in it\n"
+	if code, _, _ := w.run("token", "set"); code != exitFailure {
+		t.Errorf("token set of a bad token = %d, want 1", code)
+	}
+}
+
+func TestTokenFileTooOpen(t *testing.T) {
+	w := newWorld(t)
+	w.stdin = "github_pat_abc\n"
+	w.run("token", "set")
+	if err := os.Chmod(w.dirs().TokenFile(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.run("add", "keepassxreboot/keepassxc")
+	_, _, stderr := w.run("check")
+	if !strings.Contains(stderr, "can be read by others") || !strings.Contains(stderr, "not using it (run: chmod 600") {
+		t.Errorf("check with a token file others can read: stderr %q, want it ignored and how to fix it", stderr)
+	}
+	if r := w.gh.Requests(); r[len(r)-1].Authorization != "" {
+		t.Errorf("the token from a file others can read was sent: %q", r[len(r)-1].Authorization)
+	}
+}
+
+func TestInfo(t *testing.T) {
+	w := newWorld(t)
+	w.run("add", "keepassxreboot/keepassxc")
+	code, stdout, _ := w.run("info", "keepassxc")
+	for _, want := range []string{"Program\tkeepassxc\n", "Repository\tkeepassxreboot/keepassxc (GitHub ID 52733423)\n", "File\tKeePassXC-{version}-x86_64.AppImage\n", "Installed\tunknown\n"} {
+		if code != exitOK || !strings.Contains(stdout, want) {
+			t.Errorf("info keepassxc = %d, %q; want %q in it", code, stdout, want)
+		}
+	}
+	code, stdout, _ = w.run("info")
+	for _, want := range []string{"System\tFedora Linux 45\n", "Packages\trpm\n", "Processor\tx86_64\n", "GitHub token\tnone"} {
+		if code != exitOK || !strings.Contains(stdout, want) {
+			t.Errorf("info = %d, %q; want %q in it", code, stdout, want)
+		}
+	}
+	w.vars["GITHUB_TOKEN"] = "x"
+	if _, stdout, _ := w.run("info"); !strings.Contains(stdout, "GitHub token\tfrom GITHUB_TOKEN\n") {
+		t.Errorf("info with GITHUB_TOKEN = %q", stdout)
+	}
+}
+
+// TestLockBusy checks a changing command while another run holds the
+// lock: a script waits a while, then fails saying why (2b).
+func TestLockBusy(t *testing.T) {
+	w := newWorld(t)
+	d := w.dirs()
+	l, err := store.AcquireLock(t.Context(), d.LockFile(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Release() }()
+	start := time.Now()
+	code, _, stderr := w.run("add", "keepassxreboot/keepassxc")
+	if code != exitFailure || !strings.Contains(stderr, "waiting for another relup (PID") || !strings.Contains(stderr, "another relup is running") {
+		t.Errorf("add while locked = %d, %q; want a wait, then exit 1", code, stderr)
+	}
+	if d := time.Since(start); d < 250*time.Millisecond {
+		t.Errorf("add gave up after %v, want it to wait", d)
+	}
+	// Read-only commands don't wait.
+	if code, _, _ := w.run("list"); code != exitOK {
+		t.Errorf("list while locked = %d, want 0", code)
+	}
+}
+
+func TestConfigNewer(t *testing.T) {
+	w := newWorld(t)
+	path := w.dirs().ConfigFile()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"format": 99, "programs": [{"name": "zen", "repo_id": 1, "owner": "zen-browser", "repo": "desktop", "future": 1}]}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, _ := w.run("list"); code != exitOK || !strings.HasPrefix(stdout, "zen\t") {
+		t.Errorf("list with a newer config = %d, %q; want it read", code, stdout)
+	}
+	if code, _, stderr := w.run("remove", "--yes", "zen"); code != exitFailure || !strings.Contains(stderr, "newer version") {
+		t.Errorf("remove with a newer config = %d, %q; want refused", code, stderr)
+	}
+}
+
+// TestCtrlCAtQuestion checks that a stop while a question waits ends the
+// run at once, changing nothing, whatever is typed afterwards.
+func TestCtrlCAtQuestion(t *testing.T) {
+	w := newWorld(t)
+	w.run("add", "keepassxreboot/keepassxc")
+	w.person = true
+	in, typed := io.Pipe()
+	defer func() { _ = typed.Close() }()
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	start := time.Now()
+	code, _, stderr := w.runCtx(ctx, in, "remove", "keepassxc")
+	if code != exitFailure || time.Since(start) > 5*time.Second {
+		t.Errorf("remove stopped at its question = %d after %v, %q; want 1 at once", code, time.Since(start), stderr)
+	}
+	go func() { _, _ = typed.Write([]byte("y\n")) }()
+	if n := len(w.config().Programs); n != 1 {
+		t.Errorf("a stopped remove changed the config: %d programs", n)
+	}
+}
+
+// TestOutputCleaned checks that text from outside never reaches the
+// terminal raw (15.6): a right-to-left override in a saved program's
+// fields and in an argument echoed in an error.
+func TestOutputCleaned(t *testing.T) {
+	w := newWorld(t)
+	path := w.dirs().ConfigFile()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"format": 2, "programs": [{"name": "zen", "repo_id": 1, "owner": "zen-browser", "repo": "desktop", "product": "\u202eauth-", "file_pattern": "zen-{version}\u202e.AppImage"}]}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"info", "zen"}, {"list"}, {"remove", "--yes", "\u202ezen"}, {"add", "\u202eo/r"}} {
+		_, stdout, stderr := w.run(args...)
+		if strings.ContainsRune(stdout+stderr, '\u202e') {
+			t.Errorf("relup %q wrote a right-to-left override: %q, %q", args, stdout, stderr)
+		}
+	}
+}
+
+// TestAddOffline checks that add never works from saved answers: after a
+// cancelled add saved GitHub's answers, a retry while GitHub fails is
+// refused, saying why (3b.4).
+func TestAddOffline(t *testing.T) {
+	w := newWorld(t)
+	w.person, w.stdin = true, "\n"
+	if code, _, stderr := w.run("add", "ente-io/ente"); code != exitOK || !strings.Contains(stderr, "Cancelled") {
+		t.Fatalf("add, cancelled = %d, %q", code, stderr)
+	}
+	w.person = false
+	w.gh.FailNext(100, http.StatusBadGateway)
+	code, _, stderr := w.run("add", "ente-io/ente")
+	if code != exitFailure || !strings.Contains(stderr, "adding needs GitHub") {
+		t.Errorf("add with GitHub failing = %d, %q; want refused", code, stderr)
+	}
+	if n := len(w.config().Programs); n != 0 {
+		t.Errorf("add with GitHub failing saved %d programs", n)
+	}
+}
+
+// TestDamagedConfig checks 2a: read-only commands name a damaged
+// config.json; a changing one needs a person, even with --yes, and offers
+// the previous good copy, then starting again.
+func TestDamagedConfig(t *testing.T) {
+	w := newWorld(t)
+	w.run("add", "keepassxreboot/keepassxc")
+	w.run("add", "ente-io/ente") // nobody to choose: nothing saved
+	path := w.dirs().ConfigFile()
+	damage := func() {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(`{"format": 2, "programs": [`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	damage()
+	if code, _, stderr := w.run("list"); code != exitFailure || !strings.Contains(stderr, "restore or reset it") {
+		t.Errorf("list with a damaged config = %d, %q", code, stderr)
+	}
+	if code, _, _ := w.run("remove", "--yes", "keepassxc"); code != exitSkipped {
+		t.Errorf("remove --yes with a damaged config and nobody to ask = %d, want %d", code, exitSkipped)
+	}
+
+	// No previous good copy yet (one write so far): starting again is offered.
+	w.person, w.stdin = true, "y\n"
+	code, _, stderr := w.run("--yes", "remove", "keepassxc")
+	if !strings.Contains(stderr, "Start again with no programs?") || !strings.Contains(stderr, "no such program") || code != exitFailure {
+		t.Errorf("remove after starting again = %d, %q", code, stderr)
+	}
+	if _, err := os.Stat(path + ".damaged"); err != nil {
+		t.Errorf("the damaged file wasn't kept: %v", err)
+	}
+
+	// Two writes: a previous good copy exists.
+	w.person = false
+	w.run("add", "keepassxreboot/keepassxc")
+	w.stdin = "1\n"
+	w.person = true
+	w.run("add", "ente-io/ente")
+	damage()
+	w.stdin = "\n\n" // --yes doesn't answer these questions
+	if code, _, stderr := w.run("remove", "--yes", "keepassxc"); code != exitOK || !strings.Contains(stderr, "Cancelled") {
+		t.Errorf("remove --yes, both questions answered no = %d, %q; want cancelled", code, stderr)
+	}
+	if code, _, _ := w.run("list"); code != exitFailure {
+		t.Errorf("after cancelling, list = %d; want the config still damaged", code)
+	}
+	w.stdin = "y\n"
+	code, _, stderr = w.run("remove", "--yes", "keepassxc")
+	if code != exitOK || !strings.Contains(stderr, "Restored from the previous copy") || !strings.Contains(stderr, "Stopped tracking keepassxc") {
+		t.Errorf("remove after restoring = %d, %q", code, stderr)
+	}
+}

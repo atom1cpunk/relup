@@ -125,8 +125,13 @@ type answer struct {
 	from From
 }
 
+// ErrNotChecked reports that a session that only reads saved answers has
+// none for a request: GitHub hasn't been asked yet.
+var ErrNotChecked = errors.New("not checked yet")
+
 // NewSession returns a session asking through f, saving answers in cache.
-// now is the action's time.
+// now is the action's time. With f nil the session only reads saved
+// answers, whatever their age (list never asks GitHub, 10a).
 func NewSession(f *fetch.Client, cache *store.Cache, now time.Time, maxAge time.Duration) *Session {
 	return &Session{
 		fetch: f, cache: cache, now: now, maxAge: maxAge,
@@ -145,6 +150,12 @@ func (s *Session) get(ctx context.Context, path string) ([]byte, From, error) {
 		return a.body, a.from, nil
 	}
 	saved, have := s.cache.Get(path)
+	if s.fetch == nil {
+		if !have {
+			return nil, From{}, ErrNotChecked
+		}
+		return s.keep(path, saved.Body, From{Saved: saved.Saved})
+	}
 	if have && s.maxAge > 0 && s.now.Sub(saved.Saved) < s.maxAge {
 		return s.keep(path, saved.Body, From{Saved: saved.Saved})
 	}

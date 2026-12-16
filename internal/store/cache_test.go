@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
 func TestCache(t *testing.T) {
@@ -58,6 +59,22 @@ func TestCacheClean(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "stray.txt"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Another run's temporary file, about to be renamed, stays; one left
+	// by a crash goes.
+	writing := "." + filepath.Base(c.file("x")) + ".tmp-1"
+	crashed := "." + filepath.Base(c.file("y")) + ".tmp-2"
+	for _, n := range []string{writing, crashed} {
+		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	minuteAgo, hourAgo := now.Add(-time.Minute), now.Add(-61*time.Minute)
+	if err := os.Chtimes(filepath.Join(dir, writing), minuteAgo, minuteAgo); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(dir, crashed), hourAgo, hourAgo); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.Clean(now, 30*24*time.Hour); err != nil {
 		t.Fatalf("Clean() returned error %v", err)
 	}
@@ -67,7 +84,7 @@ func TestCacheClean(t *testing.T) {
 	if _, ok := c.Get("new"); !ok {
 		t.Error("Clean() removed a new answer")
 	}
-	if diff := cmp.Diff([]string{filepath.Base(c.file("new"))}, list(t, dir)); diff != "" {
+	if diff := cmp.Diff([]string{writing, filepath.Base(c.file("new"))}, list(t, dir), cmpopts.SortSlices(func(a, b string) bool { return a < b })); diff != "" {
 		t.Errorf("after Clean() the cache differs (-want +got):\n%s", diff)
 	}
 	if err := NewCache(filepath.Join(t.TempDir(), "missing")).Clean(now, time.Hour); err != nil {

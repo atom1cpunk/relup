@@ -14,7 +14,7 @@ import (
 // a field is added or changes meaning, during development too: Go's JSON
 // reader would otherwise let an older build drop fields it doesn't know.
 const (
-	ConfigFormat = 1
+	ConfigFormat = 2
 	StateFormat  = 1
 )
 
@@ -30,6 +30,18 @@ type Program struct {
 	RepoID int64  `json:"repo_id"` // GitHub's ID: renames and transfers keep it (4a)
 	Owner  string `json:"owner"`   // the repository's last known owner and name
 	Repo   string `json:"repo"`
+	// Product is the chosen product's tag prefix, "" for plain version
+	// tags (4c); Prefixes are the repository's prefixes when it was chosen,
+	// so a renamed one is noticed (4c.6).
+	Product  string   `json:"product"`
+	Prefixes []string `json:"prefixes"`
+	// Prereleases: follow pre-releases (5a.2).
+	Prereleases bool `json:"prereleases"`
+	// SingleFile: a single file even when releases have a package (4d.5).
+	SingleFile bool `json:"single_file"`
+	// FilePattern is the chosen file's name with the version left
+	// variable (4d.6).
+	FilePattern string `json:"file_pattern"`
 }
 
 // State is state.json: what relup did (2b).

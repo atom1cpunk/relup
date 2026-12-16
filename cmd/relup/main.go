@@ -6,10 +6,18 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
 	"os"
+	"runtime"
+	"time"
+
+	"golang.org/x/term"
+
+	"github.com/atom1cpunk/relup/internal/fetch"
+	"github.com/atom1cpunk/relup/internal/system"
 )
 
 // name is the program's name, as it appears in messages and help.
@@ -17,20 +25,71 @@ const name = "relup"
 
 func main() {
 	ctx, _ := stopOnSignal(context.Background()) // caught until relup exits
+	home, _ := os.UserHomeDir()                  // checked where it's needed, by store.XDGDirs
 	code := run(ctx, os.Args[1:], env{
-		stdout:  os.Stdout,
-		stderr:  os.Stderr,
-		version: readBuildVersion(),
-		root:    os.Geteuid() == 0 || os.Getuid() == 0,
+		stdout:       os.Stdout,
+		stderr:       os.Stderr,
+		stdin:        os.Stdin,
+		version:      readBuildVersion(),
+		root:         os.Geteuid() == 0 || os.Getuid() == 0,
+		getenv:       os.Getenv,
+		home:         home,
+		person:       term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())), //nolint:gosec // G115: a file descriptor fits in an int
+		terminal:     term.IsTerminal(int(os.Stdout.Fd())),                                        //nolint:gosec // G115: a file descriptor fits in an int
+		now:          time.Now,
+		goarch:       runtime.GOARCH,
+		fetchOptions: fetch.Options{Hosts: fetch.GitHub()},
+		detect:       system.Detect,
+		readSecret:   readHidden,
+		lockWait:     scriptLockWait,
 	})
 	os.Exit(stopExitCode(ctx, code))
 }
 
+// readHidden reads a line from the terminal without showing it. Ctrl-C
+// (ctx ending) stops it at once, with the terminal's echo turned back on.
+func readHidden(ctx context.Context) (string, error) {
+	fd := int(os.Stdin.Fd()) //nolint:gosec // G115: a file descriptor fits in an int
+	state, err := term.GetState(fd)
+	if err != nil {
+		return "", err
+	}
+	type result struct {
+		b   []byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		b, err := term.ReadPassword(fd)
+		done <- result{b, err}
+	}()
+	select {
+	case r := <-done:
+		return string(r.b), r.err
+	case <-ctx.Done():
+		_ = term.Restore(fd, state)
+		return "", ctx.Err()
+	}
+}
+
 // env is what a run of relup gets from the world outside its arguments.
+// Tests set every field: the fake GitHub's hosts, a fake system.
 type env struct {
 	stdout, stderr io.Writer
+	stdin          io.Reader
+	in             *bufio.Reader // stdin, read line by line once a question is asked
 	version        buildVersion
 	root           bool // running as root (either user ID 0)
+	getenv         func(string) string
+	home           string
+	person         bool // stdin and stderr are terminals: someone sees questions and can answer (9b.1)
+	terminal       bool // stdout is a terminal: tables rather than tab-separated lines (10b)
+	now            func() time.Time
+	goarch         string
+	fetchOptions   fetch.Options // the hosts (and in tests the fake's certificate); the token is added per run
+	detect         func() (*system.System, error)
+	readSecret     func(context.Context) (string, error) // a line from the terminal, not shown; ctx ending stops it
+	lockWait       time.Duration                         // how long a script waits for the lock
 }
 
 // run runs relup with the command-line arguments args (without the program's
@@ -70,8 +129,29 @@ func run(ctx context.Context, args []string, e env) int {
 		message(e.stderr, name+": run "+name+" as your user; it asks for root itself when needed\n")
 		return exitFailure
 	}
-	message(e.stderr, fmt.Sprintf("%s: %s isn't built yet\n", name, cmd.name))
-	return exitFailure
+	handler, ok := handlers()[cmd.name]
+	if !ok {
+		message(e.stderr, fmt.Sprintf("%s: %s isn't built yet\n", name, cmd.name))
+		return exitFailure
+	}
+	a, err := newApp(e, flags)
+	if err != nil {
+		message(e.stderr, fmt.Sprintf("%s: %v\n", name, err))
+		return exitFailure
+	}
+	return handler(ctx, a, operands[1:])
+}
+
+// handlers returns the commands that are built, by name.
+func handlers() map[string]func(context.Context, *app, []string) int {
+	return map[string]func(context.Context, *app, []string) int{
+		"list":   cmdList,
+		"check":  cmdCheck,
+		"info":   cmdInfo,
+		"add":    cmdAdd,
+		"remove": cmdRemove,
+		"token":  cmdToken,
+	}
 }
 
 // output writes s to stdout and returns the exit code: exitFailure, with a

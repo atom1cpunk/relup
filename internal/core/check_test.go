@@ -1,0 +1,164 @@
+package core
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/atom1cpunk/relup/internal/fetch"
+	"github.com/atom1cpunk/relup/internal/github"
+	"github.com/atom1cpunk/relup/internal/github/githubtest"
+	"github.com/atom1cpunk/relup/internal/store"
+)
+
+func TestFindProgram(t *testing.T) {
+	c := store.Config{Programs: []store.Program{
+		{Name: "keepassxc", Owner: "keepassxreboot", Repo: "keepassxc"},
+		{Name: "ente-auth", Owner: "ente-io", Repo: "ente", Product: "auth-"},
+		{Name: "ente-cli", Owner: "ente-io", Repo: "ente", Product: "cli-"},
+	}}
+	tests := []struct {
+		arg     string
+		want    int
+		wantErr bool
+	}{
+		{"keepassxc", 0, false},
+		{"KeePassXReboot/KeePassXC", 0, false},
+		{"https://github.com/keepassxreboot/keepassxc/releases", 0, false},
+		{"ente-cli", 2, false},
+		{"ente-io/ente", -1, true}, // two programs: name one
+		{"nosuch", -1, true},
+		{"o/r", -1, true},
+	}
+	for _, tt := range tests {
+		got, err := FindProgram(c, tt.arg)
+		if got != tt.want || (err != nil) != tt.wantErr {
+			t.Errorf("FindProgram(%q) = %d, %v; want %d, error %v", tt.arg, got, err, tt.want, tt.wantErr)
+		}
+	}
+	if _, err := FindProgram(c, "nosuch"); !errors.Is(err, ErrNoProgram) {
+		t.Errorf("FindProgram(nosuch) = %v, want ErrNoProgram", err)
+	}
+}
+
+func TestProgramName(t *testing.T) {
+	c := store.Config{Programs: []store.Program{{Name: "localsend"}}}
+	tests := []struct {
+		repo    string
+		product string
+		several bool
+		want    string
+	}{
+		{"KeePassXC", "", false, "keepassxc"},
+		{"localsend", "", false, "localsend-2"},
+		{"ente", "auth-", true, "ente-auth"},
+		{"ente", "ente-cli-", true, "ente-cli"},
+		{"desktop", "", false, "desktop"},
+		{".hidden", "", false, "hidden"},
+		{"ente", "auth-", false, "ente"},
+	}
+	for _, tt := range tests {
+		if got := ProgramName(c, github.Repo{Name: tt.repo}, tt.product, tt.several); got != tt.want {
+			t.Errorf("ProgramName(%q, %q, %v) = %q, want %q", tt.repo, tt.product, tt.several, got, tt.want)
+		}
+	}
+}
+
+func TestAge(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		ago  time.Duration
+		want string
+	}{
+		{10 * time.Second, "just now"},
+		{20 * time.Minute, "20 min ago"},
+		{3 * time.Hour, "3 h ago"},
+		{5 * 24 * time.Hour, "5 days ago"},
+	}
+	for _, tt := range tests {
+		if got := Age(now, now.Add(-tt.ago)); got != tt.want {
+			t.Errorf("Age(%v ago) = %q, want %q", tt.ago, got, tt.want)
+		}
+	}
+}
+
+// checkFake returns a session on a fake GitHub with a KeePassXC-like
+// repository, its releases on two pages.
+func checkFake(t *testing.T, releases []githubtest.Release) (*githubtest.Server, *github.Session) {
+	t.Helper()
+	s := githubtest.NewServer(t)
+	s.AddRepo(githubtest.Repo{ID: 1, Owner: "keepassxreboot", Name: "keepassxc", Releases: releases})
+	u, _ := url.Parse(s.URL)
+	f := fetch.New(fetch.Options{Hosts: fetch.Hosts{API: u.Host}, RootCAs: s.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs})
+	return s, github.NewSession(f, store.NewCache(filepath.Join(t.TempDir(), "cache")), time.Now(), 0)
+}
+
+func ghRelease(id int64, tag string, published int, files ...string) githubtest.Release {
+	r := githubtest.Release{ID: id, TagName: tag, PublishedAt: day(published)}
+	for i, f := range files {
+		r.Assets = append(r.Assets, githubtest.Asset{ID: id*100 + int64(i), Name: f, Data: []byte("x")})
+	}
+	return r
+}
+
+func TestCheckProgram(t *testing.T) {
+	var releases []githubtest.Release
+	// 150 releases without a Linux file, then the one with: page 2.
+	for i := range 150 {
+		releases = append(releases, ghRelease(int64(1000-i), "3.0."+strconv.Itoa(150-i), 500-i, "KeePassXC.dmg"))
+	}
+	releases = append(releases, ghRelease(2, "2.8.0", 10, "KeePassXC-2.8.0-x86_64.AppImage"), ghRelease(1, "2.7.10", 5, "KeePassXC-2.7.10-x86_64.AppImage"))
+	_, s := checkFake(t, releases)
+	p := store.Program{Name: "keepassxc", RepoID: 1, Owner: "keepassxreboot", Repo: "keepassxc", FilePattern: "KeePassXC-{version}-x86_64.AppImage"}
+
+	tests := []struct {
+		installed                  string
+		update, newer, cantCompare bool
+	}{
+		{"", false, false, false},
+		{"2.7.10", true, false, false},
+		{"2.8.0", false, false, false},
+		{"2.9.0", false, true, false},
+		{"2.8b", false, false, true},
+	}
+	for _, tt := range tests {
+		c, err := CheckProgram(t.Context(), s, p, fedora45, tt.installed)
+		if err != nil {
+			t.Fatalf("CheckProgram() returned error %v", err)
+		}
+		if c.Search.Choice.Best.Version != "2.8.0" || c.Update != tt.update || c.InstalledNewer != tt.newer || c.CantCompare != tt.cantCompare {
+			t.Errorf("CheckProgram(installed %q) = newest %q, update %v, newer %v, can't compare %v; want 2.8.0, %v, %v, %v",
+				tt.installed, c.Search.Choice.Best.Version, c.Update, c.InstalledNewer, c.CantCompare, tt.update, tt.newer, tt.cantCompare)
+		}
+		if c.Misses < MissRun {
+			t.Errorf("CheckProgram() misses = %d, want at least %d (100 releases without the file)", c.Misses, MissRun)
+		}
+	}
+}
+
+func TestCheckProgramGivesUp(t *testing.T) {
+	var releases []githubtest.Release
+	for i := range 301 {
+		releases = append(releases, ghRelease(int64(1000-i), "1.0."+strconv.Itoa(301-i), 500-i, "app.dmg"))
+	}
+	fake, s := checkFake(t, releases)
+	c, err := CheckProgram(t.Context(), s, store.Program{Name: "app", RepoID: 1, Owner: "keepassxreboot", Repo: "keepassxc"}, fedora45, "")
+	if err != nil || !c.Search.GaveUp || c.Search.Choice.Found() {
+		t.Errorf("CheckProgram() over 301 releases with no file = %+v, %v; want it to give up", c.Search, err)
+	}
+	if n := len(fake.Requests()); n != MaxPages {
+		t.Errorf("CheckProgram() made %d requests, want %d pages", n, MaxPages)
+	}
+}
+
+func TestCheckProgramMoved(t *testing.T) {
+	_, s := checkFake(t, []githubtest.Release{ghRelease(1, "2.8.0", 10, "KeePassXC-2.8.0-x86_64.AppImage")})
+	c, err := CheckProgram(t.Context(), s, store.Program{Name: "keepassxc", RepoID: 1, Owner: "keepassx", Repo: "keepassxc"}, fedora45, "")
+	if err != nil || c.MovedTo != "keepassxreboot/keepassxc" {
+		t.Errorf("CheckProgram() of a transferred repository = moved %q, %v; want keepassxreboot/keepassxc", c.MovedTo, err)
+	}
+}

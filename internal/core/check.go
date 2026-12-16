@@ -1,0 +1,226 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/atom1cpunk/relup/internal/github"
+	"github.com/atom1cpunk/relup/internal/store"
+	"github.com/atom1cpunk/relup/internal/version"
+)
+
+// ErrNoProgram reports a name that isn't a tracked program.
+var ErrNoProgram = errors.New("no such program")
+
+// FindProgram returns the index in c.Programs of the program arg names:
+// its short name, or owner/repo when one program comes from that
+// repository (10a).
+func FindProgram(c store.Config, arg string) (int, error) {
+	for i, p := range c.Programs {
+		if p.Name == arg {
+			return i, nil
+		}
+	}
+	owner, repo, ok := github.ParseRef(arg)
+	if !ok {
+		return -1, fmt.Errorf("%w: %s", ErrNoProgram, arg)
+	}
+	found := -1
+	var names []string
+	for i, p := range c.Programs {
+		if strings.EqualFold(p.Owner, owner) && strings.EqualFold(p.Repo, repo) {
+			found = i
+			names = append(names, p.Name)
+		}
+	}
+	switch len(names) {
+	case 0:
+		return -1, fmt.Errorf("%w: %s", ErrNoProgram, arg)
+	case 1:
+		return found, nil
+	}
+	return -1, fmt.Errorf("%s has %d programs: name one of %s", arg, len(names), strings.Join(names, ", "))
+}
+
+// ProgramName returns a short name for a new program: the repository's
+// name, lowercased, with the product's prefix for a repository with several
+// products ("ente-auth"); a name already taken gets a number. Names keep to
+// 15.1's characters.
+func ProgramName(c store.Config, repo github.Repo, product string, several bool) string {
+	base := strings.ToLower(repo.Name)
+	if p := strings.ToLower(strings.Trim(product, " -_./@")); several && p != "" {
+		if strings.HasPrefix(p, base) {
+			base = p
+		} else {
+			base += "-" + p
+		}
+	}
+	base = strings.Map(func(r rune) rune {
+		if ('a' <= r && r <= 'z') || ('0' <= r && r <= '9') || strings.ContainsRune("._+-", r) {
+			return r
+		}
+		return '-'
+	}, base)
+	base = strings.TrimLeft(base, ".-")
+	if base == "" {
+		base = "program"
+	}
+	taken := func(n string) bool {
+		for _, p := range c.Programs {
+			if p.Name == n {
+				return true
+			}
+		}
+		return false
+	}
+	name := base
+	for i := 2; taken(name); i++ {
+		name = fmt.Sprintf("%s-%d", base, i)
+	}
+	return name
+}
+
+// worse returns the answer source that says less: one GitHub couldn't
+// confirm, else the older.
+func worse(a, b github.From) github.From {
+	switch {
+	case a.Saved.IsZero():
+		return b
+	case b.Saved.IsZero():
+		return a
+	case (a.Problem != nil) != (b.Problem != nil):
+		if a.Problem != nil {
+			return a
+		}
+		return b
+	case b.Saved.Before(a.Saved):
+		return b
+	}
+	return a
+}
+
+// A Search is what FindRelease found.
+type Search struct {
+	Choice ReleaseChoice
+	// FirstPage is the first page of releases, for the checks that look
+	// at recent releases (products, misses, the owner).
+	FirstPage []github.Release
+	// GaveUp: no matching release in MaxPages pages (5a.5).
+	GaveUp bool
+	From   github.From
+}
+
+// FindRelease reads a repository's releases a page at a time, up to
+// MaxPages, until a page has a matching release (5a.5).
+func FindRelease(ctx context.Context, s *github.Session, repoID int64, o ReleaseOptions, match func(github.Release, string) FileChoice) (Search, error) {
+	var res Search
+	for page := 1; page <= MaxPages; page++ {
+		releases, more, from, err := s.Releases(ctx, repoID, page)
+		if err != nil {
+			return res, err
+		}
+		res.From = worse(res.From, from)
+		if page == 1 {
+			res.FirstPage = releases
+		}
+		res.Choice = ChooseRelease(releases, o, match)
+		if res.Choice.Found() || len(res.Choice.Unclear) > 0 {
+			return res, nil
+		}
+		if !more {
+			return res, nil
+		}
+	}
+	res.GaveUp = true
+	return res, nil
+}
+
+// Matcher returns the function that finds a program's file in a release:
+// its remembered pattern, or else the choosing rules (4d).
+func Matcher(p store.Program, t Target) func(github.Release, string) FileChoice {
+	return func(r github.Release, ver string) FileChoice {
+		if p.FilePattern != "" {
+			return ChooseByPattern(assetNames(r), p.FilePattern, ver, t)
+		}
+		return ChooseFile(assetNames(r), ver, t, FileOptions{SingleFile: p.SingleFile})
+	}
+}
+
+// A Check is what checking one program found.
+type Check struct {
+	Program store.Program
+	// Installed is the installed version; "" when unknown (until phases
+	// 3–5 record installs).
+	Installed string
+	Search    Search
+	// Update: a newer version than the installed one (5b).
+	Update bool
+	// InstalledNewer: the installed version is newer than any release;
+	// never downgraded (5b.4).
+	InstalledNewer bool
+	// CantCompare: the installed and newest versions can't be compared
+	// reliably (5b.6).
+	CantCompare bool
+	// MovedTo is the repository's new owner/name, read from its releases'
+	// addresses, when it changed (4a).
+	MovedTo string
+	// RenamedProduct is a product that may be this one under a new prefix
+	// (4c.6).
+	RenamedProduct *Product
+	// Misses is how many recent releases had no matching file (4d.6).
+	Misses int
+}
+
+// CheckProgram checks one program against GitHub's releases.
+func CheckProgram(ctx context.Context, s *github.Session, p store.Program, t Target, installed string) (Check, error) {
+	c := Check{Program: p, Installed: installed}
+	opts := ReleaseOptions{Prefix: p.Product, Prereleases: p.Prereleases}
+	match := Matcher(p, t)
+	search, err := FindRelease(ctx, s, p.RepoID, opts, match)
+	c.Search = search
+	if err != nil {
+		return c, err
+	}
+	for _, r := range search.FirstPage {
+		if r.Owner == "" {
+			continue
+		}
+		if !strings.EqualFold(r.Owner, p.Owner) || !strings.EqualFold(r.Repo, p.Repo) {
+			c.MovedTo = r.Owner + "/" + r.Repo
+		}
+		break
+	}
+	if prod, ok := RenamedProduct(Products(search.FirstPage, t), p.Product, p.Prefixes); ok {
+		c.RenamedProduct = &prod
+	}
+	c.Misses = MissesSinceMatch(search.FirstPage, opts, match)
+	if newest := search.Choice.Best.Version; newest != "" && installed != "" {
+		cmp, ok := version.Compare(newest, installed)
+		switch {
+		case !ok:
+			c.CantCompare = true
+		case cmp > 0:
+			c.Update = true
+		case cmp < 0:
+			c.InstalledNewer = true
+		}
+	}
+	return c, nil
+}
+
+// Age says how long ago t was, for "checked 20 min ago".
+func Age(now, t time.Time) string {
+	d := now.Sub(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d days ago", int(d.Hours()/24))
+}

@@ -142,9 +142,10 @@ func Choosable(products []Product) []Product {
 
 // productName returns a readable name for a product from one of its
 // releases: the title before the version, else the file name before the
-// version, else the prefix.
+// version, else the prefix. A title that only repeats the tag (Ente's
+// "auth-v4.4.27") says nothing.
 func productName(r github.Release, prefix, ver string, t Target) string {
-	if r.Name != "" {
+	if r.Name != "" && !strings.EqualFold(strings.TrimSpace(r.Name), r.Tag) {
 		if ver == "" {
 			return strings.TrimSpace(r.Name)
 		}

@@ -134,6 +134,27 @@ func TestProductsRolling(t *testing.T) {
 	}
 }
 
+// TestProductsTitlesAreTags uses Ente's real releases (2026-12-15), whose
+// titles are just their tags: the names come from the files.
+func TestProductsTitlesAreTags(t *testing.T) {
+	releases := []github.Release{
+		rel("ente-cli-v0.4.8", "ente-cli-v0.4.8", 50, "ente-cli-v0.4.8-linux-amd64.tar.gz", "ente-cli-v0.4.8-macos-amd64.tar.gz"),
+		rel("ensu-v0.1.23", "ensu-v0.1.23", 40, "Ensu-0.1.23-1.x86_64.rpm", "Ensu_0.1.23_amd64.AppImage"),
+		rel("auth-v4.4.27", "auth-v4.4.27", 30, "ente-auth-v4.4.27-x86_64.AppImage", "ente-auth-v4.4.27-x86_64.deb", "ente-auth-v4.4.27-x86_64.rpm"),
+		rel("photos-v1.3.72", "photos-v1.3.72", 20),
+		rel("cli-v0.3.0", "cli-v0.3.0", 10, "ente-cli-v0.3.0-linux-amd64.tar.gz", "ente-cli-v0.3.0-linux-386.tar.gz"),
+	}
+	var got []string
+	for _, p := range Choosable(Products(releases, fedora45)) {
+		got = append(got, p.Name)
+	}
+	// "ente-cli" twice (the prefix was renamed): the prefixes tell them apart.
+	want := []string{"ente-cli", "Ensu", "ente-auth", "cli"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Products(ente) names differ (-want +got):\n%s", diff)
+	}
+}
+
 func TestProductsSameName(t *testing.T) {
 	releases := []github.Release{
 		rel("gui-v1.0", "", 2, "app-1.0-x86_64.AppImage"),
