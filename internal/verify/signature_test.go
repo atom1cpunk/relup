@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -276,10 +277,10 @@ func TestCheckDetachedGenerated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig := verifytest.SignRaw(t, expiring.PrivateKey, data, t0.Add(20*24*time.Hour), false)
+	sig := verifytest.SignRaw(t, expiring.PrivateKey, data, verifytest.RawOptions{At: t0.Add(20 * 24 * time.Hour)})
 	sigs, err := CheckDetached(t.Context(), openpgp.EntityList{expiring}, bytes.NewReader(data), sig, now)
-	if err != nil || len(sigs) != 1 || sigs[0].Result != SigBad {
-		t.Errorf("CheckDetached(by an expired key) = %+v, %v; want bad", sigs, err)
+	if err != nil || len(sigs) != 1 || sigs[0].Result != SigBad || !strings.Contains(sigs[0].Reason, "expired") {
+		t.Errorf("CheckDetached(by an expired key) = %+v, %v; want bad, saying the key had expired", sigs, err)
 	}
 }
 
@@ -426,4 +427,167 @@ func FuzzCheckClearsigned(f *testing.F) {
 			}
 		}
 	})
+}
+
+// TestCheckDetachedExpiredSubkey checks the reason for a signature by a
+// signing subkey that had expired by its date: go-crypto says only "no
+// valid signing key", which isn't a changed file (review of S3.3).
+func TestCheckDetachedExpiredSubkey(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, v6 := range []bool{false, true} {
+		c := verifytest.Config(t0, v6)
+		key, err := openpgp.NewEntity("App", "", "app@example.invalid", c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.KeyLifetimeSecs = 10 * 24 * 3600
+		if err := key.AddSigningSubkey(c); err != nil {
+			t.Fatal(err)
+		}
+		data := []byte("app")
+		sig := verifytest.SignRaw(t, key.Subkeys[len(key.Subkeys)-1].PrivateKey, data, verifytest.RawOptions{At: t0.Add(20 * 24 * time.Hour)})
+		sigs, err := CheckDetached(t.Context(), openpgp.EntityList{key}, bytes.NewReader(data), sig, now)
+		if err != nil || len(sigs) != 1 || sigs[0].Result != SigBad || !bytes.Equal(sigs[0].Primary, key.PrimaryKey.Fingerprint) ||
+			!strings.Contains(sigs[0].Reason, "expired") {
+			t.Errorf("v6 %v: CheckDetached(by an expired subkey) = %+v, %v; want bad by the key, saying it had expired", v6, sigs, err)
+		}
+	}
+}
+
+// TestSignatureIssuer checks how a signature is credited to a key, from
+// the candidates go-crypto makes: go-crypto picks the key by the issuer's
+// key ID alone, which a v4 signature can carry unsigned, and takes ID 0 for
+// any key; such a signature is never the given key's.
+func TestSignatureIssuer(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	other := verifytest.NewKey(t, "Other", false, t0)
+	sub := verifytest.SigningSubkey(t, key).PublicKey
+	otherFpr := verifytest.SigningSubkey(t, other).PublicKey.Fingerprint
+	failed := errors.New("verification failure")
+	tests := []struct {
+		name    string
+		c       openpgp.SignatureCandidate
+		want    SigResult
+		primary bool
+	}{
+		{"good", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: sub.Fingerprint, SignedByEntity: key}, SigGood, true},
+		{"bad", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: sub.Fingerprint, SignedByEntity: key, SignatureError: failed}, SigBad, true},
+		{"bad, key ID only", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, SignedByEntity: key, SignatureError: failed}, SigBad, true},
+		{"key ID 0, no fingerprint", openpgp.SignatureCandidate{SignedByEntity: key, SignatureError: failed}, SigNoKey, false},
+		{"the key's ID, another fingerprint", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: otherFpr, SignedByEntity: key, SignatureError: failed}, SigNoKey, false},
+		{"no key picked", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, SignatureError: failed}, SigNoKey, false},
+	}
+	for _, tt := range tests {
+		s := signature(&tt.c, now)
+		if s.Result != tt.want || (s.Primary != nil) != tt.primary {
+			t.Errorf("signature(%s) = %v, primary %X; want %v, primary set %v", tt.name, s.Result, s.Primary, tt.want, tt.primary)
+		}
+	}
+}
+
+// TestCheckDetachedFiles checks signature files as they come: several
+// armored blocks (each counts, in any order), text or a byte order mark
+// before the armor, too many signatures, and one go-crypto can't read.
+func TestCheckDetachedFiles(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	other := verifytest.NewKey(t, "Other", false, t0)
+	data := []byte("app")
+	good := verifytest.Sign(t, key, data, verifytest.SignOptions{At: t0, Armor: true})
+	bad := verifytest.Sign(t, key, []byte("changed"), verifytest.SignOptions{At: t0, Armor: true})
+	byOther := verifytest.Sign(t, other, data, verifytest.SignOptions{At: t0, Armor: true})
+	join := func(parts ...[]byte) []byte { return bytes.Join(parts, []byte("\n")) }
+	tests := []struct {
+		name string
+		sig  []byte
+		want []SigResult
+	}{
+		{"another key's block, then ours", join(byOther, good), []SigResult{SigNoKey, SigGood}},
+		{"a good block, then a bad one", join(good, bad), []SigResult{SigGood, SigBad}},
+		{"text between blocks", join(good, []byte("a note"), bad), []SigResult{SigGood, SigBad}},
+		{"a byte order mark", append([]byte("\uFEFF"), good...), []SigResult{SigGood}},
+		{"a line before the armor", join([]byte("Signed by the release team."), good), []SigResult{SigGood}},
+	}
+	for _, tt := range tests {
+		sigs, err := CheckDetached(t.Context(), openpgp.EntityList{key}, bytes.NewReader(data), tt.sig, now)
+		var got []SigResult
+		for _, s := range sigs {
+			got = append(got, s.Result)
+		}
+		if err != nil || !cmp.Equal(got, tt.want) {
+			t.Errorf("CheckDetached(%s) = %v, %v; want %v", tt.name, got, err, tt.want)
+		}
+	}
+
+	binary := verifytest.Sign(t, key, data, verifytest.SignOptions{At: t0})
+	if _, err := CheckDetached(t.Context(), openpgp.EntityList{key}, bytes.NewReader(data), bytes.Repeat(binary, maxSignatures+1), now); !errors.Is(err, ErrTooManySignatures) {
+		t.Errorf("CheckDetached(%d signatures) = %v, want ErrTooManySignatures", maxSignatures+1, err)
+	}
+	if sigs, err := CheckDetached(t.Context(), openpgp.EntityList{key}, bytes.NewReader(data), bytes.Repeat(binary, maxSignatures), now); err != nil || len(sigs) != maxSignatures {
+		t.Errorf("CheckDetached(%d signatures) = %d, %v; want each checked", maxSignatures, len(sigs), err)
+	}
+
+	// A hash go-crypto can't use (RIPEMD-160): unusable, with the reason.
+	ripemd := bytes.Clone(binary)
+	if ripemd[0] != 0xc2 || ripemd[1] >= 192 || ripemd[2] != 4 {
+		t.Fatalf("unexpected packet header % x", ripemd[:4])
+	}
+	ripemd[5] = 3 // version, type, key algorithm, then the hash: RIPEMD-160
+	sigs, err := CheckDetached(t.Context(), openpgp.EntityList{key}, bytes.NewReader(data), ripemd, now)
+	if err != nil || len(sigs) != 1 || sigs[0].Result != SigUnusable || sigs[0].Reason == "" {
+		t.Errorf("CheckDetached(RIPEMD-160) = %+v, %v; want one unusable, with its reason", sigs, err)
+	}
+}
+
+// TestCheckClearsignedReview checks the S3.3 review's cases: a changed
+// line with an edited Hash: header stays bad; a byte order mark or spaces
+// around the first line still decode; the signed text comes back when the
+// signatures can't be read.
+func TestCheckClearsignedReview(t *testing.T) {
+	keys := readKeys(t, "syncthing-release-key.asc")
+	raw := readSig(t, "syncthing-v2.2.0-sha256sum.txt.asc")
+	const line = "syncthing-linux-amd64-v2.2.0.tar.gz"
+
+	tampered := bytes.Replace(raw, []byte(line), []byte("syncthing-linux-amd64-v2.2.1.tar.gz"), 1)
+	tampered = bytes.Replace(tampered, []byte("Hash: SHA256"), []byte("Hash: SHA512"), 1)
+	if _, sigs, err := CheckClearsigned(t.Context(), keys, tampered, now); err != nil || countResults(sigs)[SigBad] != 1 {
+		t.Errorf("CheckClearsigned(a changed line, Hash: SHA512) = %v, %v; want the bad signature still bad", countResults(sigs), err)
+	}
+
+	for name, data := range map[string][]byte{
+		"a byte order mark": append([]byte("\uFEFF"), raw...),
+		"spaces around it":  bytes.Replace(raw, []byte("-----BEGIN PGP SIGNED MESSAGE-----\n"), []byte("  -----BEGIN PGP SIGNED MESSAGE----- \n"), 1),
+	} {
+		text, sigs, err := CheckClearsigned(t.Context(), keys, data, now)
+		if err != nil || countResults(sigs)[SigGood] != 1 || !bytes.Contains(text, []byte(line)) {
+			t.Errorf("CheckClearsigned(%s) = %v, %v; want one good signature and the text", name, countResults(sigs), err)
+		}
+	}
+
+	i := bytes.Index(raw, []byte("-----BEGIN PGP SIGNATURE-----"))
+	broken := append(bytes.Clone(raw[:i]), []byte("-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n")...)
+	text, sigs, err := CheckClearsigned(t.Context(), keys, broken, now)
+	if err == nil || sigs != nil || !bytes.Contains(text, []byte(line)) {
+		t.Errorf("CheckClearsigned(an unreadable signature) = %d bytes, %v, %v; want the text and an error", len(text), sigs, err)
+	}
+
+	if hashNames[crypto.SHA1] != "SHA1" || hashNames[crypto.SHA256] != "SHA256" {
+		t.Errorf("hashNames = %v", hashNames)
+	}
+}
+
+// TestOwnClearsignedList checks a program whose only signature is its
+// own clearsigned checksum file, with no plain list beside it.
+func TestOwnClearsignedList(t *testing.T) {
+	names := []string{"app.tar.gz", "app.tar.gz.sha256.asc", "SHA256SUMS", "SHA256SUMS.ASC"}
+	want := []SignatureFile{{Name: "app.tar.gz.sha256.asc"}, {"SHA256SUMS.ASC", "SHA256SUMS"}}
+	if diff := cmp.Diff(want, SignatureFiles(names, "app.tar.gz")); diff != "" {
+		t.Errorf("SignatureFiles() mismatch (-want +got):\n%s", diff)
+	}
+	h := HashBytes([]byte("app"))
+	list := List{"app.tar.gz.sha256.asc", []byte(hex.EncodeToString(h.SHA256[:]) + "\n")}
+	if got := CheckLists([]List{list}, "app.tar.gz", h); got.Outcome != Passed {
+		t.Errorf("CheckLists(the signed text of app.tar.gz.sha256.asc) = %+v, want passed", got)
+	}
 }

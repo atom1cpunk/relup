@@ -126,22 +126,28 @@ func Clearsign(t testing.TB, key *openpgp.Entity, text []byte, at time.Time) []b
 	return buf.Bytes()
 }
 
-// SignRaw returns a binary (or text) detached signature of data made by
-// priv at at, built packet by packet: unlike Sign, it signs whatever the
-// key's state at that date (an expired or revoked key, a backdated date),
-// as an attacker holding the key could.
-func SignRaw(t testing.TB, priv *packet.PrivateKey, data []byte, at time.Time, text bool) []byte {
+// RawOptions say how SignRaw signs.
+type RawOptions struct {
+	At   time.Time // the signature's date
+	Text bool      // a text signature
+}
+
+// SignRaw returns a detached signature of data made by priv, built packet
+// by packet: unlike Sign, it signs whatever the key's state at that date
+// (an expired or revoked key, a backdated date), as an attacker holding
+// the key could.
+func SignRaw(t testing.TB, priv *packet.PrivateKey, data []byte, o RawOptions) []byte {
 	t.Helper()
-	c := Config(at, priv.Version == 6)
+	c := Config(o.At, priv.Version == 6)
 	sig := &packet.Signature{
 		Version:           priv.Version,
 		SigType:           packet.SigTypeBinary,
 		PubKeyAlgo:        priv.PubKeyAlgo,
 		Hash:              crypto.SHA256,
-		CreationTime:      at,
+		CreationTime:      o.At,
 		IssuerFingerprint: priv.Fingerprint,
 	}
-	if text {
+	if o.Text {
 		sig.SigType = packet.SigTypeText
 	}
 	if priv.Version != 6 {
@@ -152,7 +158,7 @@ func SignRaw(t testing.TB, priv *packet.PrivateKey, data []byte, at time.Time, t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text {
+	if o.Text {
 		w := openpgp.NewCanonicalTextHash(h)
 		_, _ = w.Write(data)
 	} else {

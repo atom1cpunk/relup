@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto"
@@ -73,19 +74,36 @@ type Signature struct {
 // (a minisign or cosign ".sig"): it counts as none (6c.3).
 var ErrNotOpenPGP = errors.New("not an OpenPGP signature")
 
+// ErrTooManySignatures reports a signature file with more signatures than
+// any project publishes: each one naming a key given would mean reading
+// the whole program file again. It counts as none.
+var ErrTooManySignatures = errors.New("too many signatures in one file")
+
+// maxSignatures is the most signatures one file may hold.
+const maxSignatures = 16
+
 // CheckDetached checks every signature in sig, a detached signature file
-// (armored or binary), over signed, against keys (6b.8). Each signature
-// gets its own result: one good signature never hides a bad one, since
-// go-crypto reports no error overall when any one is good (phase 0b). now
-// is this computer's clock. It stops when ctx is done.
+// (binary, or armored in one block or several), over signed, against keys
+// (6b.8). Each signature gets its own result: one good signature never
+// hides a bad one, since go-crypto reports no error overall when any one
+// is good (phase 0b). A signature go-crypto can't read (an unsupported
+// hash or algorithm) is unusable, with its reason. now is this computer's
+// clock. It stops when ctx is done.
 func CheckDetached(ctx context.Context, keys openpgp.EntityList, signed io.Reader, sig []byte, now time.Time) ([]Signature, error) {
 	raw, err := unarmor(sig)
+	if err != nil {
+		return nil, err
+	}
+	unsupported, err := countSignatures(raw)
 	if err != nil {
 		return nil, err
 	}
 	config := &packet.Config{Time: func() time.Time { return now }}
 	md, err := openpgp.VerifyDetachedSignatureReader(keys, signed, bytes.NewReader(raw), config)
 	if err != nil {
+		if len(unsupported) > 0 {
+			return unsupported, nil
+		}
 		return nil, fmt.Errorf("%w: %v", ErrNotOpenPGP, err)
 	}
 	if err := copyStopping(ctx, io.Discard, md.UnverifiedBody); err != nil {
@@ -101,32 +119,83 @@ func CheckDetached(ctx context.Context, keys openpgp.EntityList, signed io.Reade
 		if c.SigType != packet.SigTypeBinary && c.SigType != packet.SigTypeText {
 			continue
 		}
-		sigs = append(sigs, signature(keys, c, now))
+		sigs = append(sigs, signature(c, now))
 	}
+	sigs = append(sigs, unsupported...)
 	if len(sigs) == 0 {
 		return nil, ErrNotOpenPGP
 	}
 	return sigs, nil
 }
 
-// unarmor returns a signature file's binary packets.
+// countSignatures reads raw's packets before anything is checked: more
+// than maxSignatures signatures refuse the file, and signatures go-crypto
+// can't read come back as unusable, with the reason (go-crypto skips them
+// without a word).
+func countSignatures(raw []byte) ([]Signature, error) {
+	r := packet.NewReader(bytes.NewReader(raw))
+	n := 0
+	var unsupported []Signature
+	for {
+		p, err := r.NextWithUnsupported()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrNotOpenPGP, err)
+		}
+		switch p := p.(type) {
+		case *packet.Signature:
+			n++
+		case *packet.UnsupportedPacket:
+			if _, ok := p.IncompletePacket.(*packet.Signature); ok {
+				n++
+				unsupported = append(unsupported, Signature{Result: SigUnusable, Reason: "a signature relup can't check: " + p.Error.Error()})
+			}
+		}
+		if n > maxSignatures {
+			return nil, ErrTooManySignatures
+		}
+	}
+	return unsupported, nil
+}
+
+const armoredSignature = "-----BEGIN PGP SIGNATURE-----"
+
+// unarmor returns a signature file's binary packets: the file itself, or
+// the bodies of all its armored signature blocks, whatever text or byte
+// order mark comes before or between them.
 func unarmor(sig []byte) ([]byte, error) {
-	trimmed := bytes.TrimLeft(sig, " \t\r\n")
-	if !bytes.HasPrefix(trimmed, []byte("-----BEGIN ")) {
+	if !bytes.Contains(sig, []byte(armoredSignature)) {
 		return sig, nil
 	}
-	block, err := armor.Decode(bytes.NewReader(trimmed))
-	if err != nil || block.Type != "PGP SIGNATURE" {
-		return nil, ErrNotOpenPGP
+	// One buffered reader for every block: armor.Decode reads ahead.
+	r := bufio.NewReader(bytes.NewReader(bytes.TrimPrefix(sig, []byte("\uFEFF"))))
+	var raw []byte
+	for {
+		block, err := armor.Decode(r)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, ErrNotOpenPGP
+		}
+		if block.Type != "PGP SIGNATURE" {
+			continue
+		}
+		body, err := io.ReadAll(block.Body)
+		if err != nil {
+			return nil, ErrNotOpenPGP
+		}
+		raw = append(raw, body...)
 	}
-	raw, err := io.ReadAll(block.Body)
-	if err != nil {
+	if len(raw) == 0 {
 		return nil, ErrNotOpenPGP
 	}
 	return raw, nil
 }
 
-func signature(keys openpgp.EntityList, c *openpgp.SignatureCandidate, now time.Time) Signature {
+func signature(c *openpgp.SignatureCandidate, now time.Time) Signature {
 	s := Signature{Issuer: c.IssuerFingerprint, KeyID: c.IssuerKeyId, Hash: c.HashAlgorithm, Text: c.SigType == packet.SigTypeText}
 	if p := c.CorrespondingSig; p != nil {
 		s.Created = p.CreationTime
@@ -135,44 +204,75 @@ func signature(keys openpgp.EntityList, c *openpgp.SignatureCandidate, now time.
 		if len(s.Issuer) == 0 {
 			s.Issuer = p.IssuerFingerprint
 		}
-		if s.KeyID == 0 && p.IssuerKeyId != nil {
-			s.KeyID = *p.IssuerKeyId
-		}
 	}
-	if c.SignedByEntity != nil {
-		s.Primary = c.SignedByEntity.PrimaryKey.Fingerprint
-	} else {
-		s.Primary = owner(keys, s.Issuer, s.KeyID)
+	// go-crypto picks the key by the issuer's key ID, which a v4
+	// signature can carry unsigned: the key counts only if the signature
+	// names one at all, and, when it also names a fingerprint, only if
+	// that fingerprint is the picked key's (go-crypto takes key ID 0 for
+	// any key).
+	e := c.SignedByEntity
+	if s.KeyID == 0 && len(s.Issuer) == 0 {
+		e = nil
 	}
-	switch err := c.SignatureError; {
-	case err == nil && s.Primary != nil:
-		s.Result, s.Reason = SigGood, "good signature"
-	case errors.Is(err, pgperrors.ErrUnknownIssuer) || s.Primary == nil:
+	if e != nil && len(s.Issuer) > 0 && keyOf(e, s.Issuer, 0) == nil {
+		e = nil
+	}
+	err := c.SignatureError
+	if e == nil || errors.Is(err, pgperrors.ErrUnknownIssuer) {
 		s.Result, s.Reason = SigNoKey, "made by a key relup doesn't have"
+		return s
+	}
+	s.Primary = e.PrimaryKey.Fingerprint
+	switch {
+	case err == nil:
+		s.Result, s.Reason = SigGood, "good signature"
 	case s.Created.After(now):
 		s.Result, s.Reason = SigBad, "dated after this computer's clock ("+s.Created.UTC().Format(time.DateOnly)+")"
-	case errors.Is(err, pgperrors.ErrKeyRevoked):
-		s.Result, s.Reason = SigBad, "made by a revoked key"
-	case errors.Is(err, pgperrors.ErrKeyExpired):
-		s.Result, s.Reason = SigBad, "made by a key that had expired"
 	default:
-		s.Result, s.Reason = SigBad, "bad signature: the file doesn't match it"
+		s.Result, s.Reason = SigBad, badReason(e, s, err)
 	}
 	return s
 }
 
-// owner returns the fingerprint of the primary key among keys whose key
-// has the fingerprint fpr or, without one, the key ID id.
-func owner(keys openpgp.EntityList, fpr []byte, id uint64) []byte {
-	for _, e := range keys {
-		ids := []*packet.PublicKey{e.PrimaryKey}
-		for _, sk := range e.Subkeys {
-			ids = append(ids, sk.PublicKey)
+// badReason says why a signature by e failed: the key's state at the
+// signature's date when that is the cause (go-crypto reports an expired
+// or revoked signing subkey only as "no valid signing key"), otherwise
+// go-crypto's own words.
+func badReason(e *openpgp.Entity, s Signature, err error) string {
+	keyErr := func() error {
+		if _, err := e.VerifyPrimaryKey(s.Created, nil); err != nil {
+			return err
 		}
-		for _, k := range ids {
-			if (len(fpr) > 0 && bytes.Equal(k.Fingerprint, fpr)) || (len(fpr) == 0 && id != 0 && k.KeyId == id) {
-				return e.PrimaryKey.Fingerprint
+		for i := range e.Subkeys {
+			sk := &e.Subkeys[i]
+			if keyOf(e, s.Issuer, s.KeyID) == sk.PublicKey {
+				_, err := sk.Verify(s.Created, nil)
+				return err
 			}
+		}
+		return nil
+	}()
+	switch {
+	case errors.Is(keyErr, pgperrors.ErrKeyRevoked) || errors.Is(err, pgperrors.ErrKeyRevoked):
+		return "made by a revoked key"
+	case errors.Is(keyErr, pgperrors.ErrKeyExpired) || errors.Is(err, pgperrors.ErrKeyExpired):
+		return "made by a key that had expired by the signature's date"
+	case keyErr != nil:
+		return "made by a key that wasn't valid at the signature's date: " + keyErr.Error()
+	}
+	return "bad signature: " + err.Error()
+}
+
+// keyOf returns e's key (primary or subkey) with the fingerprint fpr or,
+// without one, the key ID id; nil if e has none.
+func keyOf(e *openpgp.Entity, fpr []byte, id uint64) *packet.PublicKey {
+	keys := []*packet.PublicKey{e.PrimaryKey}
+	for _, sk := range e.Subkeys {
+		keys = append(keys, sk.PublicKey)
+	}
+	for _, k := range keys {
+		if len(fpr) > 0 && bytes.Equal(k.Fingerprint, fpr) || len(fpr) == 0 && id != 0 && k.KeyId == id {
+			return k
 		}
 	}
 	return nil
@@ -185,22 +285,27 @@ var ErrNotClearsigned = errors.New("not a clearsigned message")
 // clearsigned message's signatures are checked as detached signatures of
 // its signed text, with go-crypto's v2 API (its clearsign package checks
 // only through v1). It returns the signed text, the only part whose
-// checksums may count: anything before or after the message is ignored. A
-// "Hash:" header that doesn't name a signature's own hash makes that
-// signature unusable; with no header (RFC 9580 makes it optional) the
-// signature's own hash is used.
+// checksums may count: anything before or after the message is ignored.
+// The text comes back even when the signatures can't be read (err then
+// says why), since its checksums still count. A byte order mark, or
+// spaces around the first line, are taken as ParseChecksums takes them.
+//
+// The "Hash:" header isn't signed: when present it must name each
+// signature's hash, or a good signature, or one from no key, becomes
+// unusable; a bad one stays bad (relup only adds rejections). With no
+// header (RFC 9580 makes it optional) the signature's own hash is used.
 func CheckClearsigned(ctx context.Context, keys openpgp.EntityList, data []byte, now time.Time) (text []byte, sigs []Signature, err error) {
-	block, _ := clearsign.Decode(data)
+	block, _ := clearsign.Decode(normalizeMarker(data))
 	if block == nil || block.ArmoredSignature == nil {
 		return nil, nil, ErrNotClearsigned
 	}
 	sig, err := io.ReadAll(block.ArmoredSignature.Body)
 	if err != nil {
-		return nil, nil, ErrNotOpenPGP
+		return block.Plaintext, nil, ErrNotOpenPGP
 	}
 	sigs, err = CheckDetached(ctx, keys, bytes.NewReader(block.Bytes), sig, now)
 	if err != nil {
-		return nil, nil, err
+		return block.Plaintext, nil, err
 	}
 	var named []string
 	for _, v := range block.Headers.Values("Hash") {
@@ -210,7 +315,7 @@ func CheckClearsigned(ctx context.Context, keys openpgp.EntityList, data []byte,
 	}
 	if len(named) > 0 {
 		for i := range sigs {
-			if !slices.Contains(named, hashName(sigs[i].Hash)) {
+			if (sigs[i].Result == SigGood || sigs[i].Result == SigNoKey) && !slices.Contains(named, hashNames[sigs[i].Hash]) {
 				sigs[i].Result, sigs[i].Reason = SigUnusable, "the list's Hash: header doesn't name the signature's hash"
 			}
 		}
@@ -218,14 +323,27 @@ func CheckClearsigned(ctx context.Context, keys openpgp.EntityList, data []byte,
 	return block.Plaintext, sigs, nil
 }
 
-// hashName is a hash's name in a "Hash:" header ("SHA256").
-func hashName(h crypto.Hash) string {
-	if id, ok := openpgp.HashToHashId(h); ok {
-		if name, ok := openpgp.HashIdToString(id); ok {
-			return strings.ToUpper(name)
+// normalizeMarker removes a byte order mark and the spaces around the
+// first clearsigned-message line, which clearsign.Decode wants alone on
+// its line.
+func normalizeMarker(data []byte) []byte {
+	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
+	var out []byte
+	done := false
+	for line := range bytes.Lines(data) {
+		if !done && string(bytes.TrimSpace(line)) == clearsignedMarker {
+			line, done = []byte(clearsignedMarker+"\n"), true
 		}
+		out = append(out, line...)
 	}
-	return ""
+	return out
+}
+
+// hashNames are the hashes' names in a "Hash:" header (RFC 9580, 7.1).
+var hashNames = map[crypto.Hash]string{
+	crypto.MD5: "MD5", crypto.SHA1: "SHA1", crypto.RIPEMD160: "RIPEMD160",
+	crypto.SHA224: "SHA224", crypto.SHA256: "SHA256", crypto.SHA384: "SHA384", crypto.SHA512: "SHA512",
+	crypto.SHA3_256: "SHA3-256", crypto.SHA3_512: "SHA3-512",
 }
 
 // copyStopping copies src to dst until EOF, or until ctx is done.
@@ -253,38 +371,45 @@ var sigEndings = []string{".asc", ".sig", ".gpg"}
 
 // A SignatureFile is a release file that may be a signature: of Signed
 // (the program file or a checksum list), or, when Signed is "", a
-// clearsigned checksum list ("sha256sum.txt.asc").
+// clearsigned checksum list ("sha256sum.txt.asc", "app.tar.gz.sha256.asc").
 type SignatureFile struct {
 	Name, Signed string
 }
 
 // SignatureFiles returns a release's signature files for file (6b.1): its
-// own (".asc", ".sig", ".gpg"), those of the checksum lists that may name
-// it (ChecksumLists), and clearsigned lists: a list's name with a
-// signature ending, when the release has no file of that name. Whether a
-// file is really a signature, or a clearsigned list, is read from its
-// contents. The lists themselves are checked for a clearsigned message
-// too, whatever their name (S3.2).
+// own (".asc", ".sig", ".gpg", in any case), those of the checksum lists
+// that may name it (ChecksumLists), and clearsigned lists: file's own list
+// or a release-wide one with a signature ending, when the release has no
+// file of that name. Whether a file is really a signature, or a
+// clearsigned list, is read from its contents. The lists themselves are
+// checked for a clearsigned message too, whatever their name (S3.2).
 func SignatureFiles(names []string, file string) []SignatureFile {
 	has := func(n string) bool { return slices.Contains(names, n) }
 	var files []SignatureFile
-	for _, signed := range append([]string{file}, ChecksumLists(names, file)...) {
-		for _, e := range sigEndings {
-			if has(signed + e) {
-				files = append(files, SignatureFile{signed + e, signed})
-			}
-		}
-	}
+	signedFiles := append([]string{file}, ChecksumLists(names, file)...)
 	for _, n := range names {
-		for _, e := range sigEndings {
-			stem, ok := strings.CutSuffix(n, e)
-			if !ok || has(stem) || otherFilesList(stem, names) || !releaseWideList(stem) {
-				continue
-			}
+		stem, ok := cutSigEnding(n)
+		switch {
+		case !ok:
+		case slices.Contains(signedFiles, stem):
+			files = append(files, SignatureFile{n, stem})
+		case has(stem):
+		case namedAfter(stem, file), !otherFilesList(stem, names) && releaseWideList(stem):
 			files = append(files, SignatureFile{Name: n})
 		}
 	}
 	return files
+}
+
+// cutSigEnding returns name without its signature ending, in any case.
+func cutSigEnding(name string) (string, bool) {
+	lower := strings.ToLower(name)
+	for _, e := range sigEndings {
+		if strings.HasSuffix(lower, e) && len(name) > len(e) {
+			return name[:len(name)-len(e)], true
+		}
+	}
+	return name, false
 }
 
 // releaseWideList reports whether name looks like a release-wide checksum
@@ -311,7 +436,7 @@ func Covering(sigs []Signature, file string, matched []string) (covering, ignore
 		case s.Signed == file, slices.Contains(matched, s.Signed):
 			covering = append(covering, s)
 		default:
-			s.Reason = "on a list that doesn't name this file"
+			s.Reason = "on a checksum list that doesn't name this file, or whose checksum didn't match"
 			ignored = append(ignored, s)
 		}
 	}

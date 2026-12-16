@@ -313,7 +313,7 @@ func CheckLists(lists []List, file string, h Hashes) Check {
 				continue
 			}
 			switch {
-			case e.Name == "" && namedAfter(l.Name, file):
+			case e.Name == "" && namedAfter(stripSigEnding(l.Name), file):
 				bare = append(bare, e)
 			case e.Name == "":
 			case e.Path == file:
@@ -364,6 +364,13 @@ func CheckLists(lists []List, file string, h Hashes) Check {
 		reason += "; " + strings.Join(notes, "; ")
 	}
 	return Check{Outcome: out, Reason: "checksum list: " + reason, Lists: matched}
+}
+
+// stripSigEnding returns a list's name without a signature ending: a
+// clearsigned "app.tar.gz.sha256.asc" is app.tar.gz's own list.
+func stripSigEnding(name string) string {
+	stem, _ := cutSigEnding(name)
+	return stem
 }
 
 // The endings of a list named after one file.
