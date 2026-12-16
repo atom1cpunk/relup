@@ -40,20 +40,11 @@ func HashFile(ctx context.Context, path string) (Hashes, error) {
 	}
 	defer func() { _ = f.Close() }()
 	h256, h512 := sha256.New(), sha512.New()
-	buf := make([]byte, 1<<20)
-	for {
+	if err := copyStopping(ctx, io.MultiWriter(h256, h512), f); err != nil {
 		if ctx.Err() != nil {
-			return Hashes{}, context.Cause(ctx)
+			return Hashes{}, err
 		}
-		n, err := f.Read(buf)
-		h256.Write(buf[:n])
-		h512.Write(buf[:n])
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return Hashes{}, fmt.Errorf("checking a download: %w", err)
-		}
+		return Hashes{}, fmt.Errorf("checking a download: %w", err)
 	}
 	var h Hashes
 	h256.Sum(h.SHA256[:0])
@@ -95,6 +86,9 @@ func (o Outcome) String() string {
 type Check struct {
 	Outcome Outcome
 	Reason  string
+	// Lists are the checksum lists that named the file and matched
+	// (CheckLists only): a signature on one of them covers the file.
+	Lists []string
 }
 
 // CheckDigest checks GitHub's digest for a file (6a.1): "sha256:<hex>", or
@@ -103,7 +97,7 @@ type Check struct {
 // can't read fails.
 func CheckDigest(digest string, h Hashes) Check {
 	if digest == "" {
-		return Check{Absent, "GitHub digest: none"}
+		return Check{Outcome: Absent, Reason: "GitHub digest: none"}
 	}
 	alg, sum, ok := strings.Cut(digest, ":")
 	var want []byte
@@ -113,16 +107,16 @@ func CheckDigest(digest string, h Hashes) Check {
 	case "sha512":
 		want = h.SHA512[:]
 	default:
-		return Check{Absent, "GitHub digest: an unknown kind, not checked"}
+		return Check{Outcome: Absent, Reason: "GitHub digest: an unknown kind, not checked"}
 	}
 	got, err := hex.DecodeString(sum)
 	if !ok || err != nil || len(got) != len(want) {
-		return Check{Failed, "GitHub digest: can't be read"}
+		return Check{Outcome: Failed, Reason: "GitHub digest: can't be read"}
 	}
 	if !bytes.Equal(got, want) {
-		return Check{Failed, "GitHub digest: doesn't match"}
+		return Check{Outcome: Failed, Reason: "GitHub digest: doesn't match"}
 	}
-	return Check{Passed, "GitHub digest: matches"}
+	return Check{Outcome: Passed, Reason: "GitHub digest: matches"}
 }
 
 // ErrClearsigned reports a checksum list holding an OpenPGP clearsigned
@@ -369,7 +363,7 @@ func CheckLists(lists []List, file string, h Hashes) Check {
 	if len(notes) > 0 {
 		reason += "; " + strings.Join(notes, "; ")
 	}
-	return Check{out, "checksum list: " + reason}
+	return Check{Outcome: out, Reason: "checksum list: " + reason, Lists: matched}
 }
 
 // The endings of a list named after one file.
@@ -416,11 +410,7 @@ func ChecksumLists(names []string, file string) []string {
 		case hasEnding(lower, signatureEndings), otherFilesList(n, names):
 			continue
 		}
-		if _, other := listKind(n); other {
-			continue
-		}
-		trimmed := strings.TrimSuffix(lower, ".txt")
-		if hasWord(lower, listWords) || hasEnding(trimmed, listEndings) {
+		if releaseWideList(n) {
 			lists = append(lists, n)
 		}
 	}
