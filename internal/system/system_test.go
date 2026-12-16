@@ -382,11 +382,13 @@ func installedArgs(t *testing.T, f Format, name string) []string {
 	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 }
 
-// TestInstalledRealRPM asks the real rpm, where there is one.
+// TestInstalledRealRPM asks the real rpm on an rpm system (Debian and
+// Ubuntu can have an rpm with an empty database).
 func TestInstalledRealRPM(t *testing.T) {
 	s := &System{Format: RPM, Tools: NewTools(t.TempDir())}
-	if _, err := s.Tools.Path("rpm"); err != nil || runtime.GOOS != "linux" {
-		t.Skip("no rpm here")
+	osr, err := ReadOSRelease()
+	if _, perr := s.Tools.Path("rpm"); perr != nil || err != nil || FormatOf(osr) != RPM || runtime.GOOS != "linux" {
+		t.Skip("not an rpm system")
 	}
 	pkgs, err := s.Installed(t.Context(), "rpm")
 	if err != nil || len(pkgs) == 0 || pkgs[0].Name != "rpm" || pkgs[0].Version == "" || pkgs[0].State != Installed {
