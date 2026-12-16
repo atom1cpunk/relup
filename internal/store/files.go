@@ -14,8 +14,8 @@ import (
 // a field is added or changes meaning, during development too: Go's JSON
 // reader would otherwise let an older build drop fields it doesn't know.
 const (
-	ConfigFormat = 2
-	StateFormat  = 1
+	ConfigFormat = 3
+	StateFormat  = 2
 )
 
 // Config is config.json: the user's choices (2b).
@@ -42,11 +42,46 @@ type Program struct {
 	// FilePattern is the chosen file's name with the version left
 	// variable (4d.6).
 	FilePattern string `json:"file_pattern"`
+	// TrustedKey is the fingerprint of the primary key the user trusted
+	// for the program's signatures, in upper-case hex; "" for none (6b.4).
+	// Its public key, kept current, is in state.json.
+	TrustedKey string `json:"trusted_key"`
+	// KeyFrom is where the trusted key first came from: "keyserver",
+	// "link" or "release"; the refresh asks it again (6b.10).
+	KeyFrom string `json:"key_from"`
+	// KeyLink is the link the user gave for the program's key, used only
+	// for that key: first use and each refresh (15.9); "" for none.
+	KeyLink string `json:"key_link"`
+	// DeclinedKey is the fingerprint of a key the user declined to trust:
+	// the question returns only when the key changes (6b.3).
+	DeclinedKey string `json:"declined_key"`
 }
 
 // State is state.json: what relup did (2b).
 type State struct {
-	Format int `json:"format"`
+	Format   int            `json:"format"`
+	Programs []ProgramState `json:"programs"`
+}
+
+// A ProgramState is what relup keeps about one program, by its name.
+type ProgramState struct {
+	Name string `json:"name"`
+	// Key is the trusted key's public packets, refreshed and merged
+	// (6b.4, 6b.10); empty while no key is trusted. Saved at once when a
+	// refresh brings something new, whatever comes of the install.
+	Key []byte `json:"key"`
+}
+
+// Program returns the state of the program called name, adding an empty
+// one if there's none yet.
+func (s *State) Program(name string) *ProgramState {
+	for i := range s.Programs {
+		if s.Programs[i].Name == name {
+			return &s.Programs[i]
+		}
+	}
+	s.Programs = append(s.Programs, ProgramState{Name: name})
+	return &s.Programs[len(s.Programs)-1]
 }
 
 // Status says how a file was found.

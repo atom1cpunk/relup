@@ -1,0 +1,129 @@
+package core
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
+	openpgp "github.com/ProtonMail/go-crypto/openpgp/v2"
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/atom1cpunk/relup/internal/fetch"
+	"github.com/atom1cpunk/relup/internal/store"
+	"github.com/atom1cpunk/relup/internal/verify"
+	"github.com/atom1cpunk/relup/internal/verify/verifytest"
+)
+
+func TestKeySources(t *testing.T) {
+	tests := []struct {
+		p    store.Program
+		want []verify.KeySource
+	}{
+		{store.Program{KeyFrom: "keyserver"}, []verify.KeySource{{Kind: verify.FromKeyServer}}},
+		{store.Program{KeyFrom: "link", KeyLink: "https://example.org/key.asc"}, []verify.KeySource{{Kind: verify.FromLink, Link: "https://example.org/key.asc"}}},
+		{store.Program{KeyFrom: "release"}, nil},
+	}
+	for _, tt := range tests {
+		if diff := cmp.Diff(tt.want, KeySources(tt.p)); diff != "" {
+			t.Errorf("KeySources(%+v) mismatch (-want +got):\n%s", tt.p, diff)
+		}
+	}
+}
+
+func armored(t *testing.T, key *openpgp.Entity) []byte {
+	t.Helper()
+	data, err := verify.SerializeKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	a, err := armor.Encode(&buf, "PGP PUBLIC KEY BLOCK", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = a.Write(data)
+	_ = a.Close()
+	return buf.Bytes()
+}
+
+// TestRefreshKey checks that a revocation from the keyserver is saved in
+// state.json at once (before any install), that a failed source leaves
+// the key as it was ("key not refreshed"), and that a stored key that
+// isn't the trusted one is refused.
+func TestRefreshKey(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	stored, err := verify.SerializeKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := key.Revoke(packet.KeyCompromised, "stolen", verifytest.Config(t0.Add(time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	fpr := verify.Fingerprint(key.PrimaryKey.Fingerprint)
+	revoked := armored(t, key)
+	up := true
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up || r.URL.Path != "/vks/v1/by-fingerprint/"+fpr {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(revoked)
+	}))
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	f := fetch.New(fetch.Options{Hosts: fetch.Hosts{KeyServer: u.Host}, RootCAs: srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs})
+
+	dirs, err := store.XDGDirs(func(string) string { return "" }, t.TempDir(), "relup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := store.AcquireLock(t.Context(), dirs.LockFile(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Release() }()
+	p := store.Program{Name: "app", TrustedKey: fpr, KeyFrom: "keyserver"}
+
+	// The keyserver is down: the stored key, not refreshed, nothing saved.
+	up = false
+	got, r, err := RefreshKey(t.Context(), f, lock, dirs, p, stored, nil)
+	if err != nil || got == nil || r.Refreshed || r.Changed || len(verify.Revocations(got)) != 0 {
+		t.Errorf("RefreshKey(keyserver down) = %v, %+v, %v; want the stored key, not refreshed", got, r, err)
+	}
+	if s, status, _ := store.LoadState(dirs); status != store.Missing {
+		t.Errorf("after a failed refresh, state.json = %+v, %v; want not written", s, status)
+	}
+
+	// Up again: the revocation is merged and saved at once.
+	up = true
+	got, r, err = RefreshKey(t.Context(), f, lock, dirs, p, stored, nil)
+	if err != nil || !r.Refreshed || !r.Changed || len(verify.Revocations(got)) != 1 {
+		t.Fatalf("RefreshKey() = %+v, %v; want the revocation picked up", r, err)
+	}
+	s, _, err := store.LoadState(dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := verify.LoadTrusted(fpr, s.Program("app").Key)
+	if err != nil || len(verify.Revocations(saved)) != 1 || !verify.Revocations(saved)[0].Compromised() {
+		t.Errorf("the saved key = %v, %v; want it with the compromised revocation", saved, err)
+	}
+
+	// A key the release has, from no keyserver: merged too.
+	p2 := store.Program{Name: "app2", TrustedKey: fpr, KeyFrom: "release"}
+	if _, r, err := RefreshKey(t.Context(), f, lock, dirs, p2, stored, map[string][]byte{"KEYS": revoked}); err != nil || !r.Changed {
+		t.Errorf("RefreshKey(from the release's key file) = %+v, %v; want the revocation", r, err)
+	}
+
+	other := verifytest.NewKey(t, "Other", false, t0)
+	otherData, _ := verify.SerializeKey(other)
+	if _, _, err := RefreshKey(t.Context(), f, lock, dirs, p, otherData, nil); err == nil {
+		t.Errorf("RefreshKey(a stored key that isn't the trusted one) succeeded")
+	}
+}

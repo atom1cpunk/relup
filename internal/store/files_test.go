@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -279,5 +280,31 @@ func TestLoadTooLarge(t *testing.T) {
 	_ = f.Close()
 	if _, status, _, err := load[Config](path, ConfigFormat); status != Damaged || err == nil {
 		t.Errorf("load() of a file over the limit = %v, %v; want Damaged", status, err)
+	}
+}
+
+// TestStateKey checks that a program's trusted key is kept in state.json
+// byte for byte, and that a state file of the previous format, which had
+// no programs, is read and upgraded.
+func TestStateKey(t *testing.T) {
+	d, l := testDirs(t)
+	writeRaw(t, d.StateFile(), `{"format": 1}`)
+	key := []byte{0xc6, 0x33, 0x04, 0x00, 0xff}
+	if err := l.UpdateState(d, func(s *State) error {
+		s.Program("keepassxc").Key = key
+		s.Program("zen") // added empty
+		return nil
+	}); err != nil {
+		t.Fatalf("UpdateState() returned error %v", err)
+	}
+	s, status, err := LoadState(d)
+	if err != nil || status != Loaded || s.Format != StateFormat {
+		t.Fatalf("LoadState() = %+v, %v, %v", s, status, err)
+	}
+	if got := s.Program("keepassxc").Key; !bytes.Equal(got, key) {
+		t.Errorf("the stored key = % x, want % x", got, key)
+	}
+	if len(s.Programs) != 2 || len(s.Program("zen").Key) != 0 {
+		t.Errorf("the programs = %+v, want keepassxc and an empty zen", s.Programs)
 	}
 }

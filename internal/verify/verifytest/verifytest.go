@@ -173,3 +173,46 @@ func SignRaw(t testing.TB, priv *packet.PrivateKey, data []byte, o RawOptions) [
 	}
 	return buf.Bytes()
 }
+
+// ExtendSubkey gives sub, a subkey of key, a new binding signature made at
+// at with lifetime (from the subkey's creation), as a project extends a
+// subkey's expiry; go-crypto's ReSign keeps the old lifetime.
+func ExtendSubkey(t testing.TB, key *openpgp.Entity, sub *openpgp.Subkey, at time.Time, lifetime time.Duration) {
+	t.Helper()
+	c := Config(at, key.PrimaryKey.Version == 6)
+	old := sub.Bindings[len(sub.Bindings)-1].Packet
+	secs := uint32(lifetime / time.Second) //nolint:gosec // G115: test lifetimes are days
+	binding := &packet.Signature{
+		Version:                   old.Version,
+		SigType:                   packet.SigTypeSubkeyBinding,
+		PubKeyAlgo:                key.PrimaryKey.PubKeyAlgo,
+		Hash:                      old.Hash,
+		CreationTime:              at,
+		IssuerKeyId:               old.IssuerKeyId,
+		IssuerFingerprint:         key.PrimaryKey.Fingerprint,
+		FlagsValid:                true,
+		FlagSign:                  old.FlagSign,
+		FlagEncryptCommunications: old.FlagEncryptCommunications,
+		FlagEncryptStorage:        old.FlagEncryptStorage,
+		KeyLifetimeSecs:           &secs,
+	}
+	if old.EmbeddedSignature != nil {
+		back := &packet.Signature{
+			Version:           old.EmbeddedSignature.Version,
+			SigType:           packet.SigTypePrimaryKeyBinding,
+			PubKeyAlgo:        sub.PublicKey.PubKeyAlgo,
+			Hash:              old.EmbeddedSignature.Hash,
+			CreationTime:      at,
+			IssuerKeyId:       old.EmbeddedSignature.IssuerKeyId,
+			IssuerFingerprint: sub.PublicKey.Fingerprint,
+		}
+		if err := back.CrossSignKey(sub.PublicKey, key.PrimaryKey, sub.PrivateKey, c); err != nil {
+			t.Fatalf("back-signing: %v", err)
+		}
+		binding.EmbeddedSignature = back
+	}
+	if err := binding.SignKey(sub.PublicKey, key.PrivateKey, c); err != nil {
+		t.Fatalf("binding: %v", err)
+	}
+	sub.Bindings = append(sub.Bindings, packet.NewVerifiableSig(binding))
+}

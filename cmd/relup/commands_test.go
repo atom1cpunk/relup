@@ -412,7 +412,7 @@ func TestOutputCleaned(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	data := `{"format": 2, "programs": [{"name": "zen", "repo_id": 1, "owner": "zen-browser", "repo": "desktop", "product": "\u202eauth-", "file_pattern": "zen-{version}\u202e.AppImage"}]}`
+	data := `{"format": 3, "programs": [{"name": "zen", "repo_id": 1, "owner": "zen-browser", "repo": "desktop", "product": "\u202eauth-", "file_pattern": "zen-{version}\u202e.AppImage"}]}`
 	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -21,7 +21,7 @@ import (
 	"github.com/atom1cpunk/relup/internal/verify/verifytest"
 )
 
-func readSig(t *testing.T, name string) []byte {
+func readSig(t testing.TB, name string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", "signatures", name))
 	if err != nil {
