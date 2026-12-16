@@ -694,6 +694,25 @@ Pre-releases go through the real release path (checksums, immutable release, sig
 - **Docs** at each pre-release; Go doc comments with every change.
 - **Security phases** (3, 4, 9) each end with an xhigh review of the whole phase, and security stages within any phase get one before merging: how they run, in rounds, is in `CLAUDE.md` ("Checks").
 
+### Reviews
+
+Every xhigh review, one row each, added as its report arrives (`/fresh-review` does it). Round 1 is the stage's first review; a later round is a full redo (S2.3, S3.1) or a review of the previous round's fixes only (S2.7's third). "In session": run from the working session before 2026-12-16, which counted no important findings separately; "fresh": a fresh helper (`CLAUDE.md`, "Checks").
+
+| Stage | Round | Reviewer | Findings | Important | Fixed in |
+|---|---|---|---|---|---|
+| S2.3 | 1 | in session | 5 | – | `3a8e72a` |
+| S2.3 | 2 | fresh | 5 | 2 | `14071d1` |
+| S2.7 | 1 | in session | 6 | – | `2659f37` |
+| S2.7 | 2 | fresh | 21 | 4 | `1000e26` |
+| S2.7 | 3 (fixes) | fresh | 12 | 3 | `7912767` |
+| S3.1 | 1 | in session | 1 | 1 | `beab022` |
+| S3.1 | 2 | fresh | 6 | 1 | `e575f7b` |
+| S3.2 | 1 | in session | 7 | – | `c45c224` |
+| S3.3 | 1 | in session | 12 | 5 | `5fffa7c` |
+| S3.4 | 1 | fresh | 11 | 6 | `a8c57ee` |
+
+Still to run: S3.1's round-2 fixes (`7912767...e575f7b`, fixes only), S3.2 round 2 (`beab022...c45c224`), S3.3 round 2 (`c45c224...5fffa7c`). Never reviewed: S1.1–S2.2, S2.4–S2.6 (undecided; phase 9 reviews the whole codebase).
+
 ## 10. Risks
 
 | Risk | How to keep it small |
