@@ -32,7 +32,10 @@ func newFake(t *testing.T) fake {
 		ID: 52733423, Owner: "keepassxreboot", Name: "keepassxc", FormerNames: []string{"keepassx/keepassxc"},
 		Releases: []githubtest.Release{
 			{ID: 3, TagName: "2.8.1", Draft: true},
-			{ID: 2, TagName: "2.8.0", Immutable: true, PublishedAt: day1, Assets: []githubtest.Asset{{ID: 20, Name: "KeePassXC-2.8.0-x86_64.AppImage", Data: []byte("x")}}},
+			{ID: 2, TagName: "2.8.0", Immutable: true, PublishedAt: day1, Assets: []githubtest.Asset{
+				{ID: 20, Name: "KeePassXC-2.8.0-x86_64.AppImage", Data: []byte("x"), UploadedAt: day1.Add(48 * time.Hour)},
+				{ID: 21, Name: "KeePassXC-2.8.0-x86_64.AppImage.sig", Data: []byte("s")},
+			}},
 			{ID: 1, TagName: "2.7.10", Prerelease: true},
 		},
 	})
@@ -68,6 +71,13 @@ func TestReleases(t *testing.T) {
 	}
 	if a := r.Assets[0]; a.Name != "KeePassXC-2.8.0-x86_64.AppImage" || a.Size != 1 || a.Digest == "" || a.URL == "" {
 		t.Errorf("its file = %+v", a)
+	}
+	// Each file's upload time, a late one too (6b.6).
+	if got, want := r.Assets[0].Uploaded, day1.Add(48*time.Hour); !got.Equal(want) {
+		t.Errorf("the AppImage's upload time = %v, want %v", got, want)
+	}
+	if got := r.Assets[1].Uploaded; !got.Equal(day1) {
+		t.Errorf("the signature's upload time = %v, want %v", got, day1)
 	}
 	if !releases[1].Prerelease {
 		t.Errorf("2.7.10 isn't marked a pre-release")

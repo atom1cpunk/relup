@@ -47,6 +47,7 @@ const (
 	idleTimeout    = 60 * time.Second // a body that sends nothing for this long is stopped
 	maxAPISize     = 32 << 20         // an API answer: 100 releases with their files fit many times
 	maxKeySize     = 8 << 20          // a key file, signatures included
+	maxSmallSize   = 4 << 20          // a checksum list or a signature from a release
 )
 
 // GitHub's documented Accept header, sent with every API request: GitHub's
@@ -71,13 +72,14 @@ type Options struct {
 
 // A Client makes relup's requests.
 type Client struct {
-	hosts      Hosts
-	base       http.RoundTripper
-	token      string
-	userAgent  string
-	idle       time.Duration
-	maxAPISize int64
-	maxKeySize int64
+	hosts        Hosts
+	base         http.RoundTripper
+	token        string
+	userAgent    string
+	idle         time.Duration
+	maxAPISize   int64
+	maxKeySize   int64
+	maxSmallSize int64
 }
 
 // New returns a Client.
@@ -100,13 +102,14 @@ func New(o Options) *Client {
 		idle = idleTimeout
 	}
 	return &Client{
-		hosts:      o.Hosts,
-		base:       base,
-		token:      o.Token,
-		userAgent:  o.UserAgent,
-		idle:       idle,
-		maxAPISize: maxAPISize,
-		maxKeySize: maxKeySize,
+		hosts:        o.Hosts,
+		base:         base,
+		token:        o.Token,
+		userAgent:    o.UserAgent,
+		idle:         idle,
+		maxAPISize:   maxAPISize,
+		maxKeySize:   maxKeySize,
+		maxSmallSize: maxSmallSize,
 	}
 }
 

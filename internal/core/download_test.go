@@ -1,0 +1,132 @@
+package core
+
+import (
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/atom1cpunk/relup/internal/fetch"
+	"github.com/atom1cpunk/relup/internal/github"
+	"github.com/atom1cpunk/relup/internal/github/githubtest"
+	"github.com/atom1cpunk/relup/internal/store"
+)
+
+func TestLocalName(t *testing.T) {
+	tests := []struct {
+		asset  string
+		want   string
+		wantOK bool
+	}{
+		{"ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz", "download.tar.gz", true},
+		{"KeePassXC-2.8.0-1-x86_64.AppImage", "download.AppImage", true},
+		{"Bitwarden-2026.11.0-x86_64.rpm", "download.rpm", true},
+		{"bat_0.25.0_amd64.deb", "download.deb", true},
+		{"app-1.0-1-x86_64.pkg.tar.zst", "download.pkg.tar.zst", true},
+		{"APP.TGZ", "download.tgz", true},
+		{"app.zip", "download.zip", true},
+		{"caligula-x86_64-linux", "download", true},
+		{"app-1.2.3", "download", true},
+		{"app;rm -rf ~.tar.gz", "download.tar.gz", true}, // nothing of GitHub's name but the ending
+		{"SHA256SUMS.asc", "", false},
+		{"app.exe", "", false},
+		{"app-1.0.src.rpm", "", false},
+	}
+	for _, tt := range tests {
+		got, ok := LocalName(tt.asset)
+		if got != tt.want || ok != tt.wantOK {
+			t.Errorf("LocalName(%q) = %q, %v; want %q, %v", tt.asset, got, ok, tt.want, tt.wantOK)
+		}
+	}
+}
+
+// downloadFake returns a fake GitHub with one release of two files and a
+// client allowed to download from it.
+func downloadFake(t *testing.T) (*githubtest.Server, *fetch.Client, []github.Asset) {
+	t.Helper()
+	s := githubtest.NewServer(t)
+	repo := githubtest.Repo{ID: 1, Owner: "o", Name: "app", Releases: []githubtest.Release{{
+		ID: 10, TagName: "v1.0",
+		Assets: []githubtest.Asset{
+			{ID: 100, Name: "app-1.0-x86_64.AppImage", Data: []byte("appimage")},
+			{ID: 101, Name: "app-1.0-aarch64.AppImage", Data: []byte("arm")},
+		},
+	}}}
+	s.AddRepo(repo)
+	host := func(addr string) string { u, _ := url.Parse(addr); return u.Host }
+	f := fetch.New(fetch.Options{
+		Hosts:   fetch.Hosts{API: host(s.URL), Downloads: []string{host(s.WebURL), host(s.AssetsURL)}},
+		RootCAs: s.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+	})
+	var assets []github.Asset
+	for _, a := range repo.Releases[0].Assets {
+		assets = append(assets, github.Asset{ID: a.ID, Name: a.Name, Size: int64(len(a.Data)), URL: s.DownloadURL(repo, repo.Releases[0], a)})
+	}
+	return s, f, assets
+}
+
+// TestDownload downloads two files with the same local name into the run's
+// temp folder: each gets its own folder, and both are gone when the run's
+// temp folder is removed.
+func TestDownload(t *testing.T) {
+	_, f, assets := downloadFake(t)
+	dirs, err := store.XDGDirs(func(string) string { return "" }, t.TempDir(), "relup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := store.AcquireLock(t.Context(), dirs.LockFile(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Release() }()
+	tmp, remove, err := lock.NewTempDir(dirs.TempRoot())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var paths []string
+	for _, a := range assets {
+		path, err := Download(t.Context(), f, tmp, a)
+		if err != nil {
+			t.Fatalf("Download(%s) returned error %v", a.Name, err)
+		}
+		paths = append(paths, path)
+	}
+	for i, want := range []string{"appimage", "arm"} {
+		if filepath.Base(paths[i]) != "download.AppImage" || filepath.Dir(filepath.Dir(paths[i])) != tmp {
+			t.Errorf("Download() saved %s, want download.AppImage in a folder of its own in %s", paths[i], tmp)
+		}
+		if got, err := os.ReadFile(paths[i]); err != nil || string(got) != want {
+			t.Errorf("%s holds %q, %v; want %q", paths[i], got, err, want)
+		}
+	}
+	if paths[0] == paths[1] {
+		t.Errorf("two downloads share the path %s", paths[0])
+	}
+	if err := remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+		t.Errorf("the run's temp folder is still there: %v", err)
+	}
+}
+
+// TestDownloadFails checks that a failed download, or a file that is no
+// program, leaves nothing in the run's temp folder.
+func TestDownloadFails(t *testing.T) {
+	_, f, assets := downloadFake(t)
+	wrongSize := assets[0]
+	wrongSize.Size++
+	notProgram := assets[0]
+	notProgram.Name = "app.exe"
+	for _, a := range []github.Asset{wrongSize, notProgram} {
+		tmp := t.TempDir()
+		if path, err := Download(t.Context(), f, tmp, a); err == nil {
+			t.Errorf("Download(%s, size %d) = %s, want an error", a.Name, a.Size, path)
+		}
+		if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+			t.Errorf("a failed Download(%s) left %v", a.Name, entries)
+		}
+	}
+}

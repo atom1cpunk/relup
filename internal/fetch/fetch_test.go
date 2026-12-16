@@ -245,6 +245,56 @@ func TestDownloadFileFails(t *testing.T) {
 	}
 }
 
+// TestDownloadSmall checks the in-memory download for checksum lists and
+// signatures: the same rules as DownloadFile (the declared size, the
+// download hosts), and its own size limit, applied before any request.
+func TestDownloadSmall(t *testing.T) {
+	s, c, link := newFake(t)
+	got, err := c.DownloadSmall(t.Context(), link, 10)
+	if err != nil || string(got) != "0123456789" {
+		t.Fatalf("DownloadSmall() = %q, %v; want the file", got, err)
+	}
+	for _, r := range s.Requests() {
+		if r.Authorization != "" {
+			t.Errorf("a request to the %s server carried %q", r.Server, r.Authorization)
+		}
+	}
+
+	tests := []struct {
+		name    string
+		link    string
+		size    int64
+		limit   int64
+		wantErr func(error) bool
+	}{
+		{"larger than declared", link, 5, 0, func(err error) bool { return errors.Is(err, ErrTooLarge) }},
+		{"smaller than declared", link, 20, 0, func(err error) bool { return errors.Is(err, errShort) }},
+		{"over the limit", link, 10, 9, func(err error) bool { return errors.Is(err, ErrTooLarge) }},
+		{"on the API host", strings.Replace(link, s.WebURL, s.URL, 1), 10, 0, func(err error) bool { var e *RefusedError; return errors.As(err, &e) }},
+		{"plain HTTP", strings.Replace(link, "https://", "http://", 1), 10, 0, func(err error) bool { var e *RefusedError; return errors.As(err, &e) }},
+		{"a negative size", link, -1, 0, func(err error) bool { return err != nil }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := *c
+			if tt.limit > 0 {
+				c.maxSmallSize = tt.limit
+			}
+			before := len(s.Requests())
+			got, err := c.DownloadSmall(t.Context(), tt.link, tt.size)
+			if !tt.wantErr(err) || got != nil {
+				t.Fatalf("DownloadSmall() = %q, %v; not the error wanted", got, err)
+			}
+			if strings.Contains(err.Error(), githubtest.SignatureMarker) {
+				t.Errorf("DownloadSmall() error %q shows the signed link's query", err)
+			}
+			if tt.limit > 0 && len(s.Requests()) != before {
+				t.Errorf("a file over the limit was requested")
+			}
+		})
+	}
+}
+
 // TestNoProxy checks that the transport has no proxy: Go's default reads
 // one from the environment (https_proxy). A request can't show it, since Go
 // never uses a proxy for the fake's loopback address.

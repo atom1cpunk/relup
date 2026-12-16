@@ -1,6 +1,7 @@
 package fetch
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -53,22 +54,17 @@ func (c *Client) DownloadFile(ctx context.Context, link string, size int64, dir,
 	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') {
 		return fmt.Errorf("a download's file name %q isn't a plain name", name)
 	}
-	if size < 0 {
-		return fmt.Errorf("a download's size %d", size)
-	}
-	u, err := url.Parse(link)
+	u, err := c.downloadURL(link, size)
 	if err != nil {
-		return errors.New("a download link that can't be read") // the parse error would quote it, query and all
-	}
-	if err := check(c.downloadRow().start, u); err != nil {
 		return err
 	}
 	free, err := FreeSpace(dir)
 	if err != nil {
 		return err
 	}
-	if uint64(size) > free {
-		return &SpaceError{dir, uint64(size), free}
+	need := uint64(size) //nolint:gosec // G115: downloadURL refused a negative size
+	if need > free {
+		return &SpaceError{dir, need, free}
 	}
 
 	path := filepath.Join(dir, name)
@@ -84,7 +80,45 @@ func (c *Client) DownloadFile(ctx context.Context, link string, size int64, dir,
 			_ = os.Remove(path)
 		}
 	}()
+	return c.download(ctx, u, size, f)
+}
 
+// DownloadSmall downloads a small release file at link, such as a checksum
+// list or a signature, into memory, by the same rules as DownloadFile. A
+// declared size over the limit for small files (15.5) fails with
+// ErrTooLarge before anything is downloaded.
+func (c *Client) DownloadSmall(ctx context.Context, link string, size int64) ([]byte, error) {
+	u, err := c.downloadURL(link, size)
+	if err != nil {
+		return nil, err
+	}
+	if size > c.maxSmallSize {
+		return nil, fmt.Errorf("downloading %s: %w (%d bytes declared, at most %d for a checksum list or signature)", redact(u), ErrTooLarge, size, c.maxSmallSize)
+	}
+	var buf bytes.Buffer
+	if err := c.download(ctx, u, size, &buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// downloadURL reads and checks a download link and its declared size.
+func (c *Client) downloadURL(link string, size int64) (*url.URL, error) {
+	if size < 0 {
+		return nil, fmt.Errorf("a download's size %d", size)
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return nil, errors.New("a download link that can't be read") // the parse error would quote it, query and all
+	}
+	if err := check(c.downloadRow().start, u); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// download writes exactly size bytes from u to w: more or fewer fail.
+func (c *Client) download(ctx context.Context, u *url.URL, size int64, w io.Writer) error {
 	resp, err := c.get(ctx, c.downloadRow(), u, nil)
 	if err != nil {
 		return err
@@ -96,7 +130,7 @@ func (c *Client) DownloadFile(ctx context.Context, link string, size int64, dir,
 	if resp.ContentLength > size {
 		return fmt.Errorf("downloading %s: %w (%d bytes, %d declared)", redact(u), ErrTooLarge, resp.ContentLength, size)
 	}
-	n, err := io.Copy(f, io.LimitReader(resp.Body, size+1))
+	n, err := io.Copy(w, io.LimitReader(resp.Body, size+1))
 	if err != nil {
 		return fmt.Errorf("downloading %s: %w", redact(u), err)
 	}

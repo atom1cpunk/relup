@@ -54,6 +54,9 @@ type Asset struct {
 	Size   int64
 	Digest string // "sha256:…"; empty for files uploaded before GitHub kept digests
 	URL    string // where it downloads from
+	// Uploaded is when the file was uploaded, often after the release
+	// was published (GO-PLAN.md, 6b.6).
+	Uploaded time.Time
 }
 
 // From says where an answer came from.
@@ -342,11 +345,12 @@ type releaseJSON struct {
 	PublishedAt time.Time `json:"published_at"`
 	HTMLURL     string    `json:"html_url"`
 	Assets      []struct {
-		ID     int64  `json:"id"`
-		Name   string `json:"name"`
-		Size   int64  `json:"size"`
-		Digest string `json:"digest"`
-		URL    string `json:"browser_download_url"`
+		ID        int64     `json:"id"`
+		Name      string    `json:"name"`
+		Size      int64     `json:"size"`
+		Digest    string    `json:"digest"`
+		URL       string    `json:"browser_download_url"`
+		CreatedAt time.Time `json:"created_at"`
 	} `json:"assets"`
 }
 
@@ -367,7 +371,7 @@ func parseReleases(body []byte) (releases []Release, n int, err error) {
 		}
 		rel.Owner, rel.Repo, _ = OwnerFromURL(r.HTMLURL)
 		for _, a := range r.Assets {
-			rel.Assets = append(rel.Assets, Asset{ID: a.ID, Name: a.Name, Size: a.Size, Digest: a.Digest, URL: a.URL})
+			rel.Assets = append(rel.Assets, Asset{ID: a.ID, Name: a.Name, Size: a.Size, Digest: a.Digest, URL: a.URL, Uploaded: a.CreatedAt})
 		}
 		releases = append(releases, rel)
 	}
