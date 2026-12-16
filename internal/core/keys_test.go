@@ -2,6 +2,8 @@ package core
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -125,5 +127,57 @@ func TestRefreshKey(t *testing.T) {
 	otherData, _ := verify.SerializeKey(other)
 	if _, _, err := RefreshKey(t.Context(), f, lock, dirs, p, otherData, nil); err == nil {
 		t.Errorf("RefreshKey(a stored key that isn't the trusted one) succeeded")
+	}
+}
+
+// TestRefreshKeyStopped checks that a revocation merged from the
+// keyserver is saved even when Ctrl-C stops the refresh during the next
+// source, the user's link (review of S3.4).
+func TestRefreshKeyStopped(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	stored, _ := verify.SerializeKey(key)
+	if err := key.Revoke(packet.KeyCompromised, "", verifytest.Config(t0.Add(time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	fpr := verify.Fingerprint(key.PrimaryKey.Fingerprint)
+	revoked := armored(t, key)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/vks/v1/by-fingerprint/" + fpr:
+			_, _ = w.Write(revoked)
+		case "/slow.asc":
+			cancel() // Ctrl-C while the link is fetched
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	f := fetch.New(fetch.Options{Hosts: fetch.Hosts{KeyServer: u.Host}, RootCAs: srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs})
+	dirs, err := store.XDGDirs(func(string) string { return "" }, t.TempDir(), "relup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := store.AcquireLock(t.Context(), dirs.LockFile(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Release() }()
+	p := store.Program{Name: "app", TrustedKey: fpr, KeyFrom: "keyserver", KeyLink: srv.URL + "/slow.asc"}
+
+	if _, _, err := RefreshKey(ctx, f, lock, dirs, p, stored, nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("RefreshKey(stopped) = %v, want context.Canceled", err)
+	}
+	s, _, err := store.LoadState(dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := verify.LoadTrusted(fpr, s.Program("app").Key)
+	if err != nil || len(verify.Revocations(saved)) != 1 {
+		t.Errorf("the saved key after a stop = %v, %v; want the keyserver's revocation kept", saved, err)
 	}
 }

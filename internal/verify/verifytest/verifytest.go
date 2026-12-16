@@ -216,3 +216,26 @@ func ExtendSubkey(t testing.TB, key *openpgp.Entity, sub *openpgp.Subkey, at tim
 	}
 	sub.Bindings = append(sub.Bindings, packet.NewVerifiableSig(binding))
 }
+
+// RevokeUserID adds to key a revocation of its user ID name, made at at.
+func RevokeUserID(t testing.TB, key *openpgp.Entity, name string, at time.Time) {
+	t.Helper()
+	pk := key.PrimaryKey
+	sig := &packet.Signature{
+		Version:           pk.Version,
+		SigType:           packet.SigTypeCertificationRevocation,
+		PubKeyAlgo:        pk.PubKeyAlgo,
+		Hash:              crypto.SHA256,
+		CreationTime:      at,
+		IssuerFingerprint: pk.Fingerprint,
+	}
+	if pk.Version != 6 {
+		id := pk.KeyId
+		sig.IssuerKeyId = &id
+	}
+	if err := sig.SignUserId(name, pk, key.PrivateKey, Config(at, pk.Version == 6)); err != nil {
+		t.Fatalf("revoking %s: %v", name, err)
+	}
+	id := key.Identities[name]
+	id.Revocations = append(id.Revocations, packet.NewVerifiableSig(sig))
+}

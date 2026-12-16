@@ -310,6 +310,17 @@ func (b *idleBody) Close() error {
 
 // redact returns u without its query, fragment or user information: what
 // may be shown and logged (13c.5).
+// Redact returns link as relup shows and logs it: without its query,
+// fragment or user name, which may hold a secret; "a link" if it can't be
+// read.
+func Redact(link string) string {
+	u, err := url.Parse(link)
+	if err != nil {
+		return "a link"
+	}
+	return redact(u)
+}
+
 func redact(u *url.URL) string {
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }

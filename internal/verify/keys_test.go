@@ -3,13 +3,16 @@ package verify
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
 	openpgp "github.com/ProtonMail/go-crypto/openpgp/v2"
 	"github.com/google/go-cmp/cmp"
@@ -39,10 +42,10 @@ func TestReadKeys(t *testing.T) {
 			good = s.Primary
 		}
 	}
-	if signer := KeyThatSigned(keys, sigs); good == nil || signer == nil || !bytes.Equal(signer.PrimaryKey.Fingerprint, good) {
+	if signer, err := KeyThatSigned(keys, sigs); err != nil || good == nil || signer == nil || !bytes.Equal(signer.PrimaryKey.Fingerprint, good) {
 		t.Errorf("KeyThatSigned(Brave) = %v, want the key that signed, %X", signer, good)
 	}
-	if signer := KeyThatSigned(keys, nil); signer != nil {
+	if signer, _ := KeyThatSigned(keys, nil); signer != nil {
 		t.Errorf("KeyThatSigned(no signatures) = %X, want none", signer.PrimaryKey.Fingerprint)
 	}
 
@@ -175,6 +178,7 @@ func TestKeyFiles(t *testing.T) {
 	names := []string{
 		"KEYS", "release-key.asc", "pubkey.gpg", "signing-key.pub", "keepassxc_master_signing_key.asc", "KEY.txt",
 		"app.tar.gz", "app.tar.gz.asc", "SHA256SUMS.asc", "keyring-tool-linux-amd64", "keymapper.AppImage",
+		"keyd-2.4.tar.gz", "KEYD-2.4.TAR.GZ.ASC",
 	}
 	want := []string{"KEYS", "release-key.asc", "pubkey.gpg", "signing-key.pub", "keepassxc_master_signing_key.asc", "KEY.txt"}
 	if diff := cmp.Diff(want, KeyFiles(names)); diff != "" {
@@ -184,11 +188,11 @@ func TestKeyFiles(t *testing.T) {
 
 func TestFacts(t *testing.T) {
 	key := readKeys(t, "keepassxc-key.asc")[0]
-	got := Facts(key, KeySource{Kind: FromKeyServer})
+	got := Facts(key, KeySource{Kind: FromKeyServer}, now)
 	if !got.Confirmed || len(got.Owners) != 1 || got.Owners[0] != "KeePassXC Release <release@keepassxc.org>" || got.Created.IsZero() {
 		t.Errorf("Facts(KeePassXC, keyserver) = %+v", got)
 	}
-	if got := Facts(key, KeySource{Kind: FromRelease, Link: "key.asc"}); got.Confirmed {
+	if got := Facts(key, KeySource{Kind: FromRelease, Link: "key.asc"}, now); got.Confirmed {
 		t.Errorf("Facts(a key from the release) = %+v, want its owner unconfirmed", got)
 	}
 
@@ -204,7 +208,7 @@ func TestFacts(t *testing.T) {
 		{nameless, FromRelease, true},
 	}
 	for _, tt := range tests {
-		if got := FirstUse(tt.key, KeySource{Kind: tt.src}); got != tt.want {
+		if got := FirstUse(tt.key, KeySource{Kind: tt.src}, now); got != tt.want {
 			t.Errorf("FirstUse(%d identities, %v) = %v, want %v", len(tt.key.Identities), tt.src, got, tt.want)
 		}
 	}
@@ -501,5 +505,231 @@ func TestRefreshNotes(t *testing.T) {
 	})
 	if err != nil || r.Changed || !r.Refreshed || len(r.Notes) != 2+len(other.Subkeys) {
 		t.Errorf("Refresh() = %+v, %v; want refreshed, unchanged, a note for each file and rejection", r, err)
+	}
+}
+
+// padded returns sig with an unsigned subpacket of n bytes of fill added:
+// what anyone can do to a signature without the key.
+func padded(t *testing.T, sig *packet.Signature, n int, fill byte) *packet.Signature {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := sig.Serialize(&buf); err != nil {
+		t.Fatal(err)
+	}
+	body, ok := packetBody(buf.Bytes())
+	if !ok || sig.Version != 4 {
+		t.Fatalf("padded: a v4 signature written by go-crypto expected")
+	}
+	hashed := int(body[4])<<8 | int(body[5])
+	at := 6 + hashed
+	unsigned := int(body[at])<<8 | int(body[at+1])
+	sub := append([]byte{0xff, byte((n + 1) >> 24), byte((n + 1) >> 16), byte((n + 1) >> 8), byte(n + 1), 101}, bytes.Repeat([]byte{fill}, n)...)
+	total := unsigned + len(sub)
+	nb := slices.Concat(body[:at], []byte{byte(total >> 8), byte(total)}, body[at+2:at+2+unsigned], sub, body[at+2+unsigned:])
+	p := slices.Concat([]byte{0xc2, 0xff, byte(len(nb) >> 24), byte(len(nb) >> 16), byte(len(nb) >> 8), byte(len(nb))}, nb)
+	got, err := packet.Read(bytes.NewReader(p))
+	if err != nil {
+		t.Fatalf("padded: %v", err)
+	}
+	return got.(*packet.Signature)
+}
+
+// TestMergePadded checks copies of one signature that differ only in
+// their unsigned area: one signature, added once; a copy with a large
+// unsigned area is refused; and a key can't be made to grow past
+// maxKeySize (review of S3.4).
+func TestMergePadded(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	stored := roundTrip(t, key)
+	if err := key.Revoke(packet.KeySuperseded, "", verifytest.Config(t0.Add(time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	rev := key.Revocations[0].Packet
+
+	fresh := roundTrip(t, key)
+	for i := range 20 {
+		fresh.Revocations = append(fresh.Revocations, packet.NewVerifiableSig(padded(t, rev, 100, byte(i))))
+	}
+	if _, rejected, err := Merge(stored, fresh); err != nil || len(stored.Revocations) != 1 || len(rejected) != 0 {
+		t.Errorf("Merge(20 padded copies of one revocation) = %d revocations, %v, %v; want one", len(stored.Revocations), rejected, err)
+	}
+
+	stored = roundTrip(t, func() *openpgp.Entity { k := roundTrip(t, key); k.Revocations = nil; return k }())
+	big := roundTrip(t, key)
+	big.Revocations = []*packet.VerifiableSignature{packet.NewVerifiableSig(padded(t, rev, 60<<10, 1))}
+	if changed, rejected, _ := Merge(stored, big); changed || len(rejected) != 1 || !strings.Contains(rejected[0], "unsigned") {
+		t.Errorf("Merge(a revocation with 60 KB unsigned) = %v, %v; want it refused", changed, rejected)
+	}
+
+	// Many real signatures, each padded below maxUnsigned: the key stops
+	// at maxKeySize.
+	many := roundTrip(t, key)
+	many.Revocations = nil
+	for i := range maxKeySize/(maxUnsigned-200) + 10 {
+		r := &packet.Signature{Version: 4, SigType: packet.SigTypeKeyRevocation, PubKeyAlgo: key.PrimaryKey.PubKeyAlgo, Hash: rev.Hash, CreationTime: t0.Add(time.Duration(i+2) * time.Minute)}
+		r.IssuerKeyId = &key.PrimaryKey.KeyId
+		if err := r.RevokeKey(key.PrimaryKey, key.PrivateKey, verifytest.Config(r.CreationTime, false)); err != nil {
+			t.Fatal(err)
+		}
+		many.Revocations = append(many.Revocations, packet.NewVerifiableSig(padded(t, r, maxUnsigned-200, 2)))
+	}
+	if _, rejected, err := Merge(stored, many); err != nil || len(rejected) == 0 || keySize(stored) > maxKeySize {
+		t.Errorf("Merge(many padded revocations) = %d rejected, %v, size %d; want the key kept under %d", len(rejected), err, keySize(stored), maxKeySize)
+	}
+}
+
+// TestMergeEveryCopy checks a key file holding the same key twice, an old
+// export and then a newer one: both a refresh and the first use take
+// what the newer copy adds (review of S3.4).
+func TestMergeEveryCopy(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	old, _ := SerializeKey(key)
+	stored := roundTrip(t, key)
+	if err := key.AddSigningSubkey(verifytest.Config(t0.Add(time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	newSub := key.Subkeys[len(key.Subkeys)-1]
+	if err := key.Revoke(packet.KeyRetired, "", verifytest.Config(t0.Add(2*time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	newer, _ := SerializeKey(key)
+	file := slices.Concat(old, newer)
+
+	r, err := Refresh(t.Context(), nil, stored, nil, map[string][]byte{"KEYS": file})
+	if err != nil || !r.Changed || len(Revocations(stored)) != 1 || len(stored.Subkeys) != len(key.Subkeys) {
+		t.Errorf("Refresh(old copy, then newer) = %+v, %v; %d revocations, %d subkeys; want the newer copy's", r, err, len(Revocations(stored)), len(stored.Subkeys))
+	}
+
+	keys, _, err := ReadKeys(file)
+	if err != nil || len(keys) != 2 {
+		t.Fatalf("ReadKeys(two copies) = %d, %v", len(keys), err)
+	}
+	data := []byte("app")
+	sig := verifytest.SignRaw(t, newSub.PrivateKey, data, verifytest.RawOptions{At: t0.Add(90 * time.Minute)})
+	sigs, err := CheckDetached(t.Context(), keys, bytes.NewReader(data), sig, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := KeyThatSigned(keys, sigs)
+	if err != nil || signer == nil || len(signer.Subkeys) != len(key.Subkeys) || len(Revocations(signer)) != 1 {
+		t.Errorf("KeyThatSigned(two copies) = %v, %v; want one key with the newer copy's subkey and revocation", signer, err)
+	}
+}
+
+// TestRefreshOwnSource checks that a key file in the release doesn't hide
+// that the key's own source failed: "key not refreshed" (review of S3.4).
+func TestRefreshOwnSource(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	data, _ := SerializeKey(key)
+	f, _ := keyServer(t, nil) // has nothing
+	r, err := Refresh(t.Context(), f, roundTrip(t, key), []KeySource{{Kind: FromKeyServer}}, map[string][]byte{"KEYS": data})
+	if err != nil || r.Refreshed {
+		t.Errorf("Refresh(keyserver without the key, the key in the release) = %+v, %v; want not refreshed", r, err)
+	}
+	r, err = Refresh(t.Context(), f, roundTrip(t, key), nil, map[string][]byte{"KEYS": data})
+	if err != nil || !r.Refreshed {
+		t.Errorf("Refresh(a key from the release, the key in the release) = %+v, %v; want refreshed", r, err)
+	}
+}
+
+// TestValidAtDates checks ValidAt without a date, and that a key checked
+// at one date answers correctly for another: go-crypto stores a check's
+// result on the signature (review of S3.4).
+func TestValidAtDates(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	day := func(n int) time.Time { return t0.Add(time.Duration(n) * 24 * time.Hour) }
+	c := verifytest.Config(t0, false)
+	c.KeyLifetimeSecs = 10 * 24 * 3600
+	expired, err := openpgp.NewEntity("App", "", "app@example.invalid", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidAt(expired, expired.PrimaryKey.Fingerprint, time.Time{}); !errors.Is(err, ErrNoDate) {
+		t.Errorf("ValidAt(an expired key, no date) = %v, want ErrNoDate", err)
+	}
+
+	key := verifytest.NewKey(t, "App", false, t0)
+	var name string
+	for n := range key.Identities {
+		name = n
+	}
+	verifytest.RevokeUserID(t, key, name, day(20))
+	key = roundTrip(t, key)
+	fpr := key.PrimaryKey.Fingerprint
+	fresh := ValidAt(roundTrip(t, key), fpr, day(30))
+	if fresh == nil {
+		t.Fatalf("ValidAt(the only user ID revoked) = nil; the test needs go-crypto to refuse it")
+	}
+	if err := ValidAt(key, fpr, day(10)); err != nil {
+		t.Errorf("ValidAt(before the user ID's revocation) = %v, want valid", err)
+	}
+	if err := ValidAt(key, fpr, day(30)); err == nil {
+		t.Errorf("ValidAt(after it, the key checked at an earlier date first) = nil, want %v", fresh)
+	}
+}
+
+// TestFactsValidOwners checks that a revoked user ID isn't shown as an
+// owner claim (review of S3.4).
+func TestFactsValidOwners(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	if err := key.AddUserId("Old", "", "old@example.invalid", verifytest.Config(t0, false)); err != nil {
+		t.Fatal(err)
+	}
+	verifytest.RevokeUserID(t, key, "Old <old@example.invalid>", t0.Add(time.Hour))
+	key = roundTrip(t, key)
+	got := Facts(key, KeySource{Kind: FromKeyServer}, now)
+	if len(got.Owners) != 1 || strings.HasPrefix(got.Owners[0], "Old") {
+		t.Errorf("Facts(one user ID revoked).Owners = %q, want only the valid one", got.Owners)
+	}
+
+	only := verifytest.NewKey(t, "Gone", true, t0)
+	for n := range only.Identities {
+		verifytest.RevokeUserID(t, only, n, t0.Add(time.Hour))
+	}
+	if FirstUse(roundTrip(t, only), KeySource{Kind: FromKeyServer}, now) {
+		t.Errorf("FirstUse(a keyserver key whose only user ID is revoked) = true, want not found there")
+	}
+}
+
+// TestReadKeysSkippedInOneBlock checks the note for a key go-crypto skips
+// silently: Syncthing's nameless key with a named key in one armored
+// block, or in one binary file (review of S3.4); and the message for a
+// file with no key.
+func TestReadKeysSkippedInOneBlock(t *testing.T) {
+	dearmor := func(name string) []byte {
+		b, err := armor.Decode(bytes.NewReader(readSig(t, name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(b.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	binary := slices.Concat(dearmor("syncthing-old-key-vks.asc"), dearmor("syncthing-release-key.asc"))
+	var armored bytes.Buffer
+	w, _ := armor.Encode(&armored, "PGP PUBLIC KEY BLOCK", nil)
+	_, _ = w.Write(binary)
+	_ = w.Close()
+	for name, data := range map[string][]byte{"binary": binary, "one armored block": armored.Bytes()} {
+		keys, skipped, err := ReadKeys(data)
+		if err != nil || len(keys) != 1 || len(skipped) != 1 {
+			t.Errorf("ReadKeys(%s: nameless, then named) = %d keys, %q, %v; want one key, one skipped", name, len(keys), skipped, err)
+		}
+	}
+	if _, _, err := ReadKeys(nil); err == nil || err.Error() != ErrNoKey.Error() {
+		t.Errorf("ReadKeys(nothing) = %v, want %q", err, ErrNoKey)
+	}
+}
+
+func TestKeySourceRedacted(t *testing.T) {
+	got := KeySource{Kind: FromLink, Link: "https://user:pw@example.org/key.asc?token=secret#x"}.String()
+	if strings.Contains(got, "secret") || strings.Contains(got, "pw") || !strings.Contains(got, "https://example.org/key.asc") {
+		t.Errorf("KeySource.String() = %q, want the link without its query, fragment or user", got)
 	}
 }

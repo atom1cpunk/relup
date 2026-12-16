@@ -29,32 +29,33 @@ func KeySources(p store.Program) []verify.KeySource {
 // state.json, from its sources and the new release's key files
 // (releaseFiles, name to contents), just before an update is installed
 // (6b.10). Anything new is saved under the lock at once, whatever comes
-// of the install, so a revocation that blocks it is never forgotten. It
-// returns the key to check the update with. A stored key that isn't the
-// trusted one, or a failed save, is an error: the update can't be
-// checked.
+// of the install, and even when the refresh is stopped, so a revocation
+// that blocks it is never forgotten. It returns the key to check the
+// update with. A stored key that isn't the trusted one, or a failed save,
+// is an error: the update can't be checked.
 func RefreshKey(ctx context.Context, f *fetch.Client, l *store.Lock, d store.Dirs, p store.Program, stored []byte, releaseFiles map[string][]byte) (*openpgp.Entity, verify.Refreshed, error) {
 	key, err := verify.LoadTrusted(p.TrustedKey, stored)
 	if err != nil {
 		return nil, verify.Refreshed{}, err
 	}
-	r, err := verify.Refresh(ctx, f, key, KeySources(p), releaseFiles)
-	if err != nil {
-		return nil, r, err
+	r, stopped := verify.Refresh(ctx, f, key, KeySources(p), releaseFiles)
+	if r.Changed {
+		// Saved even when the refresh was stopped: a revocation merged
+		// from the first source isn't lost to a Ctrl-C during the next.
+		data, err := verify.SerializeKey(key)
+		if err != nil {
+			return nil, r, err
+		}
+		err = l.UpdateState(d, func(s *store.State) error {
+			s.Program(p.Name).Key = data
+			return nil
+		})
+		if err != nil {
+			return nil, r, fmt.Errorf("saving the refreshed key: %w", err)
+		}
 	}
-	if !r.Changed {
-		return key, r, nil
-	}
-	data, err := verify.SerializeKey(key)
-	if err != nil {
-		return nil, r, err
-	}
-	err = l.UpdateState(d, func(s *store.State) error {
-		s.Program(p.Name).Key = data
-		return nil
-	})
-	if err != nil {
-		return nil, r, fmt.Errorf("saving the refreshed key: %w", err)
+	if stopped != nil {
+		return nil, r, stopped
 	}
 	return key, r, nil
 }
