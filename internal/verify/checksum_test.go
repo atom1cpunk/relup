@@ -132,6 +132,7 @@ func TestParseChecksums(t *testing.T) {
 		{"CRLF", s256 + "  app\r\n" + s256 + "  b\r\n", []Entry{e("app", "app", s256), e("b", "b", s256)}},
 		{"no final newline", s256 + "  app", []Entry{e("app", "app", s256)}},
 		{"a byte order mark", "\uFEFF" + s256 + "  app\n", []Entry{e("app", "app", s256)}},
+		{"a byte order mark mid-file (lists joined)", s256 + "  a\n\uFEFF" + s512 + "  app\n", []Entry{e("a", "a", s256), e("app", "app", s512)}},
 		{"a folder", s256 + "  ./dist/app\n", []Entry{e("dist/app", "app", s256)}},
 		{"a hash alone", s256 + "\n", []Entry{{Sum: sum(s256)}}},
 		{"trailing spaces: a hash alone", s256 + "  \n", []Entry{{Sum: sum(s256)}}},

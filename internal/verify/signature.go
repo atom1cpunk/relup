@@ -107,6 +107,13 @@ func CheckDetached(ctx context.Context, keys openpgp.EntityList, signed io.Reade
 	if err != nil {
 		return nil, err
 	}
+	return checkBlocks(ctx, keys, signed, blocks, lost, now)
+}
+
+// checkBlocks is CheckDetached on blocks of binary packets, with lost
+// blocks that couldn't be read (unarmor). CheckClearsigned calls it on its
+// signature's packets, which hold binary bytes, never text to look at.
+func checkBlocks(ctx context.Context, keys openpgp.EntityList, signed io.Reader, blocks [][]byte, lost int, now time.Time) ([]Signature, error) {
 	raw, unsupported, err := readSignatures(blocks, lost)
 	if err != nil {
 		return nil, err
@@ -123,7 +130,7 @@ func CheckDetached(ctx context.Context, keys openpgp.EntityList, signed io.Reade
 		if len(unsupported) > 0 {
 			return unsupported, nil
 		}
-		return nil, fmt.Errorf("%w: %v", ErrNotOpenPGP, err)
+		return nil, fmt.Errorf("%v: %w", err, ErrNotOpenPGP)
 	}
 	if err := copyStopping(ctx, io.Discard, md.UnverifiedBody); err != nil {
 		if ctx.Err() != nil {
@@ -152,8 +159,8 @@ func CheckDetached(ctx context.Context, keys openpgp.EntityList, signed io.Reade
 // as unusable, with the reason: one go-crypto can't read (an unsupported
 // hash or algorithm, which it skips without a word; a broken packet) or
 // one that names no key at all, either of which would make go-crypto
-// refuse the whole file. A broken packet ends its block, since what
-// follows can't be trusted to start a packet; lost blocks (unarmor) are
+// refuse the whole file. After a packet whose header can't be read, the
+// rest of its block is no packet and ends there; lost blocks (unarmor) are
 // unusable too. More than maxSignatures refuse the file; a file in which
 // no signature can be found at all isn't OpenPGP.
 func readSignatures(blocks [][]byte, lost int) (raw []byte, unusable []Signature, err error) {
@@ -179,7 +186,14 @@ func readSignatures(blocks [][]byte, lost int) (raw []byte, unusable []Signature
 			if err != nil {
 				first = cmp.Or(first, err)
 				use("a signature relup can't read: " + err.Error())
-				break
+				// go-crypto reads past a packet it can't parse, so the
+				// next one starts where the reader is; a header it can't
+				// read leaves it mid-packet (every header byte has its
+				// top bit set), and the rest of the block is no packet.
+				if rest := len(b) - br.Len(); rest == start || rest == len(b) || b[rest]&0x80 == 0 {
+					break
+				}
+				continue
 			}
 			switch p := p.(type) {
 			case *packet.Signature:
@@ -200,7 +214,7 @@ func readSignatures(blocks [][]byte, lost int) (raw []byte, unusable []Signature
 	}
 	switch {
 	case !found && first != nil:
-		return nil, nil, fmt.Errorf("%w: %v", ErrNotOpenPGP, first)
+		return nil, nil, fmt.Errorf("%v: %w", first, ErrNotOpenPGP)
 	case !found:
 		return nil, nil, ErrNotOpenPGP
 	case n > maxSignatures:
@@ -208,8 +222,6 @@ func readSignatures(blocks [][]byte, lost int) (raw []byte, unusable []Signature
 	}
 	return raw, unusable, nil
 }
-
-const armoredSignature = "-----BEGIN PGP SIGNATURE-----"
 
 // unarmor returns a signature file's blocks of binary packets: the file
 // itself, or the body of each of its armored signature blocks, whatever text comes
@@ -219,10 +231,10 @@ const armoredSignature = "-----BEGIN PGP SIGNATURE-----"
 // the headers): each is a signature that can't be read, never one that
 // silently isn't there.
 func unarmor(sig []byte) (blocks [][]byte, lost int, err error) {
-	if !bytes.Contains(sig, []byte(armoredSignature)) {
+	text := joinedArmor(sig)
+	if armorBlocks(text, "PGP SIGNATURE") == 0 {
 		return [][]byte{sig}, 0, nil
 	}
-	text := joinedArmor(sig)
 	// One buffered reader for every block: armor.Decode reads ahead.
 	r := bufio.NewReader(bytes.NewReader(text))
 	found := 0
@@ -232,23 +244,43 @@ func unarmor(sig []byte) (blocks [][]byte, lost int, err error) {
 			break
 		}
 		if err != nil {
-			return nil, 0, ErrNotOpenPGP
+			break
 		}
 		if block.Type != "PGP SIGNATURE" {
 			continue
 		}
-		found++
 		body, err := io.ReadAll(block.Body)
 		if err != nil {
-			return nil, 0, ErrNotOpenPGP
+			continue // a body that can't be decoded: a lost block
 		}
+		found++
 		blocks = append(blocks, body)
 	}
-	lost = max(0, bytes.Count(text, []byte(armoredSignature))-found)
+	lost = max(0, armorBlocks(text, "PGP SIGNATURE")-found)
 	if len(blocks) == 0 && lost == 0 {
 		return nil, 0, ErrNotOpenPGP
 	}
 	return blocks, lost, nil
+}
+
+// armorBlocks counts text's lines that start a block of type typ: those
+// armor.Decode takes for one, by its own rule (after spaces, "-----BEGIN ",
+// the type, and any five bytes: it never checks they're dashes), and those
+// holding the full BEGIN line after other text, which it passes over.
+// Every block it passes over, or can't decode, is then counted as lost,
+// and none it takes is missed.
+func armorBlocks(text []byte, typ string) int {
+	const start = "-----BEGIN "
+	full := []byte(start + typ + "-----")
+	n := 0
+	for line := range bytes.Lines(text) {
+		line = bytes.TrimSpace(line)
+		taken := len(line) > len(start)+5 && bytes.HasPrefix(line, []byte(start)) && string(line[len(start):len(line)-5]) == typ
+		if taken || bytes.Contains(line, full) {
+			n++
+		}
+	}
+	return n
 }
 
 // joinedArmor prepares data, armored files maybe joined together, for
@@ -425,7 +457,7 @@ func CheckClearsigned(ctx context.Context, keys openpgp.EntityList, data []byte,
 	if err != nil {
 		return block.Plaintext, nil, ErrNotOpenPGP
 	}
-	sigs, err = CheckDetached(ctx, keys, bytes.NewReader(block.Bytes), sig, now)
+	sigs, err = checkBlocks(ctx, keys, bytes.NewReader(block.Bytes), [][]byte{sig}, 0, now)
 	if err != nil {
 		return block.Plaintext, nil, err
 	}

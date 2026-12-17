@@ -172,7 +172,8 @@ func ParseChecksums(data []byte) ([]Entry, error) {
 		if markerLine(line) {
 			return nil, ErrClearsigned
 		}
-		line = strings.TrimSpace(line)
+		// A byte order mark may start any line (lists joined together).
+		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "\uFEFF"))
 		if e, ok := parseLine(line); ok {
 			entries = append(entries, e)
 		}

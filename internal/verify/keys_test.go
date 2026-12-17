@@ -68,6 +68,10 @@ func TestReadKeys(t *testing.T) {
 	if keys, skipped, err := ReadKeys(joined); err != nil || len(keys) != 2 || len(skipped) != 0 {
 		t.Errorf("ReadKeys(two key files, the second after a byte order mark) = %d keys, %v, %v; want two, none skipped", len(keys), skipped, err)
 	}
+	odd := strings.Replace(string(keepass), "-----BEGIN PGP PUBLIC KEY BLOCK-----", "-----BEGIN PGP PUBLIC KEY BLOCKXXXXX", 1)
+	if keys, skipped, err := ReadKeys([]byte(odd + "\nkey: " + string(syncthing))); err != nil || len(keys) != 1 || len(skipped) != 1 {
+		t.Errorf("ReadKeys(an odd BEGIN line, then text before a BEGIN line) = %d keys, %v, %v; want one, one skipped", len(keys), skipped, err)
+	}
 	prefixed := append(append(bytes.Clone(keepass), "\nkey: "...), syncthing...)
 	if keys, skipped, err := ReadKeys(prefixed); err != nil || len(keys) != 1 || len(skipped) != 1 {
 		t.Errorf("ReadKeys(a second block with text before it) = %d keys, %v, %v; want one, one skipped", len(keys), skipped, err)

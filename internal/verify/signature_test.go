@@ -310,12 +310,18 @@ func TestCheckDetachedNotOpenPGP(t *testing.T) {
 		"empty":       nil,
 		"a key":       readSig(t, "gpg-test-key.asc"),
 		"garbage":     {0x01, 0x02, 0x03},
-		"bad armor":   []byte("-----BEGIN PGP SIGNATURE-----\n\n!!!\n-----END PGP SIGNATURE-----\n"),
 		"a key, bare": unarmored(t, readSig(t, "gpg-test-key.asc")),
 	} {
-		if sigs, err := CheckDetached(t.Context(), nil, strings.NewReader("data"), sig, now); !errors.Is(err, ErrNotOpenPGP) {
-			t.Errorf("CheckDetached(%s) = %+v, %v; want ErrNotOpenPGP", name, sigs, err)
+		sigs, err := CheckDetached(t.Context(), nil, strings.NewReader("data"), sig, now)
+		if !errors.Is(err, ErrNotOpenPGP) || !strings.HasSuffix(err.Error(), ErrNotOpenPGP.Error()) {
+			t.Errorf("CheckDetached(%s) = %+v, %v; want ErrNotOpenPGP, its words at the end", name, sigs, err)
 		}
+	}
+	// An armored signature block that can't be decoded is a signature
+	// that can't be read: unusable, counting as none all the same.
+	bad := []byte("-----BEGIN PGP SIGNATURE-----\n\n!!!\n-----END PGP SIGNATURE-----\n")
+	if sigs, err := CheckDetached(t.Context(), nil, strings.NewReader("data"), bad, now); err != nil || len(sigs) != 1 || sigs[0].Result != SigUnusable {
+		t.Errorf("CheckDetached(bad armor) = %+v, %v; want one unusable", sigs, err)
 	}
 }
 
@@ -725,6 +731,9 @@ func TestCheckDetachedJoined(t *testing.T) {
 		{"bad, a byte order mark, good", join(bad, "\n\uFEFF", good), []SigResult{SigBad, SigGood}},
 		{"good, then text before the BEGIN line", join(good, "\nsig: ", bad), []SigResult{SigGood, SigUnusable}},
 		{"only a block with text before it", append([]byte("sig: "), good...), []SigResult{SigUnusable}},
+		// armor.Decode takes "-----BEGIN PGP SIGNATUREXXXXX" for a block:
+		// counting it, a block lost after it is still counted (round 3).
+		{"an odd BEGIN line, then text before a BEGIN line", join([]byte(strings.Replace(string(good), "-----BEGIN PGP SIGNATURE-----", "-----BEGIN PGP SIGNATUREXXXXX", 1)), "\nsig: ", bad), []SigResult{SigGood, SigUnusable}},
 	}
 	for _, tt := range tests {
 		sigs, err := CheckDetached(t.Context(), openpgp.EntityList{key}, bytes.NewReader(data), tt.sig, now)
@@ -768,6 +777,22 @@ func TestCheckDetachedBroken(t *testing.T) {
 	// A signature packet cut short: its length says more than there is.
 	broken := bytes.Clone(good[:len(good)-8])
 
+	// Another signer's signature go-crypto can't parse (its issuer
+	// fingerprint says version 5, with 20 bytes), whole: the next packet
+	// starts right after it (round 3 of the review).
+	unparsed := verifytest.SignRaw(t, verifytest.SigningSubkey(t, other).PrivateKey, data, verifytest.RawOptions{At: t0})
+	pbody := unparsed[2:]
+	phashed := pbody[6 : 6+(int(pbody[4])<<8|int(pbody[5]))]
+	for i := 0; i < len(phashed); i += 1 + int(phashed[i]) {
+		if phashed[i+1]&0x7f == 33 {
+			phashed[i+2] = 5
+		}
+	}
+
+	// An armored block whose body isn't base64 (round 3).
+	damaged := strings.Split(string(verifytest.Sign(t, key, data, verifytest.SignOptions{At: t0, Armor: true})), "\n")
+	damaged[3] = "!" + damaged[3][1:]
+
 	armored := func(raw []byte) []byte {
 		var buf bytes.Buffer
 		w, err := armor.Encode(&buf, "PGP SIGNATURE", nil)
@@ -787,6 +812,8 @@ func TestCheckDetachedBroken(t *testing.T) {
 		{"one naming no key, then good", append(bytes.Clone(noIssuer), good...), []SigResult{SigGood, SigUnusable}},
 		{"good, then a broken block", append(append(armored(good), '\n'), armored(broken)...), []SigResult{SigGood, SigUnusable}},
 		{"a broken block, then good", append(append(armored(broken), '\n'), armored(good)...), []SigResult{SigGood, SigUnusable}},
+		{"binary: one go-crypto can't parse, then good", append(bytes.Clone(unparsed), good...), []SigResult{SigGood, SigUnusable}},
+		{"good, then a block that isn't base64", append(append(armored(good), '\n'), strings.Join(damaged, "\n")...), []SigResult{SigGood, SigUnusable}},
 	}
 	for _, tt := range tests {
 		sigs, err := CheckDetached(t.Context(), openpgp.EntityList{key}, bytes.NewReader(data), tt.sig, now)
@@ -818,5 +845,53 @@ func TestCutSigEnding(t *testing.T) {
 		if stem, ok := cutSigEnding(tt.name); stem != tt.stem || ok != tt.ok {
 			t.Errorf("cutSigEnding(%q) = %q, %v; want %q, %v", tt.name, stem, ok, tt.stem, tt.ok)
 		}
+	}
+}
+
+// TestCheckClearsignedBinarySignature checks that a clearsigned list's
+// signature, binary once decoded, is never searched for text: a notation in
+// its unsigned area holding the clearsigned marker leaves the signature
+// good (round 3 of the review).
+func TestCheckClearsignedBinarySignature(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	text := []byte(strings.Repeat("ab", 32) + "  app")
+	sig := verifytest.SignRaw(t, verifytest.SigningSubkey(t, key).PrivateKey, text, verifytest.RawOptions{At: t0, Text: true})
+	wrap := func(raw []byte) []byte {
+		var buf bytes.Buffer
+		w, err := armor.Encode(&buf, "PGP SIGNATURE", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write(raw)
+		_ = w.Close()
+		return append([]byte("-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n"+string(text)+"\n"), buf.Bytes()...)
+	}
+	if _, sigs, err := CheckClearsigned(t.Context(), openpgp.EntityList{key}, wrap(sig), now); err != nil || countResults(sigs)[SigGood] != 1 {
+		t.Fatalf("CheckClearsigned(plain) = %v, %v; want one good", countResults(sigs), err)
+	}
+
+	// A notation subpacket (type 20) added to the unhashed area of the
+	// packet (new format, one-byte length).
+	if sig[0] != 0xC2 || sig[1] >= 192 {
+		t.Fatalf("unexpected packet header %x %x", sig[0], sig[1])
+	}
+	body := sig[2:]
+	u := 6 + (int(body[4])<<8 | int(body[5]))
+	unhashed := int(body[u])<<8 | int(body[u+1])
+	name, value := "x@example.invalid", "\n-----BEGIN PGP SIGNED MESSAGE-----\n"
+	sp := append([]byte{0x80, 0, 0, 0, 0, byte(len(name)), 0, byte(len(value))}, name+value...)
+	sp = append([]byte{byte(len(sp) + 1), 20}, sp...)
+	nb := append(bytes.Clone(body[:u]), byte((unhashed+len(sp))>>8), byte(unhashed+len(sp)))
+	nb = append(append(append(nb, body[u+2:u+2+unhashed]...), sp...), body[u+2+unhashed:]...)
+	pkt := []byte{0xC2}
+	if n := len(nb); n < 192 {
+		pkt = append(pkt, byte(n))
+	} else {
+		pkt = append(pkt, byte(192+(n-192)>>8), byte(n-192))
+	}
+	pkt = append(pkt, nb...)
+	if _, sigs, err := CheckClearsigned(t.Context(), openpgp.EntityList{key}, wrap(pkt), now); err != nil || countResults(sigs)[SigGood] != 1 {
+		t.Errorf("CheckClearsigned(the marker in an unsigned notation) = %v, %v; want one good", countResults(sigs), err)
 	}
 }
