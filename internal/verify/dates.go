@@ -64,7 +64,17 @@ func JudgeKey(key *openpgp.Entity, signer []byte, released, now time.Time) KeyJu
 	}
 	var j KeyJudgement
 	revs := Revocations(key)
-	slices.SortFunc(revs, func(a, b Revocation) int { return a.Created.Compare(b.Created) })
+	// A compromise counts first, so the reason says so (6b.11), then
+	// the oldest.
+	slices.SortFunc(revs, func(a, b Revocation) int {
+		if a.Compromised() != b.Compromised() {
+			if a.Compromised() {
+				return -1
+			}
+			return 1
+		}
+		return a.Created.Compare(b.Created)
+	})
 	for _, r := range revs {
 		if !bytes.Equal(r.Key, key.PrimaryKey.Fingerprint) && !bytes.Equal(r.Key, signer) {
 			continue
@@ -77,7 +87,7 @@ func JudgeKey(key *openpgp.Entity, signer []byte, released, now time.Time) KeyJu
 		case r.Compromised():
 			return KeyJudgement{Reason: what + " was " + revokedAs(r) + " on " + day(r.Created)}
 		case !r.Created.After(released):
-			return KeyJudgement{Reason: what + " was " + revokedAs(r) + " on " + day(r.Created) + ", before the release's date (" + day(released) + ")"}
+			return KeyJudgement{Reason: what + " was " + revokedAs(r) + " on " + day(r.Created) + ", on or before the release's date (" + day(released) + ")"}
 		default:
 			j.Notes = append(j.Notes, what+" was "+revokedAs(r)+" since, on "+day(r.Created))
 		}
@@ -88,11 +98,27 @@ func JudgeKey(key *openpgp.Entity, signer []byte, released, now time.Time) KeyJu
 		}
 		return KeyJudgement{Reason: "the key wasn't valid at the release's date (" + day(released) + "): " + err.Error()}
 	}
-	if err := ValidAt(key, signer, now); errors.Is(err, pgperrors.ErrKeyExpired) {
+	if expiredAt(key, signer, now) {
 		j.Notes = append(j.Notes, "the key or its signing subkey has expired since")
 	}
 	j.OK = true
 	return j
+}
+
+// expiredAt reports whether the key with fingerprint signer, key's
+// primary key or one of its subkeys, had expired at at. Its revocations
+// are left out: go-crypto reports a revoked key as revoked, never as
+// expired.
+func expiredAt(key *openpgp.Entity, signer []byte, at time.Time) bool {
+	c, err := freshCopy(key)
+	if err != nil {
+		return false
+	}
+	c.Revocations = nil
+	for i := range c.Subkeys {
+		c.Subkeys[i].Revocations = nil
+	}
+	return errors.Is(ValidAt(c, signer, at), pgperrors.ErrKeyExpired)
 }
 
 // revokedAs says how r revoked its key: "revoked as compromised".

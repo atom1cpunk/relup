@@ -199,3 +199,43 @@ func TestSignerNamedFingerprint(t *testing.T) {
 		t.Errorf("CheckDetached(A's signature naming B's fingerprint) = %+v, %v; want one signature, not good", sigs, err)
 	}
 }
+
+// TestJudgeKeyBoth checks a key with two revocations or a revocation and
+// an expiry: a compromise is named whatever else counts (6b.11), and
+// expired since is a note even when the key was also revoked since.
+func TestJudgeKeyBoth(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	day := func(n int) time.Time { return t0.Add(time.Duration(n) * 24 * time.Hour) }
+	for _, v6 := range []bool{false, true} {
+		k := verifytest.NewKey(t, "App", v6, t0)
+		if err := verifytest.SigningSubkey(t, k).Revoke(packet.KeyCompromised, "", verifytest.Config(day(20), v6)); err != nil {
+			t.Fatal(err)
+		}
+		if err := k.Revoke(packet.KeySuperseded, "", verifytest.Config(day(5), v6)); err != nil {
+			t.Fatal(err)
+		}
+		k = roundTrip(t, k)
+		j := JudgeKey(k, verifytest.SigningSubkey(t, k).PublicKey.Fingerprint, day(10), day(60))
+		if j.OK || !strings.Contains(j.Reason, "compromised") {
+			t.Errorf("v6 %v: JudgeKey(superseded on day 5, the signing subkey compromised on day 20, released day 10) = %+v; want a reason saying compromised", v6, j)
+		}
+
+		c := verifytest.Config(t0, v6)
+		c.KeyLifetimeSecs = 30 * 24 * 3600
+		e, err := openpgp.NewEntity("App", "", "app@example.invalid", c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.AddSigningSubkey(verifytest.Config(t0, v6)); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Revoke(packet.KeySuperseded, "", verifytest.Config(day(20), v6)); err != nil {
+			t.Fatal(err)
+		}
+		e = roundTrip(t, e)
+		j = JudgeKey(e, verifytest.SigningSubkey(t, e).PublicKey.Fingerprint, day(10), day(60))
+		if !j.OK || !slices.ContainsFunc(j.Notes, func(n string) bool { return strings.Contains(n, "expired since") }) {
+			t.Errorf("v6 %v: JudgeKey(expires day 30, superseded day 20, released day 10, now day 60) = %+v; want OK with a note that it has expired since", v6, j)
+		}
+	}
+}
