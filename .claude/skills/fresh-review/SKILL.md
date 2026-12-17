@@ -23,7 +23,7 @@ One `Agent` call, `subagent_type: general-purpose`, in the background, no `model
 
 > You are reviewing code in the git repository at `<absolute path of the checkout>` (the Go rewrite of relup, on branch `go`). Read `CLAUDE.md` first, then run `/code-review xhigh <range>`. Change nothing: no edits, no commits, no branches, no `git stash` or `checkout`; put any scratch files in your scratchpad, never in the repository.
 >
-> The code is stage `<stage>`. Check it against `GO-PLAN.md`: `<the §9 entry and the §1 rule numbers>`. Report bugs (where the code breaks a rule there or fails on some input) and, apart from them, gaps (a case the plan doesn't decide, a step no stage owns, a doc comment or plan text that says something the code doesn't do).
+> The code is stage `<stage>`. Check it against `GO-PLAN.md`: `<the §9 entry and the §1 rule numbers>`. Check the code against the plan first, then against its comments. Treat every comment (doc comments, comments in the code and tests, commit messages) as an unverified claim: what it says the code does, or why something is safe, is true only once you've checked it in the code. Report bugs (where the code breaks a rule there or fails on some input) and, apart from them, gaps (a case the plan doesn't decide, a step no stage owns, a doc comment or plan text that says something the code doesn't do).
 >
 > `<For a redo:>` An earlier review of this range found and fixed: `<the list>`. Say for each of your findings whether it still applies on `go` today, and whether it's one of those again.
 >
