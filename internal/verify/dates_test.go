@@ -1,6 +1,10 @@
 package verify
 
 import (
+	"bytes"
+	"crypto"
+	"encoding/binary"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -131,5 +135,67 @@ func TestNewestSigned(t *testing.T) {
 	}
 	if got := NewestSigned(sigs[2:], trusted); !got.IsZero() {
 		t.Errorf("NewestSigned(no good signature by the trusted key) = %v, want zero", got)
+	}
+}
+
+// TestSignerNamedFingerprint checks a v4 signature by signing subkey A,
+// backdated to when A was valid, with the fingerprint of the key's other
+// signing subkey B added to its unsigned area (anyone can, without
+// breaking it): go-crypto checks it with A, which its key ID names, so it
+// can't count as B's, and the release is judged by A, which had expired
+// by the release's date. An ordinary signature records A as its signer.
+func TestSignerNamedFingerprint(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	day := func(n int) time.Time { return t0.Add(time.Duration(n) * 24 * time.Hour) }
+	k := verifytest.NewKey(t, "App", false, t0)
+	a := verifytest.SigningSubkey(t, k)
+	verifytest.ExtendSubkey(t, k, a, t0.Add(time.Hour), 30*24*time.Hour) // A expires on day 30
+	if err := k.AddSigningSubkey(verifytest.Config(t0, false)); err != nil {
+		t.Fatal(err)
+	}
+	b := &k.Subkeys[len(k.Subkeys)-1]
+	data := []byte("a program\n")
+	at := day(10)
+	c := verifytest.Config(at, false)
+	id := a.PrivateKey.KeyId
+	sig := &packet.Signature{Version: 4, SigType: packet.SigTypeBinary, PubKeyAlgo: a.PrivateKey.PubKeyAlgo, Hash: crypto.SHA256, CreationTime: at, IssuerKeyId: &id}
+	h, err := sig.PrepareSign(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Write(data)
+	if err := sig.Sign(h, a.PrivateKey, c); err != nil {
+		t.Fatal(err)
+	}
+	var plain bytes.Buffer
+	if err := sig.Serialize(&plain); err != nil {
+		t.Fatal(err)
+	}
+	// B's fingerprint, then A's key ID, in the unsigned area.
+	extra := append([]byte{22, 33, 4}, b.PublicKey.Fingerprint...)
+	extra = binary.BigEndian.AppendUint64(append(extra, 9, 16), a.PublicKey.KeyId)
+	body, ok := packetBody(plain.Bytes())
+	if !ok {
+		t.Fatal("can't read the signature written")
+	}
+	u := 6 + (int(body[4])<<8 | int(body[5]))
+	n := int(body[u])<<8 | int(body[u+1]) + len(extra)
+	nb := slices.Concat(body[:u], []byte{byte(n >> 8), byte(n)}, extra, body[u+2:])
+	forgedBytes := bytes.NewBuffer(slices.Concat(newHeader(0xc2, len(nb)), nb))
+
+	keys, _, err := ReadKeys(verifytest.Public(t, k))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigs, err := CheckDetached(t.Context(), keys, bytes.NewReader(data), plain.Bytes(), day(60))
+	if err != nil || len(sigs) != 1 || sigs[0].Result != SigGood || !bytes.Equal(sigs[0].Signer, a.PublicKey.Fingerprint) {
+		t.Fatalf("CheckDetached(A's signature, naming only its key ID) = %+v, %v; want good, with A as its signer", sigs, err)
+	}
+	if j := JudgeKey(keys[0], sigs[0].Signer, day(40), day(60)); j.OK {
+		t.Errorf("JudgeKey(A's signer, released after A expired) = %+v; want not OK", j)
+	}
+	sigs, err = CheckDetached(t.Context(), keys, bytes.NewReader(data), forgedBytes.Bytes(), day(60))
+	if err != nil || len(sigs) != 1 || sigs[0].Result == SigGood {
+		t.Errorf("CheckDetached(A's signature naming B's fingerprint) = %+v, %v; want one signature, not good", sigs, err)
 	}
 }

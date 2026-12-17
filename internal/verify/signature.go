@@ -65,6 +65,11 @@ type Signature struct {
 	// name only that).
 	Issuer []byte
 	KeyID  uint64
+	// Signer is the fingerprint of the key go-crypto checked it with,
+	// the primary key or a subkey: the one its key ID names, since
+	// go-crypto picks the key by that and never compares the
+	// fingerprint. nil when none was found.
+	Signer []byte
 	// Primary is the primary key's fingerprint, among the keys given,
 	// whose key (primary or subkey) made it; nil when none did.
 	Primary []byte
@@ -362,6 +367,9 @@ func signature(c *openpgp.SignatureCandidate, now time.Time) Signature {
 	}
 	e := c.SignedByEntity
 	err := c.SignatureError
+	if c.SignedBy != nil {
+		s.Signer = c.SignedBy.PublicKey.Fingerprint
+	}
 	if e == nil || errors.Is(err, pgperrors.ErrUnknownIssuer) {
 		s.Result, s.Reason = SigNoKey, "made by a key relup doesn't have"
 		return s
@@ -375,8 +383,10 @@ func signature(c *openpgp.SignatureCandidate, now time.Time) Signature {
 	// bad by it, whatever the issuer fields say (6b.5; relup only adds
 	// rejections, 6b.8). A good one counts for it only if the signature
 	// names a key at all (go-crypto takes key ID 0 for any key) and, when
-	// it names a fingerprint, that one is the picked key's.
-	if err == nil && (s.KeyID == 0 && len(s.Issuer) == 0 || len(s.Issuer) > 0 && keyOf(e, s.Issuer, 0) == nil) {
+	// it names a fingerprint, that one is the picked key's own, not
+	// another key of the same entity: the date rules judge the key it
+	// names (6b.6).
+	if err == nil && (s.KeyID == 0 && len(s.Issuer) == 0 || len(s.Signer) == 0 || len(s.Issuer) > 0 && !bytes.Equal(s.Issuer, s.Signer)) {
 		s.Result, s.Reason = SigNoKey, "it names no key, or another key than the one it was checked with"
 		return s
 	}
@@ -417,7 +427,7 @@ func weak(e *openpgp.Entity, s Signature, err error) string {
 	if _, ok := errors.AsType[pgperrors.WeakAlgorithmError](err); ok {
 		return weakKey
 	}
-	if k := keyOf(e, s.Issuer, s.KeyID); k != nil && k != e.PrimaryKey && tooWeak(k) && keyStateAt(e, s) == nil {
+	if k := signerOf(e, s); k != nil && k != e.PrimaryKey && tooWeak(k) && keyStateAt(e, s) == nil {
 		return weakKey
 	}
 	return ""
@@ -450,7 +460,7 @@ func keyStateAt(e *openpgp.Entity, s Signature) error {
 	}
 	for i := range e.Subkeys {
 		sk := &e.Subkeys[i]
-		if keyOf(e, s.Issuer, s.KeyID) == sk.PublicKey {
+		if signerOf(e, s) == sk.PublicKey {
 			_, err := sk.Verify(s.Created, nil)
 			return err
 		}
@@ -477,6 +487,21 @@ func badReason(e *openpgp.Entity, s Signature, err error) string {
 		return "made by a key that wasn't valid at the signature's date: " + keyErr.Error()
 	}
 	return "bad signature: " + err.Error()
+}
+
+// signerOf returns e's key that made s: the one go-crypto checked it
+// with (Signer) or, when it found none, the one go-crypto picks by: the
+// key ID, then for a signature naming only a fingerprint, that; nil if e
+// has none.
+func signerOf(e *openpgp.Entity, s Signature) *packet.PublicKey {
+	switch {
+	case len(s.Signer) > 0:
+		return keyOf(e, s.Signer, 0)
+	case s.KeyID != 0:
+		return keyOf(e, nil, s.KeyID)
+	default:
+		return keyOf(e, s.Issuer, 0)
+	}
 }
 
 // keyOf returns e's key (primary or subkey) with the fingerprint fpr or,

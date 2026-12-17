@@ -348,7 +348,7 @@ func KeyThatSigned(keys openpgp.EntityList, sigs []Signature) (key *openpgp.Enti
 			if _, err := freshCopy(key); err != nil {
 				return nil, notes, fmt.Errorf("the key that signed can't be kept: %v", err)
 			}
-			signer := keyOf(key, s.Issuer, s.KeyID)
+			signer := signerOf(key, s)
 			if signer == nil {
 				return nil, notes, errors.New("the key that signed can't be kept: its signing key was refused")
 			}

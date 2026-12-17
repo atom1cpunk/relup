@@ -472,6 +472,11 @@ func TestSignatureIssuer(t *testing.T) {
 	other := verifytest.NewKey(t, "Other", false, t0)
 	sub := verifytest.SigningSubkey(t, key).PublicKey
 	otherFpr := verifytest.SigningSubkey(t, other).PublicKey.Fingerprint
+	if err := key.AddSigningSubkey(verifytest.Config(t0, false)); err != nil {
+		t.Fatal(err)
+	}
+	sibling := key.Subkeys[len(key.Subkeys)-1].PublicKey.Fingerprint
+	picked := &openpgp.Key{Entity: key, PublicKey: sub}
 	failed := errors.New("verification failure")
 	tests := []struct {
 		name    string
@@ -479,16 +484,18 @@ func TestSignatureIssuer(t *testing.T) {
 		want    SigResult
 		primary bool
 	}{
-		{"good", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: sub.Fingerprint, SignedByEntity: key}, SigGood, true},
-		{"bad", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: sub.Fingerprint, SignedByEntity: key, SignatureError: failed}, SigBad, true},
-		{"bad, key ID only", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, SignedByEntity: key, SignatureError: failed}, SigBad, true},
+		{"good", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: sub.Fingerprint, SignedByEntity: key, SignedBy: picked}, SigGood, true},
+		{"bad", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: sub.Fingerprint, SignedByEntity: key, SignedBy: picked, SignatureError: failed}, SigBad, true},
+		{"bad, key ID only", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, SignedByEntity: key, SignedBy: picked, SignatureError: failed}, SigBad, true},
 		// A failed check by the picked key is bad by it, whatever the
 		// unsigned issuer fields say (6b.5, 6b.8); a good one counts for it
 		// only if they name it.
-		{"bad, key ID 0, no fingerprint", openpgp.SignatureCandidate{SignedByEntity: key, SignatureError: failed}, SigBad, true},
-		{"bad, the key's ID, another fingerprint", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: otherFpr, SignedByEntity: key, SignatureError: failed}, SigBad, true},
-		{"good, key ID 0, no fingerprint", openpgp.SignatureCandidate{SignedByEntity: key}, SigNoKey, false},
-		{"good, the key's ID, another fingerprint", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: otherFpr, SignedByEntity: key}, SigNoKey, false},
+		{"bad, key ID 0, no fingerprint", openpgp.SignatureCandidate{SignedByEntity: key, SignedBy: picked, SignatureError: failed}, SigBad, true},
+		{"bad, the key's ID, another fingerprint", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: otherFpr, SignedByEntity: key, SignedBy: picked, SignatureError: failed}, SigBad, true},
+		{"good, key ID 0, no fingerprint", openpgp.SignatureCandidate{SignedByEntity: key, SignedBy: picked}, SigNoKey, false},
+		{"good, the key's ID, another fingerprint", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: otherFpr, SignedByEntity: key, SignedBy: picked}, SigNoKey, false},
+		{"good, the key's ID, another subkey's fingerprint", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: sibling, SignedByEntity: key, SignedBy: picked}, SigNoKey, false},
+		{"good, no key picked", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: sub.Fingerprint, SignedByEntity: key}, SigNoKey, false},
 		{"no key picked", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, SignatureError: failed}, SigNoKey, false},
 	}
 	for _, tt := range tests {
