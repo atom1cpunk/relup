@@ -652,6 +652,29 @@ func TestCheckDetachedWeak(t *testing.T) {
 	}
 	short := verifytest.SignRaw(t, rsa.PrivateKey, data, verifytest.RawOptions{At: t0})
 
+	// A SHA-1 signature that fails for another reason (the file changed)
+	// is bad, as go-crypto judges it: it rejects the hash only after the
+	// signature checked out (round 3 of the review).
+	sha1Changed := verifytest.SignRaw(t, sub, []byte("changed"), verifytest.RawOptions{At: t0, Hash: crypto.SHA1})
+
+	// A weak signing subkey of a strong key: go-crypto skips it without a
+	// word, failing the signature as if no key could check it (round 3).
+	weakSubkeys := openpgp.EntityList{}
+	var weakSigs [][]byte
+	for _, wc := range []*packet.Config{
+		{Time: func() time.Time { return t0 }, Algorithm: packet.PubKeyAlgoRSA, RSABits: 1024},
+		{Time: func() time.Time { return t0 }, Algorithm: packet.PubKeyAlgoECDSA, Curve: packet.CurveSecP256k1},
+	} {
+		k := verifytest.NewKey(t, "Mixed", false, t0)
+		strong := verifytest.SigningSubkey(t, k).PrivateKey
+		if err := k.AddSigningSubkey(wc); err != nil {
+			t.Fatal(err)
+		}
+		w := k.Subkeys[len(k.Subkeys)-1].PrivateKey
+		weakSubkeys = append(weakSubkeys, k)
+		weakSigs = append(weakSigs, append(verifytest.SignRaw(t, strong, data, verifytest.RawOptions{At: t0}), verifytest.SignRaw(t, w, data, verifytest.RawOptions{At: t0})...))
+	}
+
 	tests := []struct {
 		name string
 		keys openpgp.EntityList
@@ -661,6 +684,10 @@ func TestCheckDetachedWeak(t *testing.T) {
 		{"SHA-1", openpgp.EntityList{key}, sha1, []SigResult{SigUnusable}},
 		{"a good one, then SHA-1 by the same key", openpgp.EntityList{key}, append(bytes.Clone(good), sha1...), []SigResult{SigGood, SigUnusable}},
 		{"RSA-1024", openpgp.EntityList{rsa}, short, []SigResult{SigUnusable}},
+		{"SHA-1 over a changed file", openpgp.EntityList{key}, sha1Changed, []SigResult{SigBad}},
+		{"a good one, then SHA-1 over another file by the same key", openpgp.EntityList{key}, append(bytes.Clone(good), sha1Changed...), []SigResult{SigGood, SigBad}},
+		{"good by a strong subkey, then by an RSA-1024 subkey", weakSubkeys[:1], weakSigs[0], []SigResult{SigGood, SigUnusable}},
+		{"good by a strong subkey, then by a secp256k1 subkey", weakSubkeys[1:], weakSigs[1], []SigResult{SigGood, SigUnusable}},
 	}
 	for _, tt := range tests {
 		sigs, err := CheckDetached(t.Context(), tt.keys, bytes.NewReader(data), tt.sig, now)

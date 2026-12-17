@@ -276,7 +276,7 @@ func signature(c *openpgp.SignatureCandidate, now time.Time) Signature {
 		s.Result, s.Reason = SigNoKey, "made by a key relup doesn't have"
 		return s
 	}
-	if reason := weak(err, s.Hash); reason != "" {
+	if reason := weak(e, s, err); reason != "" {
 		s.Result, s.Reason = SigUnusable, reason
 		return s
 	}
@@ -302,26 +302,70 @@ func signature(c *openpgp.SignatureCandidate, now time.Time) Signature {
 	return s
 }
 
-// weak returns why go-crypto refused a signature as too weak to trust,
-// or "": a hash it rejects for messages (SHA-1, MD5, RIPEMD-160), or a key
-// of an algorithm or size it rejects (DSA, ElGamal, RSA under 2047 bits,
-// secp256k1). Such a signature can't be checked, so it counts as none
-// (6c.3), never as bad.
-func weak(err error, h crypto.Hash) string {
+// weak returns why go-crypto refused a signature by e as too weak to
+// trust, or "": a hash it rejects for messages (SHA-1, MD5, RIPEMD-160),
+// or a key of an algorithm or size it rejects (DSA, ElGamal, RSA under
+// 2047 bits, secp256k1), the primary key or the signing subkey the
+// signature names. Such a signature can't be checked, so it counts as
+// none (6c.3), never as bad. go-crypto rejects the hash only after the
+// signature itself checked out, so any other failure with a weak hash
+// stays bad (6b.5); it skips a weak subkey without a word, so relup
+// judges the subkey by go-crypto's own rules, when the subkey was valid at
+// the signature's date (a revoked one stays bad).
+func weak(e *openpgp.Entity, s Signature, err error) string {
 	if err == nil {
 		return ""
 	}
-	if (&packet.Config{}).RejectMessageHashAlgorithm(h) {
-		name := hashNames[h]
+	if se, ok := errors.AsType[pgperrors.SignatureError](err); ok && strings.HasPrefix(string(se), "insecure message hash algorithm") {
+		name := hashNames[s.Hash]
 		if name == "" {
 			name = "an old one"
 		}
 		return "made with a hash too weak to trust (" + name + ")"
 	}
+	const weakKey = "made by a key too weak to trust (an old algorithm or a short key)"
 	if _, ok := errors.AsType[pgperrors.WeakAlgorithmError](err); ok {
-		return "made by a key too weak to trust (an old algorithm or a short key)"
+		return weakKey
+	}
+	if k := keyOf(e, s.Issuer, s.KeyID); k != nil && k != e.PrimaryKey && tooWeak(k) && keyStateAt(e, s) == nil {
+		return weakKey
 	}
 	return ""
+}
+
+// tooWeak reports whether go-crypto refuses k for its algorithm or size,
+// by the rules of its default settings (checkKeyRequirements in its v2
+// keys.go).
+func tooWeak(k *packet.PublicKey) bool {
+	var c packet.Config
+	if c.RejectPublicKeyAlgorithm(k.PubKeyAlgo) {
+		return true
+	}
+	switch k.PubKeyAlgo {
+	case packet.PubKeyAlgoRSA, packet.PubKeyAlgoRSASignOnly:
+		bits, err := k.BitLength()
+		return err != nil || bits < c.MinimumRSABits()
+	case packet.PubKeyAlgoECDH, packet.PubKeyAlgoEdDSA, packet.PubKeyAlgoECDSA:
+		curve, err := k.Curve()
+		return err != nil || c.RejectCurve(curve)
+	}
+	return false
+}
+
+// keyStateAt returns why e's key that made s (the primary key or the
+// subkey s names) wasn't valid at s's date, or nil.
+func keyStateAt(e *openpgp.Entity, s Signature) error {
+	if _, err := e.VerifyPrimaryKey(s.Created, nil); err != nil {
+		return err
+	}
+	for i := range e.Subkeys {
+		sk := &e.Subkeys[i]
+		if keyOf(e, s.Issuer, s.KeyID) == sk.PublicKey {
+			_, err := sk.Verify(s.Created, nil)
+			return err
+		}
+	}
+	return nil
 }
 
 // badReason says why a signature by e failed: the key's state at the
@@ -329,19 +373,7 @@ func weak(err error, h crypto.Hash) string {
 // or revoked signing subkey only as "no valid signing key"), otherwise
 // go-crypto's own words.
 func badReason(e *openpgp.Entity, s Signature, err error) string {
-	keyErr := func() error {
-		if _, err := e.VerifyPrimaryKey(s.Created, nil); err != nil {
-			return err
-		}
-		for i := range e.Subkeys {
-			sk := &e.Subkeys[i]
-			if keyOf(e, s.Issuer, s.KeyID) == sk.PublicKey {
-				_, err := sk.Verify(s.Created, nil)
-				return err
-			}
-		}
-		return nil
-	}()
+	keyErr := keyStateAt(e, s)
 	switch {
 	case errors.Is(keyErr, pgperrors.ErrKeyRevoked) || errors.Is(err, pgperrors.ErrKeyRevoked):
 		return "made by a revoked key"
