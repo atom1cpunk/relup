@@ -87,7 +87,8 @@ type Check struct {
 	Outcome Outcome
 	Reason  string
 	// Lists are the checksum lists that named the file and matched
-	// (CheckLists only): a signature on one of them covers the file.
+	// (CheckLists only, and only when it passed): a signature on one of
+	// them covers the file.
 	Lists []string
 }
 
@@ -137,8 +138,11 @@ type Entry struct {
 
 // ParseChecksums reads a checksum list (6a.2): lines in the form of
 // sha256sum and sha512sum ("<hex>  <name>", "<hex> *<name>", and a
-// backslash in front for names with escapes), the BSD form
-// ("SHA256 (<name>) = <hex>"), or a hash alone. The hash's length gives
+// backslash in front for names with escapes), also with one space or a tab
+// between hash and name; the BSD form ("SHA256 (<name>) = <hex>") and
+// OpenSSL's ("SHA256(<name>)= <hex>", "SHA2-256(<name>)= <hex>"); or a
+// hash alone. A name of "-" (standard input: "sha256sum < app > app.sha256")
+// is read as a hash alone. The hash's length gives
 // its size: 64 hex digits for SHA-256, 128 for SHA-512; any other (MD5,
 // SHA-1) is skipped, and so is every line that isn't a checksum. A list
 // with a clearsigned message anywhere in it fails with ErrClearsigned:
@@ -162,40 +166,41 @@ func parseLine(line string) (Entry, bool) {
 	if line == "" || line[0] == '#' {
 		return Entry{}, false
 	}
-	// BSD: "SHA256 (name) = hex".
-	if alg, rest, ok := strings.Cut(line, " ("); ok && (alg == "SHA256" || alg == "SHA512") {
-		name, hexPart, found := strings.CutLast(rest, ") = ")
-		if !found {
-			return Entry{}, false
+	// BSD: "SHA256 (name) = hex"; OpenSSL: "SHA256(name)= hex",
+	// "SHA2-256(name)= hex".
+	if alg, rest, ok := strings.Cut(line, "("); ok {
+		size := map[string]int{
+			"SHA256 ": sha256.Size, "SHA256": sha256.Size, "SHA2-256": sha256.Size,
+			"SHA512 ": sha512.Size, "SHA512": sha512.Size, "SHA2-512": sha512.Size,
+		}[alg]
+		if size != 0 {
+			name, after, found := strings.CutLast(rest, ")")
+			hexPart, isSum := strings.CutPrefix(strings.TrimPrefix(after, " "), "=")
+			sum, ok := decodeSum(strings.TrimPrefix(hexPart, " "))
+			if !found || !isSum || !ok || len(sum) != size {
+				return Entry{}, false
+			}
+			return entry(name, sum, false)
 		}
-		size := sha256.Size
-		if alg == "SHA512" {
-			size = sha512.Size
-		}
-		sum, ok := decodeSum(hexPart)
-		if !ok || len(sum) != size {
-			return Entry{}, false
-		}
-		return entry(name, sum, false)
 	}
-	// GNU: "[\]hex  name", "[\]hex *name", or a hash alone.
+	// GNU: "[\]hex  name", "[\]hex *name", one space or a tab between, or
+	// a hash alone.
 	escaped := line[0] == '\\'
 	if escaped {
 		line = line[1:]
 	}
-	hexPart, name, hasName := strings.Cut(line, " ")
-	sum, ok := decodeSum(hexPart)
+	i := strings.IndexAny(line, " \t")
+	if i < 0 {
+		sum, ok := decodeSum(line)
+		return Entry{Sum: sum}, ok
+	}
+	sum, ok := decodeSum(line[:i])
 	if !ok {
 		return Entry{}, false
 	}
-	if !hasName {
-		return Entry{Sum: sum}, true
-	}
-	switch {
-	case strings.HasPrefix(name, " "), strings.HasPrefix(name, "*"):
+	name := line[i+1:]
+	if line[i] == ' ' && (strings.HasPrefix(name, " ") || strings.HasPrefix(name, "*")) {
 		name = name[1:]
-	default:
-		return Entry{}, false
 	}
 	return entry(name, sum, escaped)
 }
@@ -215,6 +220,9 @@ func entry(name string, sum []byte, escaped bool) (Entry, bool) {
 		if name, ok = unescape(name); !ok {
 			return Entry{}, false
 		}
+	}
+	if name == "-" {
+		return Entry{Sum: sum}, true
 	}
 	p := path.Clean(name)
 	base := path.Base(p)
@@ -380,6 +388,10 @@ func CheckLists(lists []List, file string, h Hashes, digests map[string]string) 
 			notes = append(notes, l.Name+" is clearsigned, read through its signature")
 			continue
 		}
+		if err != nil {
+			failed = append(failed, l.Name+" can't be read")
+			continue
+		}
 		if size == 0 {
 			if sha2, known := sha2ByDigests(entries, file, digests); known && !sha2 {
 				notes = append(notes, l.Name+" holds hashes relup doesn't use")
@@ -442,6 +454,9 @@ func CheckLists(lists []List, file string, h Hashes, digests map[string]string) 
 	}
 	if len(notes) > 0 {
 		reason += "; " + strings.Join(notes, "; ")
+	}
+	if out != Passed {
+		matched = nil
 	}
 	return Check{Outcome: out, Reason: "checksum list: " + reason, Lists: matched}
 }

@@ -144,7 +144,12 @@ func TestParseChecksums(t *testing.T) {
 		{"MD5 and SHA-1 skipped", strings.Repeat("a", 32) + "  app\n" + strings.Repeat("a", 40) + "  app\n", nil},
 		{"MD5 in BSD form skipped", "MD5 (app) = " + strings.Repeat("a", 32) + "\n", nil},
 		{"comments and blanks", "# sums\n\n   \n" + s256 + "  app\n", []Entry{e("app", "app", s256)}},
-		{"one space", s256 + " app\n", nil},
+		{"one space", s256 + " app\n", []Entry{e("app", "app", s256)}},
+		{"a tab", s256 + "\tapp\n", []Entry{e("app", "app", s256)}},
+		{"OpenSSL", "SHA256(app.tar.gz)= " + s256 + "\nSHA2-512(app (1).zip)= " + s512 + "\n",
+			[]Entry{e("app.tar.gz", "app.tar.gz", s256), e("app (1).zip", "app (1).zip", s512)}},
+		{"OpenSSL with the wrong length", "SHA2-256(app)= " + s512 + "\n", nil},
+		{"standard input: a hash alone", s256 + "  -\nSHA256 (-) = " + s256 + "\n", []Entry{{Sum: sum(s256)}, {Sum: sum(s256)}}},
 		{"not hex", strings.Repeat("zz", 32) + "  app\n", nil},
 		{"a name of only a folder", s256 + "  ../\n", nil},
 	}
@@ -261,6 +266,8 @@ func TestCheckLists(t *testing.T) {
 		{"listed twice, differently", []List{twice}, file, h, Failed},
 		{"a hash alone, in the file's own list", []List{bare}, "app.tar.gz", h, Passed},
 		{"a hash alone, in another file's list", []List{bare}, "app.zip", h, Absent},
+		{"standard input, in the file's own list", []List{{"app.tar.gz.sha256", []byte(s256 + "  -\n")}}, "app.tar.gz", h, Passed},
+		{"standard input, in a release-wide list", []List{{"SHA256SUMS", []byte(s256 + "  -\n")}}, "app.tar.gz", h, Absent},
 		{"a hash alone, in a release-wide list", []List{{"SHA256SUMS", bare.Data}}, "app.tar.gz", h, Absent},
 		{"a clearsigned list is left to the signature check", []List{{"hashes.txt", []byte("-----BEGIN PGP SIGNED MESSAGE-----\n")}}, file, h, Absent},
 		{"a clearsigned list beside a good one", []List{l256, {"SHA256SUMS", []byte("-----BEGIN PGP SIGNED MESSAGE-----\n")}}, file, h, Passed},
@@ -281,6 +288,12 @@ func TestCheckLists(t *testing.T) {
 			t.Errorf("CheckLists(%s) = %+v, want %v with a reason", tt.name, got, tt.want)
 		}
 	}
+	// The matching lists are named only when the check passed: a signature
+	// on one mustn't cover a file another list says is different.
+	if got := CheckLists([]List{l256, {"checksums.txt", []byte(zero + "  " + file + "\n")}}, file, h, nil); got.Outcome != Failed || got.Lists != nil {
+		t.Errorf("CheckLists(one list matches, another doesn't) = %+v, want failed with no lists", got)
+	}
+
 	// A list whose name doesn't say its hash: GitHub's digests of the
 	// release's other files decide whether its lengths tell the truth.
 	other := HashBytes([]byte("another file"))
@@ -391,6 +404,7 @@ func FuzzParseChecksums(f *testing.F) {
 		f.Add(data)
 	}
 	f.Add([]byte("SHA256 (a) = " + strings.Repeat("ab", 32) + "\n\\" + strings.Repeat("ab", 32) + "  a\\nb\n"))
+	f.Add([]byte("SHA2-256(a)= " + strings.Repeat("ab", 32) + "\n" + strings.Repeat("ab", 32) + "\t-\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		entries, err := ParseChecksums(data)
 		if err != nil {
