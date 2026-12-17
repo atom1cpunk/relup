@@ -31,13 +31,14 @@ One `Agent` call, `subagent_type: general-purpose`, in the background, no `model
 >
 > `<For a whole phase:>` Review how the stages fit together, not bugs inside one stage: gaps, a path that skips a check, stages that disagree. The stages and their plan sections: `<list>`.
 >
-> Severity: **important** means a bad file could be installed or a check skipped, or a real run fails, loses data or breaks the system, with ordinary input or input an attacker could control; anything else is smaller. Reproduce what you can (a test in your scratchpad, or reading the dependency's source).
+> Severity: **important** means a bad file could be installed or a check skipped, or a real run fails, loses data or breaks the system, with ordinary input or input an attacker could control; anything else is smaller. **Every finding needs a failing test**: the file, the line, and the exact input that makes it fail, as a Go test in your scratchpad, run against the repository with `go test -overlay` and failing there. A finding you can't show failing is an opinion, not a bug: drop it, and don't report it.
 >
-> Your final message is the report and nothing else is passed on, so put every finding in it in full: file and line, what goes wrong and the concrete scenario, severity, and how you checked it. Leave none out and don't summarise.
+> Your final message is the report and nothing else is passed on, so put every finding in it in full: file and line, the exact input, what goes wrong and the concrete scenario, severity, and the failing test: its full code, its path in your scratchpad, the command that runs it, and the failure it prints. Leave none out and don't summarise.
 
 ## 3. When the report arrives
 
-- Pass the user every finding in full, grouped important first. Don't shorten it: the helper's report reaches only this session.
+- Run each finding's test with the command given, and drop any finding whose test is missing or doesn't fail; tell the user which were dropped and why. CLAUDE.md "Checks": a finding without a failing test is an opinion.
+- Pass the user every remaining finding in full, grouped important first. Don't shorten it: the helper's report reaches only this session.
 - Save the report in the scratchpad, and give the user its full path.
 - Add the row to `GO-PLAN.md` §9 "Reviews" (stage, round, reviewer `fresh`, findings, important, and the fix commit once there is one); update "Still to run".
 - Then follow CLAUDE.md "Checks" for the rounds: important findings in one commit, looked for elsewhere first, design changes decided with the user; smaller ones in a commit of their own; each fix with a test that fails without it.
