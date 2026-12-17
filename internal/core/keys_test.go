@@ -130,9 +130,9 @@ func TestRefreshKey(t *testing.T) {
 	}
 }
 
-// TestRefreshKeyStopped checks that a revocation merged from the
-// keyserver is saved even when Ctrl-C stops the refresh during the next
-// source, the user's link (review of S3.4).
+// TestRefreshKeyStopped checks that a revocation merged from the keyserver
+// is saved even when Ctrl-C stops the refresh during the next source, the
+// user's link.
 func TestRefreshKeyStopped(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -182,10 +182,9 @@ func TestRefreshKeyStopped(t *testing.T) {
 	}
 }
 
-// TestRefreshKeyOwnSource checks that only the source in key_from
-// refreshes a key: the release's key files only a key from the release,
-// whatever other sources it has, and none an unknown key_from (review of
-// S3.4's fixes).
+// TestRefreshKeyOwnSource checks that only the source in key_from refreshes
+// a key: the release's key files only a key from the release, whatever other
+// sources it has, and none an unknown key_from.
 func TestRefreshKeyOwnSource(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)

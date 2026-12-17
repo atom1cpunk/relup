@@ -57,8 +57,8 @@ func (f Format) Arch(goarch string) string {
 }
 
 // tools returns the tools the format needs, all of them present (§1: the
-// package tool must really be there). rpm needs dnf 5: dnf5's own behaviour
-// is what phase 0b checked (7c.2).
+// package tool must really be there). rpm needs dnf 5, whose behaviour 7c.2
+// relies on.
 func (f Format) tools() []string {
 	switch f {
 	case RPM:

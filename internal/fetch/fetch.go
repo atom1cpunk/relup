@@ -29,9 +29,9 @@ type Hosts struct {
 	KeyServer string   // keys.openpgp.org
 }
 
-// GitHub returns the real hosts. The asset hosts were found in phase 2's
-// experiment: release-assets.githubusercontent.com today, and GitHub's
-// previous one in case it moves back. github.com isn't one: release files
+// GitHub returns the real hosts. The asset hosts are
+// release-assets.githubusercontent.com, where GitHub redirects today, and
+// its previous one in case it moves back. github.com isn't one: release files
 // are downloaded by their ID through the API (15.9), never by name.
 func GitHub() Hosts {
 	return Hosts{
@@ -282,7 +282,7 @@ func (c *Client) get(ctx context.Context, r row, u *url.URL, header http.Header)
 }
 
 // stopped returns the error for a request its context ended: it wraps the
-// context's error and its cause (relup's stop signal, S1.3), so callers can
+// context's error and its cause (relup's stop signal), so callers can
 // tell a stop from a network failure. It names no link: the caller's
 // message does.
 func stopped(ctx context.Context) error {

@@ -135,8 +135,8 @@ func TestDownloadFails(t *testing.T) {
 }
 
 // TestDownloadTempFolder checks that the run's temp folder must be an
-// absolute path: os.MkdirTemp would take an empty one as /tmp, which
-// Fedora keeps in memory (15.10; review of S3.1).
+// absolute path: os.MkdirTemp would take an empty one as /tmp, which Fedora
+// keeps in memory (15.10).
 func TestDownloadTempFolder(t *testing.T) {
 	s, f, assets := downloadFake(t)
 	t.Chdir(t.TempDir())

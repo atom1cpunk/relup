@@ -214,7 +214,7 @@ func TestListKind(t *testing.T) {
 		{"app.tar.gz.SHA256.asc", 32, false},
 		{"app.tar.gz.DIGEST", 0, false},
 		// Only the part about the list counts, never the program's name,
-		// version or commit (round 2 of the review).
+		// version or commit.
 		{"tool-1.0-b2.tar.gz.sha256", 32, false},
 		{"b2-linux.sha256", 32, false},
 		{"md5deep-4.4.tar.gz.sha256", 32, false},
@@ -222,7 +222,7 @@ func TestListKind(t *testing.T) {
 		{"app_1.0.0-b2_checksums.txt", 0, false},
 		{"blake-app-checksums.txt", 0, false},
 		{"sha512tool_1.0_checksums.txt", 0, false},
-		// Hashes relup doesn't use, named in other ways (round 3).
+		// Hashes relup doesn't use, named in other ways.
 		{"checksums.b3", 0, true},
 		{"hashes.b2", 0, true},
 		{"checksums.b2.asc", 0, true},

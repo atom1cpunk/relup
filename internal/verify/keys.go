@@ -32,8 +32,7 @@ var ErrNoKey = errors.New("no key found")
 // keys itself, and armor.Decode passes over a block with text in front of
 // its BEGIN line, so relup counts the blocks too (joinedArmor). A file
 // with no key fails with ErrNoKey. Each key gets the revocations of it
-// that the file holds apart from it (loneRevocations), so a key is never
-// used, or pinned at first use, without a revocation published beside it.
+// that the file holds apart from it (loneRevocations).
 func ReadKeys(data []byte) (keys openpgp.EntityList, skipped []string, err error) {
 	blocks, skipped := keyBlocks(data)
 	for _, b := range blocks {
@@ -155,13 +154,11 @@ func SerializeKey(key *openpgp.Entity) ([]byte, error) {
 
 // KeyThatSigned returns the key among keys whose good signature is among
 // sigs: the only one relup uses and trusts from a file with several keys
-// (6b.2); nil if none signed. The key is built from its bare primary key,
-// with what every copy of it in keys has merged in (Merge): a file may
-// hold the same key more than once (an old export, then a newer one), so
-// a newer subkey or a revocation is never left out, and the pinned key
-// gets Merge's limits from the start, without other people's
-// certifications, so it can always take a later revocation. notes say
-// what Merge refused, for the verification details (6c.9).
+// (6b.2); nil if none signed. The key is its bare primary key with every
+// copy of it in keys merged in (Merge), since a file may hold the same key
+// more than once (an old export, then a newer one): it has Merge's limits
+// and no other people's certifications. notes say what Merge refused, for
+// the verification details (6c.9).
 func KeyThatSigned(keys openpgp.EntityList, sigs []Signature) (key *openpgp.Entity, notes []string, err error) {
 	for _, s := range sigs {
 		if s.Result != SigGood {
@@ -247,9 +244,9 @@ func (s KeySource) String() string {
 }
 
 // KeyServerPath is the keys.openpgp.org path of the key that made a
-// signature: by its fingerprint when the signature names one, otherwise
-// by its 16-digit key ID (6b.3). Either finds the whole key from a
-// subkey's too (phase 3's experiment).
+// signature: by its fingerprint when the signature names one, otherwise by
+// its 16-digit key ID (6b.3). Either finds the whole key from a subkey's
+// too.
 func KeyServerPath(issuer []byte, keyID uint64) (string, bool) {
 	switch {
 	case len(issuer) > 0:
@@ -762,12 +759,10 @@ type Refreshed struct {
 // Refresh merges into key what each of its sources has now (6b.10): each
 // of sources (keys.openpgp.org by the primary fingerprint, the user's
 // link), and each key file of the new release in releaseFiles (name to
-// contents). Any source is safe: Merge adds only what the primary key
-// signed, from every copy of the key a source has, and from revocations
-// published apart from it (loneRevocations). Only the source the key
-// first came from, from, refreshes it (Refreshed): the others add what
-// they have but can't hide "key not refreshed", and a release's key file
-// proves nothing for a key from elsewhere. A source that fails is noted
+// contents). Merge adds only what the primary key signed, from every copy
+// of the key a source has, and from revocations published apart from it
+// (loneRevocations). Only the source the key first came from, from,
+// refreshes it (Refreshed); the others still add what they have. A source that fails is noted
 // and skipped, since an outage must not stop every update; only a stop
 // (Ctrl-C) ends the refresh, with its error and what was merged so far,
 // which the caller still saves.

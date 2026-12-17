@@ -59,10 +59,9 @@ func TestReadKeys(t *testing.T) {
 		t.Errorf("ReadKeys(nameless, then named) = %d keys, %v, %v; want one key, one skipped", len(keys), skipped, err)
 	}
 
-	// Key files joined together: a byte order mark before the second
-	// block is passed over, and a block with text in front of its BEGIN
-	// line, which armor.Decode skips without a word, is said to be
-	// skipped (round 2 of S3.3's review).
+	// Key files joined together: a byte order mark before the second block
+	// is passed over, and a block with text in front of its BEGIN line,
+	// which armor.Decode skips without a word, is said to be skipped.
 	keepass := readSig(t, "keepassxc-key.asc")
 	syncthing := readSig(t, "syncthing-release-key.asc")
 	joined := append(append(bytes.Clone(keepass), "\n\uFEFF"...), syncthing...)
@@ -554,10 +553,9 @@ func padded(t *testing.T, sig *packet.Signature, n int, fill byte) *packet.Signa
 	return got.(*packet.Signature)
 }
 
-// TestMergePadded checks copies of one signature that differ only in
-// their unsigned area: one signature, added once; a copy with a large
-// unsigned area is refused; and a key can't be made to grow past
-// maxKeySize (review of S3.4).
+// TestMergePadded checks copies of one signature that differ only in their
+// unsigned area: one signature, added once; a copy with a large unsigned
+// area is refused; and a key can't be made to grow past maxKeySize.
 func TestMergePadded(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -608,15 +606,15 @@ func TestMergePadded(t *testing.T) {
 	if _, rejected, err := Merge(stored, many); err != nil || len(rejected) == 0 || keySize(stored) > maxKeySize {
 		t.Errorf("Merge(many padded direct-key signatures) = %d rejected, %v, size %d; want the key kept under %d", len(rejected), err, keySize(stored), maxKeySize)
 	}
-	// A full key still takes its revocation (review of S3.4's fixes).
+	// A full key still takes its revocation.
 	if _, rejected, err := Merge(stored, roundTrip(t, key)); err != nil || len(Revocations(stored)) != 1 {
 		t.Errorf("Merge(the key's revocation into a full key) = %d revocations, %v, %v; want it kept", len(Revocations(stored)), rejected, err)
 	}
 }
 
 // TestMergeEveryCopy checks a key file holding the same key twice, an old
-// export and then a newer one: both a refresh and the first use take
-// what the newer copy adds (review of S3.4).
+// export and then a newer one: both a refresh and the first use take what
+// the newer copy adds.
 func TestMergeEveryCopy(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -654,7 +652,7 @@ func TestMergeEveryCopy(t *testing.T) {
 }
 
 // TestRefreshOwnSource checks that a key file in the release doesn't hide
-// that the key's own source failed: "key not refreshed" (review of S3.4).
+// that the key's own source failed: "key not refreshed".
 func TestRefreshOwnSource(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -669,8 +667,8 @@ func TestRefreshOwnSource(t *testing.T) {
 		t.Errorf("Refresh(a key from the release, the key in the release) = %+v, %v; want refreshed", r, err)
 	}
 
-	// Only the source in key_from refreshes the key: the user's link
-	// doesn't hide a keyserver that failed (review of S3.4's fixes).
+	// Only the source in key_from refreshes the key: the user's link doesn't
+	// hide a keyserver that failed.
 	f, base := keyServer(t, map[string][]byte{"/key.asc": data})
 	sources := []KeySource{{Kind: FromKeyServer}, {Kind: FromLink, Link: base + "/key.asc"}}
 	r, err = Refresh(t.Context(), f, roundTrip(t, key), sources, nil, FromKeyServer)
@@ -684,11 +682,10 @@ func TestRefreshOwnSource(t *testing.T) {
 }
 
 // TestLoneRevocations checks revocations published apart from the key: a
-// revocation certificate in a block of its own, or one put after the
-// key's packets in a binary file. A refresh merges them whatever else the
-// file holds, and ReadKeys gives them to the key it reads, so first use
-// never pins the key without them. Another key's revocation is left out
-// (review of S3.4's fixes).
+// revocation certificate in a block of its own, or one put after the key's
+// packets in a binary file. A refresh merges them whatever else the file
+// holds, and ReadKeys gives them to the key it reads, so first use never
+// pins the key without them. Another key's revocation is left out.
 func TestLoneRevocations(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -758,9 +755,9 @@ func TestLoneRevocations(t *testing.T) {
 	}
 }
 
-// TestValidAtDates checks ValidAt without a date, and that a key checked
-// at one date answers correctly for another: go-crypto stores a check's
-// result on the signature (review of S3.4).
+// TestValidAtDates checks ValidAt without a date, and that a key checked at
+// one date answers correctly for another: go-crypto stores a check's result
+// on the signature.
 func TestValidAtDates(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	day := func(n int) time.Time { return t0.Add(time.Duration(n) * 24 * time.Hour) }
@@ -794,8 +791,8 @@ func TestValidAtDates(t *testing.T) {
 	}
 }
 
-// TestFactsValidOwners checks that a revoked user ID isn't shown as an
-// owner claim (review of S3.4).
+// TestFactsValidOwners checks that a revoked user ID isn't shown as an owner
+// claim.
 func TestFactsValidOwners(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -819,9 +816,8 @@ func TestFactsValidOwners(t *testing.T) {
 }
 
 // TestReadKeysSkippedInOneBlock checks the note for a key go-crypto skips
-// silently: Syncthing's nameless key with a named key in one armored
-// block, or in one binary file (review of S3.4); and the message for a
-// file with no key.
+// silently: Syncthing's nameless key with a named key in one armored block,
+// or in one binary file; and the message for a file with no key.
 func TestReadKeysSkippedInOneBlock(t *testing.T) {
 	dearmor := func(name string) []byte {
 		b, err := armor.Decode(bytes.NewReader(readSig(t, name)))
@@ -927,9 +923,9 @@ func zeroPadded(t *testing.T, sig *packet.Signature, pad int) *packet.Signature 
 	})
 }
 
-// TestMergeSameSignedPart checks copies of one revocation that differ
-// only where nobody signs: the hash tag, a number's bit count, leading
-// zeros. Each is the one signature (review of S3.4's fixes).
+// TestMergeSameSignedPart checks copies of one revocation that differ only
+// where nobody signs: the hash tag, a number's bit count, leading zeros.
+// Each is the one signature.
 func TestMergeSameSignedPart(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -1022,7 +1018,7 @@ func fillKey(t *testing.T, stored *openpgp.Entity, sign func(i, size int) *packe
 // TestMergeFullKeyTakesRevocation checks that a stored key filled to
 // maxKeySize still takes the project's revocation: filled by copies of a
 // signature that anyone can make (from a release's key file), or by real
-// signatures whoever stole the key made (review of S3.4's fixes).
+// signatures whoever stole the key made.
 func TestMergeFullKeyTakesRevocation(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	sign := func(key *openpgp.Entity, i int, notes []*packet.Notation) *packet.Signature {
@@ -1067,7 +1063,7 @@ func TestMergeFullKeyTakesRevocation(t *testing.T) {
 // TestKeyThatSignedLimits checks that the key pinned at first use gets
 // Merge's limits: other people's certifications and padded copies are left
 // out, so it stays small and can take a later revocation; what was refused
-// is noted (review of S3.4's fixes).
+// is noted.
 func TestKeyThatSignedLimits(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -1129,8 +1125,7 @@ func mustSerialize(t *testing.T, key *openpgp.Entity) []byte {
 }
 
 // TestReadKeysUnsupported checks that a key go-crypto can't read and skips
-// without a word (a v3 key, as old KEYS files hold) is noted as skipped
-// (review of S3.4's fixes).
+// without a word (a v3 key, as old KEYS files hold) is noted as skipped.
 func TestReadKeysUnsupported(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	good, err := SerializeKey(verifytest.NewKey(t, "App", false, t0))

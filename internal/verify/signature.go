@@ -91,7 +91,7 @@ const maxSignatures = 16
 // (binary, or armored in one block or several), over signed, against keys
 // (6b.8). Each signature gets its own result: one good signature never
 // hides a bad one, since go-crypto reports no error overall when any one
-// is good (phase 0b), and one that can't be read never hides the others
+// is good, and one that can't be read never hides the others
 // (readSignatures). Each signature is checked with a copy of the keys of
 // its own (freshRing). now is this computer's clock. It stops when ctx is
 // done.
@@ -162,12 +162,12 @@ func checkBlocks(ctx context.Context, keys openpgp.EntityList, signed io.Reader,
 	return sigs, nil
 }
 
-// A freshRing hands go-crypto a new copy of the keys at each lookup, so
-// each signature is checked with a key of its own: go-crypto stores the
-// result of checking a key's self-signatures, which depends on the date,
-// on the key, so one signature's date would decide the next one's check
-// (the review of S3.4's fixes). It holds the keys written out; one that
-// can't be read back is an error (err), never the shared key.
+// A freshRing hands go-crypto a new copy of the keys at each lookup, so each
+// signature is checked with a key of its own: go-crypto stores the result of
+// checking a key's self-signatures, which depends on the date, on the key,
+// so one signature's date would decide the next one's check. It holds the
+// keys written out; one that can't be read back is an error (err), never the
+// shared key.
 type freshRing struct {
 	keys [][]byte
 	err  error
@@ -590,8 +590,9 @@ type SignatureFile struct {
 // that may name it (ChecksumLists), and clearsigned lists: file's own list
 // or a release-wide one with a signature ending, when the release has no
 // file of that name. Whether a file is really a signature, or a
-// clearsigned list, is read from its contents. The lists themselves are
-// checked for a clearsigned message too, whatever their name (S3.2).
+// clearsigned list, is read from its contents. The checksum lists
+// (ChecksumLists) may be clearsigned too, whatever their name:
+// CheckClearsigned reads them.
 func SignatureFiles(names []string, file string) []SignatureFile {
 	has := func(n string) bool { return slices.Contains(names, n) }
 	var files []SignatureFile

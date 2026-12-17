@@ -558,7 +558,7 @@ var (
 // ChecksumLists returns the names among a release's files that may be
 // checksum lists for file, to download and check: file's own list
 // ("<file>.sha256", "<file>.DIGEST" …) and every release-wide list. Left
-// out: signatures (they come with S3.3's signature check), lists of hashes
+// out: signatures (SignatureFiles), lists of hashes
 // relup doesn't use (listKind), and another file's own list, which is one
 // named "<x>.sha256" (or another per-file ending) when the release has a
 // file called exactly "<x>". Lists that turn out not to name file are left

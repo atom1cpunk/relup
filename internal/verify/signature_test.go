@@ -33,7 +33,7 @@ func readSig(t testing.TB, name string) []byte {
 }
 
 // readKeys reads every armored key in a key file (ReadArmoredKeyRing
-// reads only the first block; reading key files properly is S3.4's).
+// reads only the first block).
 func readKeys(t *testing.T, name string) openpgp.EntityList {
 	t.Helper()
 	r := bufio.NewReader(bytes.NewReader(readSig(t, name)))
@@ -224,10 +224,10 @@ func TestTextSignature(t *testing.T) {
 	}
 }
 
-// TestCheckDetachedGenerated checks v4 and v6 keys made in the test: a
-// good and a bad signature by one key in one file are each reported (6b.5);
-// a signature dated after the clock is bad (phase 0b); a signature by an
-// expired key is bad; another key's signature is from no key.
+// TestCheckDetachedGenerated checks v4 and v6 keys made in the test: a good
+// and a bad signature by one key in one file are each reported (6b.5); a
+// signature dated after the clock is bad; a signature by an expired key is
+// bad; another key's signature is from no key.
 func TestCheckDetachedGenerated(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	data := []byte("app 1.0")
@@ -438,8 +438,8 @@ func FuzzCheckClearsigned(f *testing.F) {
 }
 
 // TestCheckDetachedExpiredSubkey checks the reason for a signature by a
-// signing subkey that had expired by its date: go-crypto says only "no
-// valid signing key", which isn't a changed file (review of S3.3).
+// signing subkey that had expired by its date: go-crypto says only "no valid
+// signing key", which isn't a changed file.
 func TestCheckDetachedExpiredSubkey(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, v6 := range []bool{false, true} {
@@ -483,8 +483,8 @@ func TestSignatureIssuer(t *testing.T) {
 		{"bad", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: sub.Fingerprint, SignedByEntity: key, SignatureError: failed}, SigBad, true},
 		{"bad, key ID only", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, SignedByEntity: key, SignatureError: failed}, SigBad, true},
 		// A failed check by the picked key is bad by it, whatever the
-		// unsigned issuer fields say (round 2 of the review: 6b.5, 6b.8);
-		// a good one counts for it only if they name it.
+		// unsigned issuer fields say (6b.5, 6b.8); a good one counts for it
+		// only if they name it.
 		{"bad, key ID 0, no fingerprint", openpgp.SignatureCandidate{SignedByEntity: key, SignatureError: failed}, SigBad, true},
 		{"bad, the key's ID, another fingerprint", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: otherFpr, SignedByEntity: key, SignatureError: failed}, SigBad, true},
 		{"good, key ID 0, no fingerprint", openpgp.SignatureCandidate{SignedByEntity: key}, SigNoKey, false},
@@ -553,11 +553,11 @@ func TestCheckDetachedFiles(t *testing.T) {
 	}
 }
 
-// TestCheckClearsignedReview checks the S3.3 review's cases: a changed
+// TestCheckClearsignedEdited checks edited clearsigned lists: a changed
 // line with an edited Hash: header stays bad; a byte order mark or spaces
 // around the first line still decode; the signed text comes back when the
 // signatures can't be read.
-func TestCheckClearsignedReview(t *testing.T) {
+func TestCheckClearsignedEdited(t *testing.T) {
 	keys := readKeys(t, "syncthing-release-key.asc")
 	raw := readSig(t, "syncthing-v2.2.0-sha256sum.txt.asc")
 	const line = "syncthing-linux-amd64-v2.2.0.tar.gz"
@@ -608,9 +608,9 @@ func TestOwnClearsignedList(t *testing.T) {
 // TestCheckDetachedClearsigned checks that a clearsigned list is never
 // checked as a detached signature of a plain file beside it (Syncthing's
 // sha256sum.txt.asc next to a sha256sum.txt): it's refused, for
-// CheckClearsigned to check over its own signed text (round 2 of the
-// review). A marker after a byte order mark mid-file counts too, in
-// ParseChecksums and CheckClearsigned alike.
+// CheckClearsigned to check over its own signed text. A marker after a byte
+// order mark mid-file counts too, in ParseChecksums and CheckClearsigned
+// alike.
 func TestCheckDetachedClearsigned(t *testing.T) {
 	keys := readKeys(t, "syncthing-release-key.asc")
 	raw := readSig(t, "syncthing-v2.2.0-sha256sum.txt.asc")
@@ -640,9 +640,8 @@ func TestCheckDetachedClearsigned(t *testing.T) {
 }
 
 // TestCheckDetachedWeak checks that a signature go-crypto refuses as too
-// weak (a SHA-1 hash, an RSA key under 2047 bits) is unusable, counting
-// as none, never bad: not even next to a good one by the same key (round
-// 2 of the review).
+// weak (a SHA-1 hash, an RSA key under 2047 bits) is unusable, counting as
+// none, never bad: not even next to a good one by the same key.
 func TestCheckDetachedWeak(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	data := []byte("app")
@@ -658,13 +657,13 @@ func TestCheckDetachedWeak(t *testing.T) {
 	}
 	short := verifytest.SignRaw(t, rsa.PrivateKey, data, verifytest.RawOptions{At: t0})
 
-	// A SHA-1 signature that fails for another reason (the file changed)
-	// is bad, as go-crypto judges it: it rejects the hash only after the
-	// signature checked out (round 3 of the review).
+	// A SHA-1 signature that fails for another reason (the file changed) is
+	// bad, as go-crypto judges it: it rejects the hash only after the
+	// signature checked out.
 	sha1Changed := verifytest.SignRaw(t, sub, []byte("changed"), verifytest.RawOptions{At: t0, Hash: crypto.SHA1})
 
 	// A weak signing subkey of a strong key: go-crypto skips it without a
-	// word, failing the signature as if no key could check it (round 3).
+	// word, failing the signature as if no key could check it.
 	weakSubkeys := openpgp.EntityList{}
 	var weakSigs [][]byte
 	for _, wc := range []*packet.Config{
@@ -710,11 +709,10 @@ func TestCheckDetachedWeak(t *testing.T) {
 	}
 }
 
-// TestCheckDetachedJoined checks armored blocks in files joined together:
-// a byte order mark at the start of any line is passed over, and a block
-// armor.Decode would skip without a word (text before its BEGIN line) is
-// an unusable signature, never one that silently isn't there (round 2 of
-// the review).
+// TestCheckDetachedJoined checks armored blocks in files joined together: a
+// byte order mark at the start of any line is passed over, and a block
+// armor.Decode would skip without a word (text before its BEGIN line) is an
+// unusable signature, never one that silently isn't there.
 func TestCheckDetachedJoined(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -732,7 +730,7 @@ func TestCheckDetachedJoined(t *testing.T) {
 		{"good, then text before the BEGIN line", join(good, "\nsig: ", bad), []SigResult{SigGood, SigUnusable}},
 		{"only a block with text before it", append([]byte("sig: "), good...), []SigResult{SigUnusable}},
 		// armor.Decode takes "-----BEGIN PGP SIGNATUREXXXXX" for a block:
-		// counting it, a block lost after it is still counted (round 3).
+		// counting it, a block lost after it is still counted.
 		{"an odd BEGIN line, then text before a BEGIN line", join([]byte(strings.Replace(string(good), "-----BEGIN PGP SIGNATURE-----", "-----BEGIN PGP SIGNATUREXXXXX", 1)), "\nsig: ", bad), []SigResult{SigGood, SigUnusable}},
 	}
 	for _, tt := range tests {
@@ -747,10 +745,9 @@ func TestCheckDetachedJoined(t *testing.T) {
 	}
 }
 
-// TestCheckDetachedBroken checks that a signature go-crypto would refuse
-// the whole file for (one naming no key; a broken packet) is unusable on
-// its own, and the others in the file still count (round 2 of the
-// review).
+// TestCheckDetachedBroken checks that a signature go-crypto would refuse the
+// whole file for (one naming no key; a broken packet) is unusable on its
+// own, and the others in the file still count.
 func TestCheckDetachedBroken(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -779,7 +776,7 @@ func TestCheckDetachedBroken(t *testing.T) {
 
 	// Another signer's signature go-crypto can't parse (its issuer
 	// fingerprint says version 5, with 20 bytes), whole: the next packet
-	// starts right after it (round 3 of the review).
+	// starts right after it.
 	unparsed := verifytest.SignRaw(t, verifytest.SigningSubkey(t, other).PrivateKey, data, verifytest.RawOptions{At: t0})
 	pbody := unparsed[2:]
 	phashed := pbody[6 : 6+(int(pbody[4])<<8|int(pbody[5]))]
@@ -789,7 +786,7 @@ func TestCheckDetachedBroken(t *testing.T) {
 		}
 	}
 
-	// An armored block whose body isn't base64 (round 3).
+	// An armored block whose body isn't base64.
 	damaged := strings.Split(string(verifytest.Sign(t, key, data, verifytest.SignOptions{At: t0, Armor: true})), "\n")
 	damaged[3] = "!" + damaged[3][1:]
 
@@ -851,7 +848,7 @@ func TestCutSigEnding(t *testing.T) {
 // TestCheckClearsignedBinarySignature checks that a clearsigned list's
 // signature, binary once decoded, is never searched for text: a notation in
 // its unsigned area holding the clearsigned marker leaves the signature
-// good (round 3 of the review).
+// good.
 func TestCheckClearsignedBinarySignature(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -897,10 +894,10 @@ func TestCheckClearsignedBinarySignature(t *testing.T) {
 }
 
 // TestCheckDetachedOwnKeyCopy checks that each signature in a file is
-// checked with a key of its own: go-crypto stores a self-signature's
-// check, which depends on the date, on the key. A signature made after
-// the key's only user ID was revoked stays refused when an older one
-// comes first in the file (review of S3.4's fixes).
+// checked with a key of its own: go-crypto stores a self-signature's check,
+// which depends on the date, on the key. A signature made after the key's
+// only user ID was revoked stays refused when an older one comes first in
+// the file.
 func TestCheckDetachedOwnKeyCopy(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	day := func(n int) time.Time { return t0.Add(time.Duration(n) * 24 * time.Hour) }

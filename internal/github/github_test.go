@@ -236,9 +236,9 @@ func TestOffline(t *testing.T) {
 	}
 }
 
-// TestNotOfflineOnCertificate checks that a certificate that doesn't
-// verify, which may mean the connection is intercepted, is GitHub not
-// answering properly, not "offline" (review of S2.3).
+// TestNotOfflineOnCertificate checks that a certificate that doesn't verify,
+// which may mean the connection is intercepted, is GitHub not answering
+// properly, not "offline".
 func TestNotOfflineOnCertificate(t *testing.T) {
 	fk := newFake(t)
 	if _, _, _, err := fk.session(day1, 0).Releases(t.Context(), 52733423, 1); err != nil {
@@ -310,8 +310,8 @@ func TestSavedOnly(t *testing.T) {
 // TestDownloadSwapped checks that a file deleted and uploaded again under
 // the same name, after GitHub listed it, is never downloaded in its place:
 // the new upload's bytes would be judged by the old one's upload time
-// (6b.6). The listing here comes from a saved answer, as when the rate
-// limit is reached (review of S3.1).
+// (6b.6). The listing here comes from a saved answer, as when the rate limit
+// is reached.
 func TestDownloadSwapped(t *testing.T) {
 	fk := newFake(t)
 	releases, _, _, err := fk.session(day1, 0).Releases(t.Context(), 52733423, 1)
@@ -400,8 +400,8 @@ func TestDownloadLimits(t *testing.T) {
 		}
 	})
 	// An asset host's refusal is the download's own failure: GitHub's API
-	// answered the redirect, so it's no rate limit, rejected token or
-	// file gone, and the session goes on (review of S3.1's fixes).
+	// answered the redirect, so it's no rate limit, rejected token or file
+	// gone, and the session goes on.
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests} {
 		t.Run(fmt.Sprintf("the asset host answers %d", status), func(t *testing.T) {
 			fk := newFake(t)

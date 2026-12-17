@@ -336,7 +336,7 @@ func TestStopped(t *testing.T) {
 		if !errors.Is(err, stop) || !errors.Is(err, context.Canceled) || errors.Is(err, ErrStalled) {
 			t.Errorf("DownloadFile() stopped = %v, want the stop's cause and context.Canceled", err)
 		}
-		// The message names the link once (review of S3.1).
+		// The message names the link once.
 		if n := strings.Count(err.Error(), "/releases/assets/100"); n != 1 {
 			t.Errorf("DownloadFile() stopped = %q, names the link %d times, want once", err, n)
 		}
@@ -436,7 +436,7 @@ func TestErrorsHideQueries(t *testing.T) {
 		t.Errorf("KeyLink() of a bad link = %v, want an error without its query", err)
 	}
 	// Locations Go can't read, which it quotes as they came: absolute,
-	// relative, from "//", or with a space (review of S2.3).
+	// relative, from "//", or with a space.
 	for _, loc := range []string{
 		"https://other.example/%zz?sig=" + githubtest.SignatureMarker,
 		"/x%zz?sig=" + githubtest.SignatureMarker,
@@ -456,9 +456,9 @@ func TestErrorsHideQueries(t *testing.T) {
 	}
 }
 
-// TestNetErrorCause checks that a network failure keeps its cause behind
-// the redacted text, so callers can tell being offline from a server that
-// doesn't answer properly (review of S2.3).
+// TestNetErrorCause checks that a network failure keeps its cause behind the
+// redacted text, so callers can tell being offline from a server that
+// doesn't answer properly.
 func TestNetErrorCause(t *testing.T) {
 	srv := httptest.NewTLSServer(http.NotFoundHandler())
 	defer srv.Close()
@@ -485,7 +485,7 @@ func TestNetErrorCause(t *testing.T) {
 
 // TestRedirectBodyStalls checks a redirect whose body stops arriving: Go's
 // client reads it before following the redirect, so the stall limit must
-// cover it too (review of S2.3).
+// cover it too.
 func TestRedirectBodyStalls(t *testing.T) {
 	for _, target := range []string{"https://h.example/key", "http://h.example/key"} {
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -556,8 +556,8 @@ func TestWithoutToken(t *testing.T) {
 	}
 }
 
-// TestFreeBytes checks the unit of the free block count: the fragment
-// size, the block size only without one (review of S2.3).
+// TestFreeBytes checks the unit of the free block count: the fragment size,
+// the block size only without one.
 func TestFreeBytes(t *testing.T) {
 	tests := []struct {
 		st   syscall.Statfs_t
@@ -573,9 +573,8 @@ func TestFreeBytes(t *testing.T) {
 	}
 }
 
-// TestGitHubHosts pins 15.9's table: release files start at the API and
-// may be redirected only to the two asset hosts, never to github.com
-// (review of S3.1's fixes).
+// TestGitHubHosts pins 15.9's table: release files start at the API and may
+// be redirected only to the two asset hosts, never to github.com.
 func TestGitHubHosts(t *testing.T) {
 	want := Hosts{
 		API:       "api.github.com",
