@@ -34,8 +34,12 @@ const (
 	// changed, the key or subkey was revoked or expired at the signature's
 	// date, or the signature is dated after this computer's clock.
 	SigBad
-	// SigUnusable: it can't count, whoever made it (a clearsigned list
-	// whose "Hash:" header doesn't name the signature's hash).
+	// SigUnusable: it can't count, whoever made it, and counts as none
+	// (6c.3): go-crypto can't read it (an unknown hash or algorithm), it
+	// uses a hash or key go-crypto refuses as too weak (SHA-1, MD5, DSA,
+	// RSA under 2047 bits …), it's in an armored block that can't be read,
+	// or it's on a clearsigned list whose "Hash:" header doesn't name the
+	// signature's hash.
 	SigUnusable
 )
 
@@ -89,14 +93,34 @@ const maxSignatures = 16
 // is good (phase 0b). A signature go-crypto can't read (an unsupported
 // hash or algorithm) is unusable, with its reason. now is this computer's
 // clock. It stops when ctx is done.
+//
+// A file holding a clearsigned message ("X.asc" beside a plain "X", both
+// the same list) fails with ErrClearsigned: it's checked with
+// CheckClearsigned, over its own signed text, never as a signature of
+// another file.
 func CheckDetached(ctx context.Context, keys openpgp.EntityList, signed io.Reader, sig []byte, now time.Time) ([]Signature, error) {
-	raw, err := unarmor(sig)
+	if hasClearsignedMarker(sig) {
+		return nil, ErrClearsigned
+	}
+	raw, lost, err := unarmor(sig)
 	if err != nil {
 		return nil, err
 	}
 	unsupported, err := countSignatures(raw)
 	if err != nil {
 		return nil, err
+	}
+	for range lost {
+		unsupported = append(unsupported, Signature{Result: SigUnusable, Reason: "in an armored block relup can't read"})
+	}
+	if len(unsupported) > maxSignatures {
+		return nil, ErrTooManySignatures
+	}
+	if len(raw) == 0 {
+		if len(unsupported) == 0 {
+			return nil, ErrNotOpenPGP
+		}
+		return unsupported, nil
 	}
 	config := &packet.Config{Time: func() time.Time { return now }}
 	md, err := openpgp.VerifyDetachedSignatureReader(keys, signed, bytes.NewReader(raw), config)
@@ -163,36 +187,52 @@ func countSignatures(raw []byte) ([]Signature, error) {
 const armoredSignature = "-----BEGIN PGP SIGNATURE-----"
 
 // unarmor returns a signature file's binary packets: the file itself, or
-// the bodies of all its armored signature blocks, whatever text or byte
-// order mark comes before or between them.
-func unarmor(sig []byte) ([]byte, error) {
+// the bodies of all its armored signature blocks, whatever text comes
+// between them, and a byte order mark at the start of any line (files
+// joined together). lost counts the blocks armor.Decode passed over
+// without a word (text in front of the BEGIN line, no blank line after
+// the headers): each is a signature that can't be read, never one that
+// silently isn't there.
+func unarmor(sig []byte) (raw []byte, lost int, err error) {
 	if !bytes.Contains(sig, []byte(armoredSignature)) {
-		return sig, nil
+		return sig, 0, nil
 	}
+	text := joinedArmor(sig)
 	// One buffered reader for every block: armor.Decode reads ahead.
-	r := bufio.NewReader(bytes.NewReader(bytes.TrimPrefix(sig, []byte("\uFEFF"))))
-	var raw []byte
+	r := bufio.NewReader(bytes.NewReader(text))
+	blocks := 0
 	for {
 		block, err := armor.Decode(r)
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return nil, ErrNotOpenPGP
+			return nil, 0, ErrNotOpenPGP
 		}
 		if block.Type != "PGP SIGNATURE" {
 			continue
 		}
+		blocks++
 		body, err := io.ReadAll(block.Body)
 		if err != nil {
-			return nil, ErrNotOpenPGP
+			return nil, 0, ErrNotOpenPGP
 		}
 		raw = append(raw, body...)
 	}
-	if len(raw) == 0 {
-		return nil, ErrNotOpenPGP
+	lost = max(0, bytes.Count(text, []byte(armoredSignature))-blocks)
+	if len(raw) == 0 && lost == 0 {
+		return nil, 0, ErrNotOpenPGP
 	}
-	return raw, nil
+	return raw, lost, nil
+}
+
+// joinedArmor prepares data, armored files maybe joined together, for
+// armor.Decode: a byte order mark is removed from the start of every line,
+// where armor.Decode would pass the block after it over without a word.
+// What it still passes over (text in front of a BEGIN line) the callers
+// count, from the BEGIN lines left.
+func joinedArmor(data []byte) []byte {
+	return bytes.ReplaceAll(bytes.TrimPrefix(data, []byte("\uFEFF")), []byte("\n\uFEFF"), []byte("\n"))
 }
 
 func signature(c *openpgp.SignatureCandidate, now time.Time) Signature {
@@ -222,6 +262,10 @@ func signature(c *openpgp.SignatureCandidate, now time.Time) Signature {
 		s.Result, s.Reason = SigNoKey, "made by a key relup doesn't have"
 		return s
 	}
+	if reason := weak(err, s.Hash); reason != "" {
+		s.Result, s.Reason = SigUnusable, reason
+		return s
+	}
 	s.Primary = e.PrimaryKey.Fingerprint
 	switch {
 	case err == nil:
@@ -232,6 +276,28 @@ func signature(c *openpgp.SignatureCandidate, now time.Time) Signature {
 		s.Result, s.Reason = SigBad, badReason(e, s, err)
 	}
 	return s
+}
+
+// weak returns why go-crypto refused a signature as too weak to trust,
+// or "": a hash it rejects for messages (SHA-1, MD5, RIPEMD-160), or a key
+// of an algorithm or size it rejects (DSA, ElGamal, RSA under 2047 bits,
+// secp256k1). Such a signature can't be checked, so it counts as none
+// (6c.3), never as bad.
+func weak(err error, h crypto.Hash) string {
+	if err == nil {
+		return ""
+	}
+	if (&packet.Config{}).RejectMessageHashAlgorithm(h) {
+		name := hashNames[h]
+		if name == "" {
+			name = "an old one"
+		}
+		return "made with a hash too weak to trust (" + name + ")"
+	}
+	if _, ok := errors.AsType[pgperrors.WeakAlgorithmError](err); ok {
+		return "made by a key too weak to trust (an old algorithm or a short key)"
+	}
+	return ""
 }
 
 // badReason says why a signature by e failed: the key's state at the
@@ -324,14 +390,14 @@ func CheckClearsigned(ctx context.Context, keys openpgp.EntityList, data []byte,
 }
 
 // normalizeMarker removes a byte order mark and the spaces around the
-// first clearsigned-message line, which clearsign.Decode wants alone on
-// its line.
+// first clearsigned-message line (markerLine), which clearsign.Decode
+// wants alone on its line.
 func normalizeMarker(data []byte) []byte {
 	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
 	var out []byte
 	done := false
 	for line := range bytes.Lines(data) {
-		if !done && string(bytes.TrimSpace(line)) == clearsignedMarker {
+		if !done && markerLine(string(line)) {
 			line, done = []byte(clearsignedMarker+"\n"), true
 		}
 		out = append(out, line...)

@@ -7,6 +7,7 @@ package verifytest
 
 import (
 	"bytes"
+	"cmp"
 	"crypto"
 	"testing"
 	"time"
@@ -128,8 +129,9 @@ func Clearsign(t testing.TB, key *openpgp.Entity, text []byte, at time.Time) []b
 
 // RawOptions say how SignRaw signs.
 type RawOptions struct {
-	At   time.Time // the signature's date
-	Text bool      // a text signature
+	At   time.Time   // the signature's date
+	Text bool        // a text signature
+	Hash crypto.Hash // the hash; SHA-256 when 0, with go-crypto's salt notation
 }
 
 // SignRaw returns a detached signature of data made by priv, built packet
@@ -139,11 +141,16 @@ type RawOptions struct {
 func SignRaw(t testing.TB, priv *packet.PrivateKey, data []byte, o RawOptions) []byte {
 	t.Helper()
 	c := Config(o.At, priv.Version == 6)
+	if o.Hash != 0 {
+		// go-crypto's salt notation has no length for old hashes (SHA-1).
+		off := false
+		c.NonDeterministicSignaturesViaNotation = &off
+	}
 	sig := &packet.Signature{
 		Version:           priv.Version,
 		SigType:           packet.SigTypeBinary,
 		PubKeyAlgo:        priv.PubKeyAlgo,
-		Hash:              crypto.SHA256,
+		Hash:              cmp.Or(o.Hash, crypto.SHA256),
 		CreationTime:      o.At,
 		IssuerFingerprint: priv.Fingerprint,
 	}

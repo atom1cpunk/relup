@@ -127,6 +127,24 @@ var ErrClearsigned = errors.New("a clearsigned checksum list")
 
 const clearsignedMarker = "-----BEGIN PGP SIGNED MESSAGE-----"
 
+// markerLine reports whether line starts a clearsigned message: the
+// marker alone on its line, with spaces or a byte order mark around it.
+// ParseChecksums, CheckDetached and CheckClearsigned all go by it, so a
+// list is never read as plain where its signed text would be checked.
+func markerLine(line string) bool {
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "\uFEFF")) == clearsignedMarker
+}
+
+// hasClearsignedMarker reports whether data holds a clearsigned message.
+func hasClearsignedMarker(data []byte) bool {
+	for line := range strings.Lines(string(data)) {
+		if markerLine(line) {
+			return true
+		}
+	}
+	return false
+}
+
 // An Entry is one line of a checksum list.
 type Entry struct {
 	// Path is the file named, as the list names it, cleaned ("./a" is
@@ -151,10 +169,10 @@ func ParseChecksums(data []byte) ([]Entry, error) {
 	text := strings.TrimPrefix(string(data), "\uFEFF")
 	var entries []Entry
 	for line := range strings.Lines(text) {
-		line = strings.TrimSpace(line)
-		if line == clearsignedMarker {
+		if markerLine(line) {
 			return nil, ErrClearsigned
 		}
+		line = strings.TrimSpace(line)
 		if e, ok := parseLine(line); ok {
 			entries = append(entries, e)
 		}

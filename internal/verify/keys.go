@@ -29,21 +29,29 @@ var ErrNoKey = errors.New("no key found")
 // can't read (a v4 key without a name from keys.openpgp.org) is skipped,
 // and skipped says so, for the verification details: go-crypto skips one
 // silently when other keys share its block, so relup counts the primary
-// keys itself. A file with no key fails with ErrNoKey.
+// keys itself, and armor.Decode passes over a block with text in front of
+// its BEGIN line, so relup counts the blocks too (joinedArmor). A file
+// with no key fails with ErrNoKey.
 func ReadKeys(data []byte) (keys openpgp.EntityList, skipped []string, err error) {
+	const begin = "-----BEGIN PGP PUBLIC KEY BLOCK-----"
 	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
-	if !bytes.Contains(data, []byte("-----BEGIN PGP PUBLIC KEY BLOCK-----")) {
+	if !bytes.Contains(data, []byte(begin)) {
 		keys, skipped = readKeyBlock(data)
 		if len(keys) == 0 {
 			return nil, skipped, noKey(skipped)
 		}
 		return keys, skipped, nil
 	}
+	text := joinedArmor(data)
 	// One buffered reader for every block: armor.Decode reads ahead.
-	r := bufio.NewReader(bytes.NewReader(data))
+	r := bufio.NewReader(bytes.NewReader(text))
+	blocks := 0
 	for {
 		block, err := armor.Decode(r)
 		if errors.Is(err, io.EOF) {
+			if lost := bytes.Count(text, []byte(begin)) - blocks; lost > 0 {
+				skipped = append(skipped, fmt.Sprintf("%d armored block(s) relup can't read", lost))
+			}
 			break
 		}
 		if err != nil {
@@ -53,6 +61,7 @@ func ReadKeys(data []byte) (keys openpgp.EntityList, skipped []string, err error
 		if block.Type != "PGP PUBLIC KEY BLOCK" {
 			continue
 		}
+		blocks++
 		body, err := io.ReadAll(block.Body)
 		if err != nil {
 			skipped = append(skipped, "a block that can't be read: "+err.Error())

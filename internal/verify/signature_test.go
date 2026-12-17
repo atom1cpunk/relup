@@ -10,11 +10,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 	openpgp "github.com/ProtonMail/go-crypto/openpgp/v2"
 	"github.com/google/go-cmp/cmp"
 
@@ -589,5 +591,117 @@ func TestOwnClearsignedList(t *testing.T) {
 	list := List{"app.tar.gz.sha256.asc", []byte(hex.EncodeToString(h.SHA256[:]) + "\n")}
 	if got := CheckLists([]List{list}, "app.tar.gz", h, nil); got.Outcome != Passed {
 		t.Errorf("CheckLists(the signed text of app.tar.gz.sha256.asc) = %+v, want passed", got)
+	}
+}
+
+// TestCheckDetachedClearsigned checks that a clearsigned list is never
+// checked as a detached signature of a plain file beside it (Syncthing's
+// sha256sum.txt.asc next to a sha256sum.txt): it's refused, for
+// CheckClearsigned to check over its own signed text (round 2 of the
+// review). A marker after a byte order mark mid-file counts too, in
+// ParseChecksums and CheckClearsigned alike.
+func TestCheckDetachedClearsigned(t *testing.T) {
+	keys := readKeys(t, "syncthing-release-key.asc")
+	raw := readSig(t, "syncthing-v2.2.0-sha256sum.txt.asc")
+	text, _, err := CheckClearsigned(t.Context(), keys, raw, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := append(bytes.Clone(text), '\n')
+	if sigs, err := CheckDetached(t.Context(), keys, bytes.NewReader(plain), raw, now); !errors.Is(err, ErrClearsigned) {
+		t.Errorf("CheckDetached(Syncthing's clearsigned list over the plain list) = %v, %v; want ErrClearsigned", countResults(sigs), err)
+	}
+
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	list := []byte(strings.Repeat("ab", 32) + "  app\n")
+	signed := append([]byte("notes\n\uFEFF"), verifytest.Clearsign(t, key, list, t0)...)
+	if _, err := CheckDetached(t.Context(), openpgp.EntityList{key}, bytes.NewReader(list), signed, now); !errors.Is(err, ErrClearsigned) {
+		t.Errorf("CheckDetached(a clearsigned list after a byte order mark) = %v, want ErrClearsigned", err)
+	}
+	if _, err := ParseChecksums(signed); !errors.Is(err, ErrClearsigned) {
+		t.Errorf("ParseChecksums(a clearsigned list after a byte order mark) = %v, want ErrClearsigned", err)
+	}
+	got, sigs, err := CheckClearsigned(t.Context(), openpgp.EntityList{key}, signed, now)
+	if err != nil || !bytes.Equal(got, list) || countResults(sigs)[SigGood] != 1 {
+		t.Errorf("CheckClearsigned(after a byte order mark) = %q, %v, %v; want the list, one good", got, countResults(sigs), err)
+	}
+}
+
+// TestCheckDetachedWeak checks that a signature go-crypto refuses as too
+// weak (a SHA-1 hash, an RSA key under 2047 bits) is unusable, counting
+// as none, never bad: not even next to a good one by the same key (round
+// 2 of the review).
+func TestCheckDetachedWeak(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	data := []byte("app")
+	key := verifytest.NewKey(t, "App", false, t0)
+	sub := verifytest.SigningSubkey(t, key).PrivateKey
+	sha1 := verifytest.SignRaw(t, sub, data, verifytest.RawOptions{At: t0, Hash: crypto.SHA1})
+	good := verifytest.SignRaw(t, sub, data, verifytest.RawOptions{At: t0})
+
+	c := &packet.Config{Time: func() time.Time { return t0 }, Algorithm: packet.PubKeyAlgoRSA, RSABits: 1024}
+	rsa, err := openpgp.NewEntity("Old", "", "", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := verifytest.SignRaw(t, rsa.PrivateKey, data, verifytest.RawOptions{At: t0})
+
+	tests := []struct {
+		name string
+		keys openpgp.EntityList
+		sig  []byte
+		want []SigResult
+	}{
+		{"SHA-1", openpgp.EntityList{key}, sha1, []SigResult{SigUnusable}},
+		{"a good one, then SHA-1 by the same key", openpgp.EntityList{key}, append(bytes.Clone(good), sha1...), []SigResult{SigGood, SigUnusable}},
+		{"RSA-1024", openpgp.EntityList{rsa}, short, []SigResult{SigUnusable}},
+	}
+	for _, tt := range tests {
+		sigs, err := CheckDetached(t.Context(), tt.keys, bytes.NewReader(data), tt.sig, now)
+		var got []SigResult
+		for _, s := range sigs {
+			got = append(got, s.Result)
+			if s.Result == SigUnusable && (s.Primary != nil || s.Reason == "") {
+				t.Errorf("CheckDetached(%s): unusable with primary %X and reason %q, want none and a reason", tt.name, s.Primary, s.Reason)
+			}
+		}
+		if err != nil || !slices.Equal(got, tt.want) {
+			t.Errorf("CheckDetached(%s) = %v, %v; want %v", tt.name, got, err, tt.want)
+		}
+	}
+}
+
+// TestCheckDetachedJoined checks armored blocks in files joined together:
+// a byte order mark at the start of any line is passed over, and a block
+// armor.Decode would skip without a word (text before its BEGIN line) is
+// an unusable signature, never one that silently isn't there (round 2 of
+// the review).
+func TestCheckDetachedJoined(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	data := []byte("app")
+	good := verifytest.Sign(t, key, data, verifytest.SignOptions{At: t0, Armor: true})
+	bad := verifytest.Sign(t, key, []byte("changed"), verifytest.SignOptions{At: t0, Armor: true})
+	join := func(a []byte, sep string, b []byte) []byte { return append(append(bytes.Clone(a), sep...), b...) }
+	tests := []struct {
+		name string
+		sig  []byte
+		want []SigResult
+	}{
+		{"good, a byte order mark, bad", join(good, "\n\uFEFF", bad), []SigResult{SigGood, SigBad}},
+		{"bad, a byte order mark, good", join(bad, "\n\uFEFF", good), []SigResult{SigBad, SigGood}},
+		{"good, then text before the BEGIN line", join(good, "\nsig: ", bad), []SigResult{SigGood, SigUnusable}},
+		{"only a block with text before it", append([]byte("sig: "), good...), []SigResult{SigUnusable}},
+	}
+	for _, tt := range tests {
+		sigs, err := CheckDetached(t.Context(), openpgp.EntityList{key}, bytes.NewReader(data), tt.sig, now)
+		var got []SigResult
+		for _, s := range sigs {
+			got = append(got, s.Result)
+		}
+		if err != nil || !slices.Equal(got, tt.want) {
+			t.Errorf("CheckDetached(%s) = %v, %v; want %v", tt.name, got, err, tt.want)
+		}
 	}
 }

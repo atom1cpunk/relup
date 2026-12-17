@@ -58,6 +58,21 @@ func TestReadKeys(t *testing.T) {
 		t.Errorf("ReadKeys(nameless, then named) = %d keys, %v, %v; want one key, one skipped", len(keys), skipped, err)
 	}
 
+	// Key files joined together: a byte order mark before the second
+	// block is passed over, and a block with text in front of its BEGIN
+	// line, which armor.Decode skips without a word, is said to be
+	// skipped (round 2 of S3.3's review).
+	keepass := readSig(t, "keepassxc-key.asc")
+	syncthing := readSig(t, "syncthing-release-key.asc")
+	joined := append(append(bytes.Clone(keepass), "\n\uFEFF"...), syncthing...)
+	if keys, skipped, err := ReadKeys(joined); err != nil || len(keys) != 2 || len(skipped) != 0 {
+		t.Errorf("ReadKeys(two key files, the second after a byte order mark) = %d keys, %v, %v; want two, none skipped", len(keys), skipped, err)
+	}
+	prefixed := append(append(bytes.Clone(keepass), "\nkey: "...), syncthing...)
+	if keys, skipped, err := ReadKeys(prefixed); err != nil || len(keys) != 1 || len(skipped) != 1 {
+		t.Errorf("ReadKeys(a second block with text before it) = %d keys, %v, %v; want one, one skipped", len(keys), skipped, err)
+	}
+
 	binary, err := SerializeKey(readKeys(t, "keepassxc-key.asc")[0])
 	if err != nil {
 		t.Fatal(err)
