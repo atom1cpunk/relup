@@ -1,0 +1,131 @@
+package verify
+
+import (
+	"bytes"
+	"errors"
+	"slices"
+	"time"
+
+	pgperrors "github.com/ProtonMail/go-crypto/openpgp/errors"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
+	openpgp "github.com/ProtonMail/go-crypto/openpgp/v2"
+)
+
+// ReleaseDate returns the date the date rules judge a release by (6b.6):
+// the later of its publication time and the upload time of each file
+// used (the program file, its signatures and checksum lists), since files
+// can be added to a published release later. It is zero, unknown, when
+// published is: GitHub gave no publication time.
+func ReleaseDate(published time.Time, uploaded ...time.Time) time.Time {
+	if published.IsZero() {
+		return time.Time{}
+	}
+	date := published
+	for _, u := range uploaded {
+		if u.After(date) {
+			date = u
+		}
+	}
+	return date
+}
+
+// A KeyJudgement is the trusted key judged at a release's date (6b.6,
+// 6b.11), for the key that made a signature: the primary key or one of
+// its subkeys.
+type KeyJudgement struct {
+	// OK: the key was valid at the release's date and isn't revoked as
+	// compromised.
+	OK bool
+	// Reason says why not, for the verification details (6c.9); empty
+	// when OK.
+	Reason string
+	// Notes say what changed after the release's date and doesn't count
+	// against it: the key has expired since, or was revoked as superseded
+	// or retired since.
+	Notes []string
+}
+
+// JudgeKey judges key at released, a release's date (ReleaseDate), for
+// the key with fingerprint signer that made its signature (6b.6, 6b.11):
+//   - a revocation of the primary key or of signer as compromised, with no
+//     reason or an unknown one, counts at any date;
+//   - one as superseded or retired counts if it was made at or before
+//     released; after it, it is a note;
+//   - the key must be valid at released by go-crypto's rules (ValidAt):
+//     not expired, with valid self-signatures and bindings; expired since
+//     then is a note (now is the time of the check).
+//
+// The signature's own date is the signer's choice, so it is never the
+// date judged here. An unknown release date fails: the rules can't be
+// applied.
+func JudgeKey(key *openpgp.Entity, signer []byte, released, now time.Time) KeyJudgement {
+	if released.IsZero() {
+		return KeyJudgement{Reason: "the release's date is unknown, so the key can't be judged at it"}
+	}
+	var j KeyJudgement
+	revs := Revocations(key)
+	slices.SortFunc(revs, func(a, b Revocation) int { return a.Created.Compare(b.Created) })
+	for _, r := range revs {
+		if !bytes.Equal(r.Key, key.PrimaryKey.Fingerprint) && !bytes.Equal(r.Key, signer) {
+			continue
+		}
+		what := "the key"
+		if !bytes.Equal(r.Key, key.PrimaryKey.Fingerprint) {
+			what = "the signing subkey"
+		}
+		switch {
+		case r.Compromised():
+			return KeyJudgement{Reason: what + " was " + revokedAs(r) + " on " + day(r.Created)}
+		case !r.Created.After(released):
+			return KeyJudgement{Reason: what + " was " + revokedAs(r) + " on " + day(r.Created) + ", before the release's date (" + day(released) + ")"}
+		default:
+			j.Notes = append(j.Notes, what+" was "+revokedAs(r)+" since, on "+day(r.Created))
+		}
+	}
+	if err := ValidAt(key, signer, released); err != nil {
+		if errors.Is(err, pgperrors.ErrKeyExpired) {
+			return KeyJudgement{Reason: "the key or its signing subkey had expired by the release's date (" + day(released) + ")"}
+		}
+		return KeyJudgement{Reason: "the key wasn't valid at the release's date (" + day(released) + "): " + err.Error()}
+	}
+	if err := ValidAt(key, signer, now); errors.Is(err, pgperrors.ErrKeyExpired) {
+		j.Notes = append(j.Notes, "the key or its signing subkey has expired since")
+	}
+	j.OK = true
+	return j
+}
+
+// revokedAs says how r revoked its key: "revoked as compromised".
+func revokedAs(r Revocation) string {
+	switch {
+	case !r.HasReason || r.Reason == packet.NoReason:
+		return "revoked with no reason given (counted as compromised)"
+	case r.Reason == packet.KeyCompromised:
+		return "revoked as compromised"
+	case r.Reason == packet.KeySuperseded:
+		return "revoked as superseded"
+	case r.Reason == packet.KeyRetired:
+		return "revoked as retired"
+	default:
+		return "revoked for an unknown reason (counted as compromised)"
+	}
+}
+
+// day writes t as the details show a date: 2026-03-02, in UTC.
+func day(t time.Time) string {
+	return t.UTC().Format(time.DateOnly)
+}
+
+// NewestSigned returns the date of the newest good signature among sigs
+// by the key with primary fingerprint trusted: with several, the newest
+// is recorded with the install and is the floor the next update's must
+// pass (6b.9). Zero if there is none.
+func NewestSigned(sigs []Signature, trusted []byte) time.Time {
+	var newest time.Time
+	for _, s := range sigs {
+		if s.Result == SigGood && bytes.Equal(s.Primary, trusted) && s.Created.After(newest) {
+			newest = s.Created
+		}
+	}
+	return newest
+}
