@@ -3,8 +3,13 @@ package verify
 import (
 	"bytes"
 	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1094,7 +1099,7 @@ func TestKeyThatSignedLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	trusted, notes, err := KeyThatSigned(keys, []Signature{{Result: SigGood, Primary: key.PrimaryKey.Fingerprint}})
+	trusted, notes, err := KeyThatSigned(keys, []Signature{{Result: SigGood, Primary: key.PrimaryKey.Fingerprint, Issuer: key.PrimaryKey.Fingerprint}})
 	if err != nil || trusted == nil {
 		t.Fatalf("KeyThatSigned = %v, %v", trusted, err)
 	}
@@ -1140,5 +1145,235 @@ func TestReadKeysUnsupported(t *testing.T) {
 	keys, skipped, err := ReadKeys(slices.Concat(v3, good))
 	if err != nil || len(keys) != 1 || len(skipped) != 1 {
 		t.Errorf("ReadKeys(a v3 key, then a readable one) = %d keys, %q, %v; want one key, one skipped", len(keys), skipped, err)
+	}
+}
+
+// TestReadKeysTime checks that reading a key file takes time in step with
+// its size: 1 MiB of one key repeated, and a key whose signing subkey is
+// repeated next to another key's subkey revocations.
+func TestReadKeysTime(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	other := verifytest.NewKey(t, "Other", false, t0)
+	osub := verifytest.SigningSubkey(t, other)
+	if err := osub.Revoke(packet.KeyCompromised, "", verifytest.Config(t0.Add(time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	one := mustSerialize(t, key)
+	var subs bytes.Buffer
+	if err := key.PrimaryKey.Serialize(&subs); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range key.Identities {
+		_ = id.UserId.Serialize(&subs)
+		_ = id.SelfCertifications[0].Packet.Serialize(&subs)
+	}
+	sub := verifytest.SigningSubkey(t, key)
+	var pair, rev bytes.Buffer
+	_ = sub.PublicKey.Serialize(&pair)
+	_ = sub.Bindings[0].Packet.Serialize(&pair)
+	_ = osub.Revocations[0].Packet.Serialize(&rev)
+	subs.Write(bytes.Repeat(pair.Bytes(), 1000))
+	subs.Write(bytes.Repeat(rev.Bytes(), 1000))
+	files := map[string][]byte{
+		"1 MiB of one key":                        bytes.Repeat(one, (1<<20)/len(one)),
+		"1,000 subkeys, 1,000 subkey revocations": subs.Bytes(),
+	}
+	for name, file := range files {
+		start := time.Now()
+		if _, _, err := ReadKeys(file); err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("ReadKeys(%s, %d bytes) took %v, want well under 5s", name, len(file), took)
+		}
+	}
+}
+
+// TestRefreshSubkeyRevocationFromEarlierSource checks a subkey revocation
+// published on its own by one source, for a subkey another source adds
+// later in the refresh: the subkey is added revoked.
+func TestRefreshSubkeyRevocationFromEarlierSource(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	stored := roundTrip(t, key)
+	if err := key.AddSigningSubkey(verifytest.Config(t0.Add(time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	s := &key.Subkeys[len(key.Subkeys)-1]
+	withS := mustSerialize(t, key)
+	if err := s.Revoke(packet.KeyCompromised, "", verifytest.Config(t0.Add(2*time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	var rev bytes.Buffer
+	if err := s.Revocations[0].Packet.Serialize(&rev); err != nil {
+		t.Fatal(err)
+	}
+	f, base := keyServer(t, map[string][]byte{"/revocation.asc": rev.Bytes()})
+	sources := []KeySource{{Kind: FromLink, Link: base + "/revocation.asc"}}
+	r, err := Refresh(t.Context(), f, stored, sources, map[string][]byte{"KEYS": withS}, FromLink)
+	revoked := slices.ContainsFunc(Revocations(stored), func(x Revocation) bool { return bytes.Equal(x.Key, s.PublicKey.Fingerprint) })
+	if err != nil || !revoked {
+		t.Errorf("Refresh(link: the subkey's revocation alone; KEYS: the key with the subkey) = %+v, %v; want the subkey revoked", r, err)
+	}
+}
+
+// rsaKey returns an RSA key with a signing subkey.
+func rsaKey(t *testing.T, t0 time.Time) *openpgp.Entity {
+	t.Helper()
+	cfg := &packet.Config{Time: func() time.Time { return t0 }, Algorithm: packet.PubKeyAlgoRSA, RSABits: 2048, DefaultHash: crypto.SHA256}
+	e, err := openpgp.NewEntity("App", "", "release@example.invalid", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.AddSigningSubkey(cfg); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// fiveOctetRevocation returns a valid key revocation (compromised) by key
+// whose signed area writes a subpacket length in five octets, as RFC 9580
+// (5.2.3.7) allows.
+func fiveOctetRevocation(t *testing.T, key *openpgp.Entity, at time.Time) []byte {
+	t.Helper()
+	pk := key.PrimaryKey
+	var ts [4]byte
+	binary.BigEndian.PutUint32(ts[:], uint32(at.Unix()))
+	hashed := slices.Concat([]byte{0xff, 0, 0, 0, 5, 2}, ts[:], []byte{2, 29, 2})
+	prefix := slices.Concat([]byte{4, 0x20, 1, 8, 0, byte(len(hashed))}, hashed)
+	h := sha256.New()
+	if err := pk.SerializeForHash(h); err != nil {
+		t.Fatal(err)
+	}
+	h.Write(prefix)
+	var trailer [6]byte
+	trailer[0], trailer[1] = 4, 0xff
+	binary.BigEndian.PutUint32(trailer[2:], uint32(len(prefix)))
+	h.Write(trailer[:])
+	digest := h.Sum(nil)
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key.PrivateKey.PrivateKey.(*rsa.PrivateKey), crypto.SHA256, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := new(big.Int).SetBytes(sig)
+	var kid [8]byte
+	binary.BigEndian.PutUint64(kid[:], pk.KeyId)
+	body := slices.Concat(prefix, []byte{0, 10, 9, 16}, kid[:], digest[:2], []byte{byte(n.BitLen() >> 8), byte(n.BitLen())}, n.Bytes())
+	return slices.Concat(newHeader(0xc2, len(body)), body)
+}
+
+// TestFiveOctetLengths checks signatures whose signed area writes a length
+// in five octets, which go-crypto reads but doesn't write back readably:
+// such a revocation is merged, and a key carrying another key's such
+// certification is still copied, stored and checked against.
+func TestFiveOctetLengths(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := rsaKey(t, t0)
+	raw := fiveOctetRevocation(t, key, t0.Add(time.Hour))
+	stored := roundTrip(t, key)
+	r, err := Refresh(t.Context(), nil, stored, nil, map[string][]byte{"KEYS": slices.Concat(mustSerialize(t, key), raw)}, FromRelease)
+	if err != nil || len(Revocations(stored)) != 1 {
+		t.Errorf("Refresh(KEYS: the key, then its revocation with a five-octet length) = %+v, %v, %d revocations; want it merged", r, err, len(Revocations(stored)))
+	}
+	if _, err := LoadTrusted(Fingerprint(key.PrimaryKey.Fingerprint), mustSerialize(t, stored)); err != nil {
+		t.Errorf("LoadTrusted(the key with that revocation) = %v", err)
+	}
+
+	ed := verifytest.NewKey(t, "Ed", false, t0)
+	data := []byte("app 1.0")
+	sig := verifytest.Sign(t, ed, data, verifytest.SignOptions{At: t0.Add(time.Hour)})
+	var ts [4]byte
+	binary.BigEndian.PutUint32(ts[:], uint32(t0.Unix()))
+	hashed := slices.Concat([]byte{0xff, 0, 0, 0, 5, 2}, ts[:])
+	cbody := slices.Concat([]byte{4, 0x10, 1, 8, 0, byte(len(hashed))}, hashed,
+		[]byte{0, 10, 9, 16, 1, 2, 3, 4, 5, 6, 7, 8}, []byte{0xab, 0xcd}, []byte{0, 8, 0xff})
+	var buf bytes.Buffer
+	_ = ed.PrimaryKey.Serialize(&buf)
+	for _, id := range ed.Identities {
+		_ = id.UserId.Serialize(&buf)
+		for _, s := range id.SelfCertifications {
+			_ = s.Packet.Serialize(&buf)
+		}
+		buf.Write(slices.Concat(newHeader(0xc2, len(cbody)), cbody))
+	}
+	for _, sk := range ed.Subkeys {
+		_ = sk.Serialize(&buf, false)
+	}
+	keys, _, err := ReadKeys(buf.Bytes())
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("ReadKeys = %d keys, %v", len(keys), err)
+	}
+	sigs, err := CheckDetached(t.Context(), keys, bytes.NewReader(data), sig, t0.Add(2*time.Hour))
+	if err != nil || len(sigs) != 1 || sigs[0].Result != SigGood {
+		t.Errorf("CheckDetached(a good signature; the key carries a certification with a five-octet length) = %v, %v; want one good signature", sigs, err)
+	}
+}
+
+// unparsable returns a signature packet go-crypto can't parse: its issuer
+// fingerprint subpacket says version 5 with 20 bytes.
+func unparsable(t *testing.T, key *openpgp.Entity) []byte {
+	t.Helper()
+	p := verifytest.SignRaw(t, verifytest.SigningSubkey(t, key).PrivateKey, []byte("x"), verifytest.RawOptions{At: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)})
+	body, ok := packetBody(p)
+	if !ok {
+		t.Fatal("unparsable: a new-format packet expected")
+	}
+	hashed := body[6 : 6+(int(body[4])<<8|int(body[5]))]
+	for i := 0; i < len(hashed); i += 1 + int(hashed[i]) {
+		if hashed[i+1]&0x7f == 33 {
+			hashed[i+2] = 5
+		}
+	}
+	return p
+}
+
+// TestReadPastUnparsablePacket checks that a packet go-crypto can't parse
+// hides neither a key after it nor a revocation after it.
+func TestReadPastUnparsablePacket(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	other := verifytest.NewKey(t, "Other", false, t0)
+	plain := mustSerialize(t, key)
+	broken := unparsable(t, other)
+	if keys, skipped, err := ReadKeys(slices.Concat(broken, plain)); err != nil || len(keys) != 1 {
+		t.Errorf("ReadKeys(an unparsable packet, then a key) = %d keys, %q, %v; want the key", len(keys), skipped, err)
+	}
+	stored := roundTrip(t, key)
+	if err := key.Revoke(packet.KeyCompromised, "", verifytest.Config(t0.Add(time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	var rev bytes.Buffer
+	if err := key.Revocations[0].Packet.Serialize(&rev); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{
+		"before the revoked key":             slices.Concat(broken, mustSerialize(t, key)),
+		"between the key and its revocation": slices.Concat(plain, broken, rev.Bytes()),
+	}
+	for name, file := range files {
+		k := roundTrip(t, stored)
+		r, err := Refresh(t.Context(), nil, k, nil, map[string][]byte{"KEYS": file}, FromRelease)
+		if err != nil || len(Revocations(k)) != 1 {
+			t.Errorf("Refresh(KEYS: an unparsable packet %s) = %+v, %v, %d revocations; want the revocation merged", name, r, err, len(Revocations(k)))
+		}
+	}
+}
+
+// TestKeyThatSignedRefusedSubkey checks that a key whose signing subkey's
+// binding Merge refuses (over maxUnsigned) isn't pinned: it no longer makes
+// the signature it would be trusted from.
+func TestKeyThatSignedRefusedSubkey(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	sub := verifytest.SigningSubkey(t, key)
+	sub.Bindings[0] = packet.NewVerifiableSig(padded(t, sub.Bindings[0].Packet, 8<<10, 1))
+	keys, _, err := ReadKeys(mustSerialize(t, key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, notes, err := KeyThatSigned(keys, []Signature{{Result: SigGood, Primary: key.PrimaryKey.Fingerprint, Issuer: sub.PublicKey.Fingerprint}})
+	if err == nil || k != nil {
+		t.Errorf("KeyThatSigned(a key whose signing subkey's binding is refused) = %v, %q, %v; want an error", k, notes, err)
 	}
 }
