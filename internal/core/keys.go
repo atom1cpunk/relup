@@ -25,6 +25,21 @@ func KeySources(p store.Program) []verify.KeySource {
 	return srcs
 }
 
+// keyFrom returns where p's trusted key first came from (key_from), the
+// one source that refreshes it; 0, none, for a value relup doesn't know,
+// so the summary says "key not refreshed".
+func keyFrom(p store.Program) verify.SourceKind {
+	switch p.KeyFrom {
+	case "keyserver":
+		return verify.FromKeyServer
+	case "link":
+		return verify.FromLink
+	case "release":
+		return verify.FromRelease
+	}
+	return 0
+}
+
 // RefreshKey refreshes program p's trusted key, stored as stored in
 // state.json, from its sources and the new release's key files
 // (releaseFiles, name to contents), just before an update is installed
@@ -38,7 +53,7 @@ func RefreshKey(ctx context.Context, f *fetch.Client, l *store.Lock, d store.Dir
 	if err != nil {
 		return nil, verify.Refreshed{}, err
 	}
-	r, stopped := verify.Refresh(ctx, f, key, KeySources(p), releaseFiles, p.KeyFrom == "release")
+	r, stopped := verify.Refresh(ctx, f, key, KeySources(p), releaseFiles, keyFrom(p))
 	if r.Changed {
 		// Saved even when the refresh was stopped: a revocation merged
 		// from the first source isn't lost to a Ctrl-C during the next.

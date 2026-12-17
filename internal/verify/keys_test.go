@@ -43,10 +43,10 @@ func TestReadKeys(t *testing.T) {
 			good = s.Primary
 		}
 	}
-	if signer, err := KeyThatSigned(keys, sigs); err != nil || good == nil || signer == nil || !bytes.Equal(signer.PrimaryKey.Fingerprint, good) {
+	if signer, _, err := KeyThatSigned(keys, sigs); err != nil || good == nil || signer == nil || !bytes.Equal(signer.PrimaryKey.Fingerprint, good) {
 		t.Errorf("KeyThatSigned(Brave) = %v, want the key that signed, %X", signer, good)
 	}
-	if signer, _ := KeyThatSigned(keys, nil); signer != nil {
+	if signer, _, _ := KeyThatSigned(keys, nil); signer != nil {
 		t.Errorf("KeyThatSigned(no signatures) = %X, want none", signer.PrimaryKey.Fingerprint)
 	}
 
@@ -522,7 +522,7 @@ func TestRefreshNotes(t *testing.T) {
 	stored := roundTrip(t, key)
 	r, err := Refresh(t.Context(), nil, stored, nil, map[string][]byte{
 		"a.asc": otherData, "b.asc": []byte("junk"), "c.asc": forgedData,
-	}, true)
+	}, FromRelease)
 	if err != nil || r.Changed || !r.Refreshed || len(r.Notes) != 2+len(other.Subkeys) {
 		t.Errorf("Refresh() = %+v, %v; want refreshed, unchanged, a note for each file and rejection", r, err)
 	}
@@ -632,7 +632,7 @@ func TestMergeEveryCopy(t *testing.T) {
 	newer, _ := SerializeKey(key)
 	file := slices.Concat(old, newer)
 
-	r, err := Refresh(t.Context(), nil, stored, nil, map[string][]byte{"KEYS": file}, true)
+	r, err := Refresh(t.Context(), nil, stored, nil, map[string][]byte{"KEYS": file}, FromRelease)
 	if err != nil || !r.Changed || len(Revocations(stored)) != 1 || len(stored.Subkeys) != len(key.Subkeys) {
 		t.Errorf("Refresh(old copy, then newer) = %+v, %v; %d revocations, %d subkeys; want the newer copy's", r, err, len(Revocations(stored)), len(stored.Subkeys))
 	}
@@ -647,7 +647,7 @@ func TestMergeEveryCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer, err := KeyThatSigned(keys, sigs)
+	signer, _, err := KeyThatSigned(keys, sigs)
 	if err != nil || signer == nil || len(signer.Subkeys) != len(key.Subkeys) || len(Revocations(signer)) != 1 {
 		t.Errorf("KeyThatSigned(two copies) = %v, %v; want one key with the newer copy's subkey and revocation", signer, err)
 	}
@@ -660,13 +660,101 @@ func TestRefreshOwnSource(t *testing.T) {
 	key := verifytest.NewKey(t, "App", false, t0)
 	data, _ := SerializeKey(key)
 	f, _ := keyServer(t, nil) // has nothing
-	r, err := Refresh(t.Context(), f, roundTrip(t, key), []KeySource{{Kind: FromKeyServer}}, map[string][]byte{"KEYS": data}, false)
+	r, err := Refresh(t.Context(), f, roundTrip(t, key), []KeySource{{Kind: FromKeyServer}}, map[string][]byte{"KEYS": data}, FromKeyServer)
 	if err != nil || r.Refreshed {
 		t.Errorf("Refresh(keyserver without the key, the key in the release) = %+v, %v; want not refreshed", r, err)
 	}
-	r, err = Refresh(t.Context(), f, roundTrip(t, key), nil, map[string][]byte{"KEYS": data}, true)
+	r, err = Refresh(t.Context(), f, roundTrip(t, key), nil, map[string][]byte{"KEYS": data}, FromRelease)
 	if err != nil || !r.Refreshed {
 		t.Errorf("Refresh(a key from the release, the key in the release) = %+v, %v; want refreshed", r, err)
+	}
+
+	// Only the source in key_from refreshes the key: the user's link
+	// doesn't hide a keyserver that failed (review of S3.4's fixes).
+	f, base := keyServer(t, map[string][]byte{"/key.asc": data})
+	sources := []KeySource{{Kind: FromKeyServer}, {Kind: FromLink, Link: base + "/key.asc"}}
+	r, err = Refresh(t.Context(), f, roundTrip(t, key), sources, nil, FromKeyServer)
+	if err != nil || r.Refreshed {
+		t.Errorf("Refresh(a key from the keyserver, which hasn't it; the link has it) = %+v, %v; want not refreshed", r, err)
+	}
+	r, err = Refresh(t.Context(), f, roundTrip(t, key), sources[1:], nil, FromLink)
+	if err != nil || !r.Refreshed {
+		t.Errorf("Refresh(a key from the link, which has it) = %+v, %v; want refreshed", r, err)
+	}
+}
+
+// TestLoneRevocations checks revocations published apart from the key: a
+// revocation certificate in a block of its own, or one put after the
+// key's packets in a binary file. A refresh merges them whatever else the
+// file holds, and ReadKeys gives them to the key it reads, so first use
+// never pins the key without them. Another key's revocation is left out
+// (review of S3.4's fixes).
+func TestLoneRevocations(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	other := verifytest.NewKey(t, "Other", false, t0)
+	plain := mustSerialize(t, key)
+	sub := verifytest.SigningSubkey(t, key)
+	if err := key.Revoke(packet.KeyCompromised, "", verifytest.Config(t0.Add(time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	if err := sub.Revoke(packet.KeyCompromised, "", verifytest.Config(t0.Add(time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Revoke(packet.KeyCompromised, "", verifytest.Config(t0.Add(time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	packets := func(sigs ...*packet.Signature) []byte {
+		var buf bytes.Buffer
+		for _, s := range sigs {
+			if err := s.Serialize(&buf); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return buf.Bytes()
+	}
+	armored := func(b []byte) []byte {
+		var buf bytes.Buffer
+		w, err := armor.Encode(&buf, "PGP PUBLIC KEY BLOCK", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write(b)
+		_ = w.Close()
+		return buf.Bytes()
+	}
+	var subRev *packet.Signature
+	for _, sk := range key.Subkeys {
+		if len(sk.Revocations) > 0 {
+			subRev = sk.Revocations[0].Packet
+		}
+	}
+	revs := packets(key.Revocations[0].Packet, subRev, other.Revocations[0].Packet)
+	files := map[string][]byte{
+		"appended, binary":   slices.Concat(plain, revs),
+		"a block of its own": slices.Concat(armored(plain), []byte("\n"), armored(revs)),
+		"no key at all":      armored(revs),
+	}
+	stripped := func() *openpgp.Entity {
+		k, err := LoadTrusted(Fingerprint(key.PrimaryKey.Fingerprint), plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	for name, file := range files {
+		stored := stripped()
+		r, err := Refresh(t.Context(), nil, stored, nil, map[string][]byte{"KEYS": file}, FromRelease)
+		if err != nil || !r.Changed || len(Revocations(stored)) != 2 {
+			t.Errorf("Refresh(KEYS: the key's revocations, %s) = %+v, %v, %d revocations; want both merged", name, r, err, len(Revocations(stored)))
+		}
+		if name == "no key at all" {
+			continue
+		}
+		keys, _, err := ReadKeys(file)
+		if err != nil || len(keys) != 1 || len(Revocations(keys[0])) != 2 {
+			t.Errorf("ReadKeys(the key, its revocations %s) = %d keys, %v; want the key with both revocations", name, len(keys), err)
+		}
 	}
 }
 
@@ -978,8 +1066,8 @@ func TestMergeFullKeyTakesRevocation(t *testing.T) {
 
 // TestKeyThatSignedLimits checks that the key pinned at first use gets
 // Merge's limits: other people's certifications and padded copies are left
-// out, so it stays small and can take a later revocation (review of S3.4's
-// fixes).
+// out, so it stays small and can take a later revocation; what was refused
+// is noted (review of S3.4's fixes).
 func TestKeyThatSignedLimits(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -997,6 +1085,11 @@ func TestKeyThatSignedLimits(t *testing.T) {
 	for range 2000 {
 		id.OtherCertifications = append(id.OtherCertifications, id.OtherCertifications[0])
 	}
+	direct := &packet.Signature{Version: 4, SigType: packet.SigTypeDirectSignature, PubKeyAlgo: key.PrimaryKey.PubKeyAlgo, Hash: crypto.SHA256, CreationTime: t0.Add(time.Minute)}
+	if err := direct.SignDirectKeyBinding(key.PrimaryKey, key.PrivateKey, verifytest.Config(direct.CreationTime, false)); err != nil {
+		t.Fatal(err)
+	}
+	big.DirectSignatures = append(big.DirectSignatures, packet.NewVerifiableSig(padded(t, direct, 60<<10, 1)))
 	file, err := SerializeKey(big)
 	if err != nil {
 		t.Fatal(err)
@@ -1005,12 +1098,15 @@ func TestKeyThatSignedLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	trusted, err := KeyThatSigned(keys, []Signature{{Result: SigGood, Primary: key.PrimaryKey.Fingerprint}})
+	trusted, notes, err := KeyThatSigned(keys, []Signature{{Result: SigGood, Primary: key.PrimaryKey.Fingerprint}})
 	if err != nil || trusted == nil {
 		t.Fatalf("KeyThatSigned = %v, %v", trusted, err)
 	}
 	if n := keySize(trusted); n > 8<<10 || len(trusted.Identities[name].OtherCertifications) != 0 {
 		t.Errorf("KeyThatSigned(a key padded to %d bytes) = %d bytes, %d other certifications; want the bare key", len(file), n, len(trusted.Identities[name].OtherCertifications))
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "rejected a direct-key signature") {
+		t.Errorf("KeyThatSigned(a key with a padded direct-key signature) notes = %q; want it rejected", notes)
 	}
 	if _, err := LoadTrusted(Fingerprint(key.PrimaryKey.Fingerprint), mustSerialize(t, trusted)); err != nil {
 		t.Errorf("LoadTrusted(the key KeyThatSigned returned) = %v", err)

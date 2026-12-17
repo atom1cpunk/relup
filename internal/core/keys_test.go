@@ -182,9 +182,10 @@ func TestRefreshKeyStopped(t *testing.T) {
 	}
 }
 
-// TestRefreshKeyOwnSource checks that the release's key files refresh a
-// key only when it first came from the release, whatever other sources
-// it has (review of S3.4's fixes).
+// TestRefreshKeyOwnSource checks that only the source in key_from
+// refreshes a key: the release's key files only a key from the release,
+// whatever other sources it has, and none an unknown key_from (review of
+// S3.4's fixes).
 func TestRefreshKeyOwnSource(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -212,6 +213,7 @@ func TestRefreshKeyOwnSource(t *testing.T) {
 		{"a key from the release, its link gone", store.Program{KeyFrom: "release", KeyLink: srv.URL + "/gone.asc"}, true},
 		{"a key from a link no longer set", store.Program{KeyFrom: "link"}, false},
 		{"a key from a link that's gone", store.Program{KeyFrom: "link", KeyLink: srv.URL + "/gone.asc"}, false},
+		{"a key from somewhere relup doesn't know", store.Program{KeyFrom: "elsewhere"}, false},
 	}
 	for _, tt := range tests {
 		tt.p.Name, tt.p.TrustedKey = "app", fpr

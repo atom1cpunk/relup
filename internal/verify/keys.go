@@ -31,49 +31,67 @@ var ErrNoKey = errors.New("no key found")
 // silently when other keys share its block, so relup counts the primary
 // keys itself, and armor.Decode passes over a block with text in front of
 // its BEGIN line, so relup counts the blocks too (joinedArmor). A file
-// with no key fails with ErrNoKey.
+// with no key fails with ErrNoKey. Each key gets the revocations of it
+// that the file holds apart from it (loneRevocations), so a key is never
+// used, or pinned at first use, without a revocation published beside it.
 func ReadKeys(data []byte) (keys openpgp.EntityList, skipped []string, err error) {
-	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
-	text := joinedArmor(data)
-	if armorBlocks(text, "PGP PUBLIC KEY BLOCK") == 0 {
-		keys, skipped = readKeyBlock(data)
-		if len(keys) == 0 {
-			return nil, skipped, noKey(skipped)
-		}
-		return keys, skipped, nil
-	}
-	// One buffered reader for every block: armor.Decode reads ahead.
-	r := bufio.NewReader(bytes.NewReader(text))
-	blocks := 0
-	for {
-		block, err := armor.Decode(r)
-		if errors.Is(err, io.EOF) {
-			if lost := armorBlocks(text, "PGP PUBLIC KEY BLOCK") - blocks; lost > 0 {
-				skipped = append(skipped, fmt.Sprintf("%d armored block(s) relup can't read", lost))
-			}
-			break
-		}
-		if err != nil {
-			skipped = append(skipped, "a block that can't be read: "+err.Error())
-			break
-		}
-		if block.Type != "PGP PUBLIC KEY BLOCK" {
-			continue
-		}
-		blocks++
-		body, err := io.ReadAll(block.Body)
-		if err != nil {
-			skipped = append(skipped, "a block that can't be read: "+err.Error())
-			continue
-		}
-		el, s := readKeyBlock(body)
+	blocks, skipped := keyBlocks(data)
+	for _, b := range blocks {
+		el, s := readKeyBlock(b)
 		keys = append(keys, el...)
 		skipped = append(skipped, s...)
 	}
 	if len(keys) == 0 {
 		return nil, skipped, noKey(skipped)
 	}
+	for _, k := range keys {
+		if revs := loneRevocations(k, data); revs != nil {
+			_, rejected, err := Merge(k, revs)
+			if err != nil {
+				return nil, skipped, err
+			}
+			for _, r := range rejected {
+				skipped = append(skipped, "rejected "+r)
+			}
+		}
+	}
 	return keys, skipped, nil
+}
+
+// keyBlocks returns the blocks of binary packets in a key file: each
+// armored key block's, or the whole file when it isn't armored; skipped
+// says which blocks couldn't be read.
+func keyBlocks(data []byte) (blocks [][]byte, skipped []string) {
+	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
+	text := joinedArmor(data)
+	if armorBlocks(text, "PGP PUBLIC KEY BLOCK") == 0 {
+		return [][]byte{data}, nil
+	}
+	// One buffered reader for every block: armor.Decode reads ahead.
+	r := bufio.NewReader(bytes.NewReader(text))
+	for {
+		block, err := armor.Decode(r)
+		if errors.Is(err, io.EOF) {
+			if lost := armorBlocks(text, "PGP PUBLIC KEY BLOCK") - len(blocks); lost > 0 {
+				skipped = append(skipped, fmt.Sprintf("%d armored block(s) relup can't read", lost))
+			}
+			return blocks, skipped
+		}
+		if err != nil {
+			return blocks, append(skipped, "a block that can't be read: "+err.Error())
+		}
+		if block.Type != "PGP PUBLIC KEY BLOCK" {
+			continue
+		}
+		body, err := io.ReadAll(block.Body)
+		if err != nil {
+			// Counted as read: it was found, not lost.
+			blocks = append(blocks, nil)
+			skipped = append(skipped, "a block that can't be read: "+err.Error())
+			continue
+		}
+		blocks = append(blocks, body)
+	}
 }
 
 func noKey(skipped []string) error {
@@ -85,8 +103,15 @@ func noKey(skipped []string) error {
 
 // readKeyBlock reads the keys in one block of packets, saying what it
 // skipped: go-crypto's error, or how many of the primary keys in the block
-// it left out without one.
+// it left out without one. A block with no key at all (a revocation
+// published on its own) is said to be one.
 func readKeyBlock(data []byte) (openpgp.EntityList, []string) {
+	if len(data) == 0 {
+		return nil, nil // keyBlocks said why
+	}
+	if countPrimaryKeys(data) == 0 {
+		return nil, []string{"a block with no key in it"}
+	}
 	keys, err := openpgp.ReadKeyRing(bytes.NewReader(data))
 	if err != nil {
 		return nil, []string{"a key relup can't read: " + err.Error()}
@@ -135,38 +160,42 @@ func SerializeKey(key *openpgp.Entity) ([]byte, error) {
 // hold the same key more than once (an old export, then a newer one), so
 // a newer subkey or a revocation is never left out, and the pinned key
 // gets Merge's limits from the start, without other people's
-// certifications, so it can always take a later revocation.
-func KeyThatSigned(keys openpgp.EntityList, sigs []Signature) (*openpgp.Entity, error) {
+// certifications, so it can always take a later revocation. notes say
+// what Merge refused, for the verification details (6c.9).
+func KeyThatSigned(keys openpgp.EntityList, sigs []Signature) (key *openpgp.Entity, notes []string, err error) {
 	for _, s := range sigs {
 		if s.Result != SigGood {
 			continue
 		}
-		var key *openpgp.Entity
 		for _, k := range keys {
 			if !bytes.Equal(k.PrimaryKey.Fingerprint, s.Primary) {
 				continue
 			}
 			c, err := freshCopy(k)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if key == nil {
 				key = &openpgp.Entity{PrimaryKey: c.PrimaryKey, Identities: map[string]*openpgp.Identity{}}
 			}
-			if _, _, err := Merge(key, c); err != nil {
-				return nil, err
+			_, rejected, err := Merge(key, c)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, r := range rejected {
+				notes = append(notes, "rejected "+r)
 			}
 		}
 		if key != nil {
 			// What Merge refused may leave a key go-crypto won't read
 			// (a v4 key with no user ID): never one relup can't load.
 			if _, err := freshCopy(key); err != nil {
-				return nil, fmt.Errorf("the key that signed can't be kept: %v", err)
+				return nil, notes, fmt.Errorf("the key that signed can't be kept: %v", err)
 			}
-			return key, nil
+			return key, notes, nil
 		}
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 // freshCopy returns key's public part written out and read back: a copy
@@ -236,27 +265,35 @@ func KeyServerPath(issuer []byte, keyID uint64) (string, bool) {
 // fails with ErrNoKey, and so does one it serves without a name, which
 // go-crypto can't read: skipped says so.
 func FetchKeys(ctx context.Context, f *fetch.Client, src KeySource, issuer []byte, keyID uint64) (keys openpgp.EntityList, skipped []string, err error) {
+	data, err := fetchKeyFile(ctx, f, src, issuer, keyID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ReadKeys(data)
+}
+
+// fetchKeyFile gets the key file a source has for a signature's issuer;
+// none there fails with ErrNoKey.
+func fetchKeyFile(ctx context.Context, f *fetch.Client, src KeySource, issuer []byte, keyID uint64) ([]byte, error) {
 	var data []byte
+	var err error
 	switch src.Kind {
 	case FromKeyServer:
 		path, ok := KeyServerPath(issuer, keyID)
 		if !ok {
-			return nil, nil, fmt.Errorf("%w: the signature names no key", ErrNoKey)
+			return nil, fmt.Errorf("%w: the signature names no key", ErrNoKey)
 		}
 		data, err = f.KeyServer(ctx, path)
 	case FromLink:
 		data, err = f.KeyLink(ctx, src.Link)
 	default:
-		return nil, nil, fmt.Errorf("keys from %v aren't fetched", src)
+		return nil, fmt.Errorf("keys from %v aren't fetched", src)
 	}
 	var status *fetch.StatusError
 	if errors.As(err, &status) && status.Status == http.StatusNotFound {
-		return nil, nil, fmt.Errorf("%w at %v", ErrNoKey, src)
+		return nil, fmt.Errorf("%w at %v", ErrNoKey, src)
 	}
-	if err != nil {
-		return nil, nil, err
-	}
-	return ReadKeys(data)
+	return data, err
 }
 
 // KeyFiles returns the names among a release's files that may be key
@@ -726,50 +763,65 @@ type Refreshed struct {
 // of sources (keys.openpgp.org by the primary fingerprint, the user's
 // link), and each key file of the new release in releaseFiles (name to
 // contents). Any source is safe: Merge adds only what the primary key
-// signed, from every copy of the key a source has. The release's key
-// files refresh the key (Refreshed) only when fromRelease says it first
-// came from one: for a key from elsewhere they prove nothing. A source that fails is
-// noted and skipped, since an outage must not stop every update; only a
-// stop (Ctrl-C) ends the refresh, with its error and what was merged so
-// far, which the caller still saves.
-func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources []KeySource, releaseFiles map[string][]byte, fromRelease bool) (Refreshed, error) {
+// signed, from every copy of the key a source has, and from revocations
+// published apart from it (loneRevocations). Only the source the key
+// first came from, from, refreshes it (Refreshed): the others add what
+// they have but can't hide "key not refreshed", and a release's key file
+// proves nothing for a key from elsewhere. A source that fails is noted
+// and skipped, since an outage must not stop every update; only a stop
+// (Ctrl-C) ends the refresh, with its error and what was merged so far,
+// which the caller still saves.
+func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources []KeySource, releaseFiles map[string][]byte, from SourceKind) (Refreshed, error) {
 	var r Refreshed
 	fpr := key.PrimaryKey.Fingerprint
-	merge := func(src KeySource, keys openpgp.EntityList, own bool) {
+	merge := func(src KeySource, fresh *openpgp.Entity) bool {
+		changed, rejected, err := Merge(key, fresh)
+		if err != nil {
+			r.Notes = append(r.Notes, fmt.Sprintf("%v: %v", src, err))
+			return false
+		}
+		r.Changed = r.Changed || changed
+		for _, x := range rejected {
+			r.Notes = append(r.Notes, fmt.Sprintf("%v: rejected %s", src, x))
+		}
+		return true
+	}
+	// read merges what one source's file has; failed prefixes the note
+	// when it has no key.
+	read := func(src KeySource, data []byte, failed string) {
+		if revs := loneRevocations(key, data); revs != nil {
+			merge(src, revs)
+		}
+		keys, skipped, err := ReadKeys(data)
+		if err != nil { // its error says what was skipped
+			r.Notes = append(r.Notes, fmt.Sprintf("%v: %s%v", src, failed, err))
+			return
+		}
+		for _, s := range skipped {
+			r.Notes = append(r.Notes, fmt.Sprintf("%v: skipped %s", src, s))
+		}
 		found := false
 		for _, k := range keys {
-			if !bytes.Equal(k.PrimaryKey.Fingerprint, fpr) {
-				continue
-			}
-			found = true
-			changed, rejected, err := Merge(key, k)
-			if err != nil {
-				r.Notes = append(r.Notes, fmt.Sprintf("%v: %v", src, err))
-				continue
-			}
-			r.Changed = r.Changed || changed
-			for _, x := range rejected {
-				r.Notes = append(r.Notes, fmt.Sprintf("%v: rejected %s", src, x))
+			if bytes.Equal(k.PrimaryKey.Fingerprint, fpr) {
+				found = true
+				merge(src, k)
 			}
 		}
 		if !found {
 			r.Notes = append(r.Notes, fmt.Sprintf("%v: the trusted key isn't there", src))
 		}
-		r.Refreshed = r.Refreshed || found && own
+		r.Refreshed = r.Refreshed || found && src.Kind == from
 	}
 	for _, src := range sources {
-		keys, skipped, err := FetchKeys(ctx, f, src, fpr, 0)
+		data, err := fetchKeyFile(ctx, f, src, fpr, 0)
 		if ctx.Err() != nil {
 			return r, ctx.Err()
 		}
-		if err != nil { // its error says what was skipped
+		if err != nil {
 			r.Notes = append(r.Notes, fmt.Sprintf("%v: key not refreshed: %v", src, err))
 			continue
 		}
-		for _, s := range skipped {
-			r.Notes = append(r.Notes, fmt.Sprintf("%v: skipped %s", src, s))
-		}
-		merge(src, keys, true)
+		read(src, data, "key not refreshed: ")
 	}
 	names := make([]string, 0, len(releaseFiles))
 	for name := range releaseFiles {
@@ -777,16 +829,54 @@ func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources 
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		src := KeySource{Kind: FromRelease, Link: name}
-		keys, skipped, err := ReadKeys(releaseFiles[name])
-		if err != nil { // its error says what was skipped
-			r.Notes = append(r.Notes, fmt.Sprintf("%v: %v", src, err))
-			continue
-		}
-		for _, s := range skipped {
-			r.Notes = append(r.Notes, fmt.Sprintf("%v: skipped %s", src, s))
-		}
-		merge(src, keys, fromRelease)
+		read(KeySource{Kind: FromRelease, Link: name}, releaseFiles[name], "")
 	}
 	return r, nil
+}
+
+// loneRevocations returns, as a copy of key to merge, the revocations of
+// key or one of its subkeys in a key file that its primary key signed,
+// wherever they are: a revocation published on its own (gpg's revocation
+// certificate, a block with no key), or put after the key's packets,
+// where go-crypto drops it without a word. A subkey revocation is matched
+// to the subkey it was made for by checking it; anything that isn't one
+// of key's (another key's revocation) is left out. nil if there are none.
+func loneRevocations(key *openpgp.Entity, data []byte) *openpgp.Entity {
+	pk := key.PrimaryKey
+	fresh := &openpgp.Entity{PrimaryKey: pk}
+	found := false
+	blocks, _ := keyBlocks(data)
+	for _, b := range blocks {
+		r := packet.NewReader(bytes.NewReader(b))
+		for {
+			p, err := r.NextWithUnsupported()
+			if err != nil {
+				break // the rest of the block is unreadable
+			}
+			sig, ok := p.(*packet.Signature)
+			if !ok {
+				continue
+			}
+			switch sig.SigType {
+			case packet.SigTypeKeyRevocation:
+				if pk.VerifyRevocationSignature(sig) == nil {
+					fresh.Revocations = append(fresh.Revocations, packet.NewVerifiableSig(sig))
+					found = true
+				}
+			case packet.SigTypeSubkeyRevocation:
+				for _, sk := range key.Subkeys {
+					if pk.VerifySubkeyRevocationSignature(sig, sk.PublicKey) == nil {
+						fresh.Subkeys = append(fresh.Subkeys, openpgp.Subkey{Primary: fresh, PublicKey: sk.PublicKey,
+							Revocations: []*packet.VerifiableSignature{packet.NewVerifiableSig(sig)}})
+						found = true
+						break
+					}
+				}
+			}
+		}
+	}
+	if !found {
+		return nil
+	}
+	return fresh
 }
