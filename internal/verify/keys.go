@@ -98,7 +98,9 @@ func readKeyBlock(data []byte) (openpgp.EntityList, []string) {
 }
 
 // countPrimaryKeys counts the primary public keys in a block of packets,
-// as far as the packets can be read.
+// as far as the packets can be read: those go-crypto can't read too (a
+// v3 key, which old KEYS files hold, or a v5 key), since ReadKeyRing
+// skips them without a word.
 func countPrimaryKeys(data []byte) int {
 	n := 0
 	r := packet.NewReader(bytes.NewReader(data))
@@ -106,6 +108,9 @@ func countPrimaryKeys(data []byte) int {
 		p, err := r.NextWithUnsupported()
 		if err != nil {
 			return n
+		}
+		if u, ok := p.(*packet.UnsupportedPacket); ok {
+			p = u.IncompletePacket
 		}
 		if pk, ok := p.(*packet.PublicKey); ok && !pk.IsSubkey {
 			n++
@@ -721,11 +726,13 @@ type Refreshed struct {
 // of sources (keys.openpgp.org by the primary fingerprint, the user's
 // link), and each key file of the new release in releaseFiles (name to
 // contents). Any source is safe: Merge adds only what the primary key
-// signed, from every copy of the key a source has. A source that fails is
+// signed, from every copy of the key a source has. The release's key
+// files refresh the key (Refreshed) only when fromRelease says it first
+// came from one: for a key from elsewhere they prove nothing. A source that fails is
 // noted and skipped, since an outage must not stop every update; only a
 // stop (Ctrl-C) ends the refresh, with its error and what was merged so
 // far, which the caller still saves.
-func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources []KeySource, releaseFiles map[string][]byte) (Refreshed, error) {
+func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources []KeySource, releaseFiles map[string][]byte, fromRelease bool) (Refreshed, error) {
 	var r Refreshed
 	fpr := key.PrimaryKey.Fingerprint
 	merge := func(src KeySource, keys openpgp.EntityList, own bool) {
@@ -779,7 +786,7 @@ func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources 
 		for _, s := range skipped {
 			r.Notes = append(r.Notes, fmt.Sprintf("%v: skipped %s", src, s))
 		}
-		merge(src, keys, len(sources) == 0)
+		merge(src, keys, fromRelease)
 	}
 	return r, nil
 }

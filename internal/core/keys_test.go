@@ -181,3 +181,42 @@ func TestRefreshKeyStopped(t *testing.T) {
 		t.Errorf("the saved key after a stop = %v, %v; want the keyserver's revocation kept", saved, err)
 	}
 }
+
+// TestRefreshKeyOwnSource checks that the release's key files refresh a
+// key only when it first came from the release, whatever other sources
+// it has (review of S3.4's fixes).
+func TestRefreshKeyOwnSource(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	stored, _ := verify.SerializeKey(key)
+	fpr := verify.Fingerprint(key.PrimaryKey.Fingerprint)
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	f := fetch.New(fetch.Options{RootCAs: srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs})
+	dirs, err := store.XDGDirs(func(string) string { return "" }, t.TempDir(), "relup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := store.AcquireLock(t.Context(), dirs.LockFile(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Release() }()
+	release := map[string][]byte{"KEYS": armored(t, key)}
+
+	tests := []struct {
+		name string
+		p    store.Program
+		want bool
+	}{
+		{"a key from the release, its link gone", store.Program{KeyFrom: "release", KeyLink: srv.URL + "/gone.asc"}, true},
+		{"a key from a link no longer set", store.Program{KeyFrom: "link"}, false},
+		{"a key from a link that's gone", store.Program{KeyFrom: "link", KeyLink: srv.URL + "/gone.asc"}, false},
+	}
+	for _, tt := range tests {
+		tt.p.Name, tt.p.TrustedKey = "app", fpr
+		if _, r, err := RefreshKey(t.Context(), f, lock, dirs, tt.p, stored, release); err != nil || r.Refreshed != tt.want {
+			t.Errorf("RefreshKey(%s, the release has it) = %+v, %v; want refreshed %v", tt.name, r, err, tt.want)
+		}
+	}
+}

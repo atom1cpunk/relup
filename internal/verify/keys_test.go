@@ -522,7 +522,7 @@ func TestRefreshNotes(t *testing.T) {
 	stored := roundTrip(t, key)
 	r, err := Refresh(t.Context(), nil, stored, nil, map[string][]byte{
 		"a.asc": otherData, "b.asc": []byte("junk"), "c.asc": forgedData,
-	})
+	}, true)
 	if err != nil || r.Changed || !r.Refreshed || len(r.Notes) != 2+len(other.Subkeys) {
 		t.Errorf("Refresh() = %+v, %v; want refreshed, unchanged, a note for each file and rejection", r, err)
 	}
@@ -632,7 +632,7 @@ func TestMergeEveryCopy(t *testing.T) {
 	newer, _ := SerializeKey(key)
 	file := slices.Concat(old, newer)
 
-	r, err := Refresh(t.Context(), nil, stored, nil, map[string][]byte{"KEYS": file})
+	r, err := Refresh(t.Context(), nil, stored, nil, map[string][]byte{"KEYS": file}, true)
 	if err != nil || !r.Changed || len(Revocations(stored)) != 1 || len(stored.Subkeys) != len(key.Subkeys) {
 		t.Errorf("Refresh(old copy, then newer) = %+v, %v; %d revocations, %d subkeys; want the newer copy's", r, err, len(Revocations(stored)), len(stored.Subkeys))
 	}
@@ -660,11 +660,11 @@ func TestRefreshOwnSource(t *testing.T) {
 	key := verifytest.NewKey(t, "App", false, t0)
 	data, _ := SerializeKey(key)
 	f, _ := keyServer(t, nil) // has nothing
-	r, err := Refresh(t.Context(), f, roundTrip(t, key), []KeySource{{Kind: FromKeyServer}}, map[string][]byte{"KEYS": data})
+	r, err := Refresh(t.Context(), f, roundTrip(t, key), []KeySource{{Kind: FromKeyServer}}, map[string][]byte{"KEYS": data}, false)
 	if err != nil || r.Refreshed {
 		t.Errorf("Refresh(keyserver without the key, the key in the release) = %+v, %v; want not refreshed", r, err)
 	}
-	r, err = Refresh(t.Context(), f, roundTrip(t, key), nil, map[string][]byte{"KEYS": data})
+	r, err = Refresh(t.Context(), f, roundTrip(t, key), nil, map[string][]byte{"KEYS": data}, true)
 	if err != nil || !r.Refreshed {
 		t.Errorf("Refresh(a key from the release, the key in the release) = %+v, %v; want refreshed", r, err)
 	}
@@ -1030,4 +1030,24 @@ func mustSerialize(t *testing.T, key *openpgp.Entity) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// TestReadKeysUnsupported checks that a key go-crypto can't read and skips
+// without a word (a v3 key, as old KEYS files hold) is noted as skipped
+// (review of S3.4's fixes).
+func TestReadKeysUnsupported(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	good, err := SerializeKey(verifytest.NewKey(t, "App", false, t0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A v3 RSA public key packet: version 3, its date, days valid,
+	// algorithm 1, n and e; then its user ID.
+	body := []byte{3, 0x5a, 0, 0, 0, 0, 0, 1, 0, 16, 0xc0, 0x01, 0, 2, 3}
+	uid := []byte("Old <old@example.invalid>")
+	v3 := slices.Concat([]byte{0xc6, byte(len(body))}, body, []byte{0xcd, byte(len(uid))}, uid)
+	keys, skipped, err := ReadKeys(slices.Concat(v3, good))
+	if err != nil || len(keys) != 1 || len(skipped) != 1 {
+		t.Errorf("ReadKeys(a v3 key, then a readable one) = %d keys, %q, %v; want one key, one skipped", len(keys), skipped, err)
+	}
 }

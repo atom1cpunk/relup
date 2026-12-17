@@ -38,7 +38,7 @@ func RefreshKey(ctx context.Context, f *fetch.Client, l *store.Lock, d store.Dir
 	if err != nil {
 		return nil, verify.Refreshed{}, err
 	}
-	r, stopped := verify.Refresh(ctx, f, key, KeySources(p), releaseFiles)
+	r, stopped := verify.Refresh(ctx, f, key, KeySources(p), releaseFiles, p.KeyFrom == "release")
 	if r.Changed {
 		// Saved even when the refresh was stopped: a revocation merged
 		// from the first source isn't lost to a Ctrl-C during the next.
