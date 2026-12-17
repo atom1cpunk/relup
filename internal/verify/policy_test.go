@@ -1,0 +1,224 @@
+package verify
+
+import (
+	"bytes"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
+
+	"github.com/atom1cpunk/relup/internal/verify/verifytest"
+)
+
+var (
+	trustedKey  = []byte{1}
+	foundKey    = []byte{2}
+	declinedKey = []byte{3}
+	policyT0    = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+)
+
+func sigBy(key []byte, r SigResult) Signature {
+	return Signature{File: "app.sig", Primary: key, Result: r, Created: policyT0.Add(time.Hour)}
+}
+
+// TestDecide checks each outcome of the policy and the order of its rules
+// (6c).
+func TestDecide(t *testing.T) {
+	passed := Check{Outcome: Passed, Reason: "GitHub digest: matches"}
+	failed := Check{Outcome: Failed, Reason: "GitHub digest: doesn't match"}
+	listFailed := Check{Outcome: Failed, Reason: "SHA256SUMS: doesn't match"}
+	ok := KeyJudgement{OK: true}
+	pinned := func(sigs ...Signature) Evidence {
+		return Evidence{Signatures: sigs, Trusted: trustedKey, Owner: "App <release@example.invalid>", Key: ok, Refreshed: true}
+	}
+	with := func(e Evidence, edit func(*Evidence)) Evidence {
+		edit(&e)
+		return e
+	}
+	goodT, badT := sigBy(trustedKey, SigGood), sigBy(trustedKey, SigBad)
+	goodF, badF := sigBy(foundKey, SigGood), sigBy(foundKey, SigBad)
+	goodD, badD := sigBy(declinedKey, SigGood), sigBy(declinedKey, SigBad)
+	noKey, unusable := sigBy(nil, SigNoKey), sigBy(nil, SigUnusable)
+	signedAt := goodT.Created
+
+	tests := []struct {
+		name   string
+		e      Evidence
+		action Action
+		label  string // part of the label
+		reason string // part of one reason
+	}{
+		{"signed by the trusted key", pinned(goodT), Install, "signed by App", ""},
+		{"signed, the digest fails", with(pinned(goodT), func(e *Evidence) { e.Digest = failed }), Block, "digest", "doesn't match"},
+		{"signed, a list fails", with(pinned(goodT), func(e *Evidence) { e.Digest, e.Lists = passed, listFailed }), Block, "checksum list", "SHA256SUMS"},
+		{"a bad signature next to a good one", pinned(goodT, badT), Block, "bad signature by the trusted key", ""},
+		{"signed only by another key", pinned(goodF), Block, "not signed by the trusted key", ""},
+		{"no signature for a trusted key", with(pinned(), func(e *Evidence) { e.Digest = passed }), Block, "not signed by the trusted key", ""},
+		{"another key's bad signature is ignored", pinned(goodT, badF), Install, "signed by", "signature app.sig: bad"},
+		{"the key not valid at the release's date", with(pinned(goodT), func(e *Evidence) { e.Key = KeyJudgement{Reason: "the key had expired"} }), Block, "wasn't valid", "the key had expired"},
+		{"the key expired since", with(pinned(goodT), func(e *Evidence) { e.Key = KeyJudgement{OK: true, Notes: []string{"expired since"}} }), Install, "signed by", "expired since"},
+		{"signed before the installed version", with(pinned(goodT), func(e *Evidence) { e.Floor = signedAt.Add(time.Hour) }), Block, "no later", "republished"},
+		{"signed when the installed version was", with(pinned(goodT), func(e *Evidence) { e.Floor = signedAt }), Block, "no later", "republished"},
+		{"signed after the installed version", with(pinned(goodT), func(e *Evidence) { e.Floor = signedAt.Add(-time.Hour) }), Install, "signed by", ""},
+		{"an older version asked for", with(pinned(goodT), func(e *Evidence) { e.Floor, e.Older = signedAt.Add(time.Hour), true }), Install, "signed by", ""},
+		{"the key not refreshed", with(pinned(goodT), func(e *Evidence) { e.Refreshed = false }), Install, "signed by", "key not refreshed"},
+		{"no owner claim", with(pinned(goodT), func(e *Evidence) { e.Owner = "" }), Install, "signed by 01", ""},
+		{"immutable", with(pinned(goodT), func(e *Evidence) { e.Immutable = true }), Install, "signed by", "immutable"},
+
+		{"checksum only", Evidence{Digest: passed, Person: true}, Install, "not signed (checksum ✓)", "GitHub digest: matches"},
+		{"a list only, unattended", Evidence{Lists: Check{Outcome: Passed, Reason: "SHA256SUMS: matches"}}, Install, "not signed (checksum ✓)", ""},
+		{"nothing passed", Evidence{Person: true}, AskUnverified, "not signed, no checksum", ""},
+		{"nothing passed, unattended", Evidence{}, Skip, "skipped", "waits"},
+		{"unusable signatures count as none", Evidence{Digest: passed, Signatures: []Signature{noKey, unusable}}, Install, "not signed (checksum ✓)", ""},
+		{"a found key's good signature", Evidence{Digest: passed, Signatures: []Signature{goodF}, Person: true}, AskKey, "signature not trusted (checksum ✓)", ""},
+		{"a found key's good signature, no checksum", Evidence{Signatures: []Signature{goodF}, Person: true}, AskKey, "no checksum", ""},
+		{"a found key's good signature, unattended", Evidence{Digest: passed, Signatures: []Signature{goodF}}, Install, "not signed (checksum ✓)", "waits for a run"},
+		{"a found key's good signature, unattended, no checksum", Evidence{Signatures: []Signature{goodF}}, Skip, "skipped", "not yet trusted"},
+		{"a found key's bad signature", Evidence{Digest: passed, Signatures: []Signature{goodF, badF}, Person: true}, Block, "bad signature by the project's key", ""},
+		{"a found key's good signature, the digest fails", Evidence{Digest: failed, Signatures: []Signature{goodF}, Person: true}, Block, "digest", ""},
+		{"the declined key's signature", Evidence{Digest: passed, Signatures: []Signature{goodD}, Declined: declinedKey, Person: true}, Install, "signature not trusted (checksum ✓)", ""},
+		{"the declined key's signature, no checksum", Evidence{Signatures: []Signature{goodD}, Declined: declinedKey, Person: true}, AskUnverified, "not signed, no checksum", ""},
+		{"the declined key's bad signature", Evidence{Digest: passed, Signatures: []Signature{badD}, Declined: declinedKey, Person: true}, Block, "bad signature", ""},
+		{"the declined key's and another's", Evidence{Digest: passed, Signatures: []Signature{goodD, goodF}, Declined: declinedKey, Person: true}, AskKey, "", ""},
+	}
+	for _, tt := range tests {
+		v := Decide(tt.e)
+		hasReason := tt.reason == "" || slices.ContainsFunc(v.Reasons, func(r string) bool { return strings.Contains(r, tt.reason) })
+		if v.Action != tt.action || !strings.Contains(v.Label, tt.label) || !hasReason {
+			t.Errorf("Decide(%s) = %v, %q, %q; want %v, a label with %q, a reason with %q", tt.name, v.Action, v.Label, v.Reasons, tt.action, tt.label, tt.reason)
+		}
+	}
+}
+
+// TestDecideAlways runs the policy over every combination of the facts
+// and checks the rules that must always hold (6c.8).
+func TestDecideAlways(t *testing.T) {
+	outcomes := []Outcome{Absent, Passed, Failed}
+	catalog := []Signature{
+		sigBy(trustedKey, SigGood), sigBy(trustedKey, SigBad),
+		sigBy(foundKey, SigGood), sigBy(foundKey, SigBad),
+		sigBy(declinedKey, SigGood), sigBy(declinedKey, SigBad),
+		sigBy(nil, SigNoKey), sigBy(nil, SigUnusable),
+	}
+	var sets [][]Signature
+	for mask := range 1 << len(catalog) {
+		var set []Signature
+		for i, s := range catalog {
+			if mask&(1<<i) != 0 {
+				set = append(set, s)
+			}
+		}
+		if len(set) <= 3 {
+			sets = append(sets, set)
+		}
+	}
+	signedAt := policyT0.Add(time.Hour)
+	floors := []time.Time{{}, signedAt.Add(-time.Hour), signedAt, signedAt.Add(time.Hour)}
+	count := func(sigs []Signature, key []byte, r SigResult) int {
+		n := 0
+		for _, s := range sigs {
+			if key != nil && bytes.Equal(s.Primary, key) && s.Result == r {
+				n++
+			}
+		}
+		return n
+	}
+	n := 0
+	for _, digest := range outcomes {
+		for _, list := range outcomes {
+			for _, sigs := range sets {
+				for _, trusted := range [][]byte{nil, trustedKey} {
+					for _, declined := range [][]byte{nil, declinedKey} {
+						for _, keyOK := range []bool{true, false} {
+							for _, floor := range floors {
+								for _, older := range []bool{false, true} {
+									for _, person := range []bool{false, true} {
+										e := Evidence{
+											Digest: Check{Outcome: digest}, Lists: Check{Outcome: list},
+											Signatures: sigs, Trusted: trusted, Declined: declined,
+											Key: KeyJudgement{OK: keyOK}, Floor: floor, Older: older,
+											Refreshed: true, Person: person,
+										}
+										v := Decide(e)
+										n++
+										fail := func(rule string) {
+											t.Fatalf("Decide(%+v) = %+v: %s", e, v, rule)
+										}
+										passed := digest == Passed || list == Passed
+										goodT, badT := count(sigs, trusted, SigGood), count(sigs, trusted, SigBad)
+										badFound := slices.ContainsFunc(sigs, func(s Signature) bool { return s.Primary != nil && s.Result == SigBad })
+										switch {
+										case v.Label == "" || v.Action < Install || v.Action > Skip:
+											fail("every verdict has an action and a label")
+										case (digest == Failed || list == Failed) && v.Action != Block:
+											fail("a mismatch always blocks")
+										case trusted != nil && goodT == 0 && v.Action != Block:
+											fail("a trusted key with no good signature always blocks")
+										case trusted != nil && badT > 0 && v.Action != Block:
+											fail("a bad signature by the trusted key always blocks")
+										case trusted != nil && v.Action == Install && (!keyOK || !floor.IsZero() && !older && !signedAt.After(floor)):
+											fail("a trusted key installs only valid at the release's date and signed after the floor")
+										case trusted == nil && badFound && v.Action != Block:
+											fail("with no key trusted, a bad signature by a found key blocks")
+										case trusted == nil && v.Action == Install && !passed:
+											fail("with no key trusted, only a checksum that passed installs")
+										case (v.Action == AskKey || v.Action == AskUnverified) && !person:
+											fail("nobody there is never asked")
+										case v.Action == Skip && person:
+											fail("someone there is asked, not skipped")
+										case v.Action == AskKey && trusted != nil:
+											fail("the first-use question only with no key trusted")
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	t.Logf("%d combinations", n)
+}
+
+// TestJudgeSignatures judges the trusted key for each key that made a good
+// signature by it.
+func TestJudgeSignatures(t *testing.T) {
+	day := func(n int) time.Time { return policyT0.Add(time.Duration(n) * 24 * time.Hour) }
+	key := verifytest.NewKey(t, "App", false, policyT0)
+	sub := verifytest.SigningSubkey(t, key)
+	if err := sub.Revoke(packet.KeySuperseded, "", verifytest.Config(day(20), false)); err != nil {
+		t.Fatal(err)
+	}
+	key = roundTrip(t, key)
+	fpr := key.PrimaryKey.Fingerprint
+	bySub := Signature{Primary: fpr, Issuer: verifytest.SigningSubkey(t, key).PublicKey.Fingerprint, Result: SigGood, Created: day(5)}
+	byPrimary := Signature{Primary: fpr, Issuer: fpr, Result: SigGood, Created: day(5)}
+	unknown := Signature{Primary: fpr, Issuer: []byte{9, 9}, Result: SigGood, Created: day(5)}
+	other := Signature{Primary: []byte{7}, Issuer: []byte{7}, Result: SigGood, Created: day(5)}
+	badUnknown := Signature{Primary: fpr, Issuer: []byte{9, 9}, Result: SigBad, Created: day(5)}
+
+	tests := []struct {
+		name     string
+		sigs     []Signature
+		released time.Time
+		ok       bool
+		notes    int
+	}{
+		{"no signatures", nil, day(10), true, 0},
+		{"by the subkey, superseded since", []Signature{bySub}, day(10), true, 1},
+		{"by the subkey, superseded before the release", []Signature{bySub}, day(25), false, 0},
+		{"by the primary key, its subkey superseded before", []Signature{byPrimary}, day(25), true, 0},
+		{"by a key the trusted key doesn't hold", []Signature{byPrimary, unknown}, day(10), false, 0},
+		{"another key's and a bad one are left out", []Signature{byPrimary, other, badUnknown}, day(10), true, 0},
+		{"an unknown release date", []Signature{byPrimary}, time.Time{}, false, 0},
+	}
+	for _, tt := range tests {
+		j := JudgeSignatures(key, tt.sigs, tt.released, day(30))
+		if j.OK != tt.ok || len(j.Notes) != tt.notes || !j.OK && j.Reason == "" {
+			t.Errorf("JudgeSignatures(%s) = %+v; want OK %v with %d notes", tt.name, j, tt.ok, tt.notes)
+		}
+	}
+}
