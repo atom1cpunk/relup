@@ -2,6 +2,7 @@ package verify
 
 import (
 	"bytes"
+	"crypto"
 	"errors"
 	"io"
 	"net/http"
@@ -577,24 +578,39 @@ func TestMergePadded(t *testing.T) {
 	stored = roundTrip(t, func() *openpgp.Entity { k := roundTrip(t, key); k.Revocations = nil; return k }())
 	big := roundTrip(t, key)
 	big.Revocations = []*packet.VerifiableSignature{packet.NewVerifiableSig(padded(t, rev, 60<<10, 1))}
-	if changed, rejected, _ := Merge(stored, big); changed || len(rejected) != 1 || !strings.Contains(rejected[0], "unsigned") {
-		t.Errorf("Merge(a revocation with 60 KB unsigned) = %v, %v; want it refused", changed, rejected)
+	if changed, rejected, _ := Merge(stored, big); !changed || len(rejected) != 0 || len(Revocations(stored)) != 1 || keySize(stored) > 4<<10 {
+		t.Errorf("Merge(a revocation with 60 KB unsigned) = %v, %v, %d revocations, size %d; want it kept without its unsigned data", changed, rejected, len(Revocations(stored)), keySize(stored))
+	}
+	direct := &packet.Signature{Version: 4, SigType: packet.SigTypeDirectSignature, PubKeyAlgo: key.PrimaryKey.PubKeyAlgo, Hash: rev.Hash, CreationTime: t0.Add(time.Minute)}
+	if err := direct.SignDirectKeyBinding(key.PrimaryKey, key.PrivateKey, verifytest.Config(direct.CreationTime, false)); err != nil {
+		t.Fatal(err)
+	}
+	bigDirect := roundTrip(t, key)
+	bigDirect.Revocations = nil
+	bigDirect.DirectSignatures = []*packet.VerifiableSignature{packet.NewVerifiableSig(padded(t, direct, 60<<10, 1))}
+	if _, rejected, _ := Merge(stored, bigDirect); len(rejected) != 1 || !strings.Contains(rejected[0], "unsigned") {
+		t.Errorf("Merge(a direct-key signature with 60 KB unsigned) = %v; want it refused", rejected)
 	}
 
 	// Many real signatures, each padded below maxUnsigned: the key stops
 	// at maxKeySize.
+	stored = roundTrip(t, func() *openpgp.Entity { k := roundTrip(t, key); k.Revocations = nil; return k }())
 	many := roundTrip(t, key)
 	many.Revocations = nil
 	for i := range maxKeySize/(maxUnsigned-200) + 10 {
-		r := &packet.Signature{Version: 4, SigType: packet.SigTypeKeyRevocation, PubKeyAlgo: key.PrimaryKey.PubKeyAlgo, Hash: rev.Hash, CreationTime: t0.Add(time.Duration(i+2) * time.Minute)}
-		r.IssuerKeyId = &key.PrimaryKey.KeyId
-		if err := r.RevokeKey(key.PrimaryKey, key.PrivateKey, verifytest.Config(r.CreationTime, false)); err != nil {
+		d := &packet.Signature{Version: 4, SigType: packet.SigTypeDirectSignature, PubKeyAlgo: key.PrimaryKey.PubKeyAlgo, Hash: rev.Hash, CreationTime: t0.Add(time.Duration(i+2) * time.Minute)}
+		d.IssuerKeyId = &key.PrimaryKey.KeyId
+		if err := d.SignDirectKeyBinding(key.PrimaryKey, key.PrivateKey, verifytest.Config(d.CreationTime, false)); err != nil {
 			t.Fatal(err)
 		}
-		many.Revocations = append(many.Revocations, packet.NewVerifiableSig(padded(t, r, maxUnsigned-200, 2)))
+		many.DirectSignatures = append(many.DirectSignatures, packet.NewVerifiableSig(padded(t, d, maxUnsigned-200, 2)))
 	}
 	if _, rejected, err := Merge(stored, many); err != nil || len(rejected) == 0 || keySize(stored) > maxKeySize {
-		t.Errorf("Merge(many padded revocations) = %d rejected, %v, size %d; want the key kept under %d", len(rejected), err, keySize(stored), maxKeySize)
+		t.Errorf("Merge(many padded direct-key signatures) = %d rejected, %v, size %d; want the key kept under %d", len(rejected), err, keySize(stored), maxKeySize)
+	}
+	// A full key still takes its revocation (review of S3.4's fixes).
+	if _, rejected, err := Merge(stored, roundTrip(t, key)); err != nil || len(Revocations(stored)) != 1 {
+		t.Errorf("Merge(the key's revocation into a full key) = %d revocations, %v, %v; want it kept", len(Revocations(stored)), rejected, err)
 	}
 }
 
@@ -751,4 +767,267 @@ func TestKeySourceRedacted(t *testing.T) {
 	if strings.Contains(got, "secret") || strings.Contains(got, "pw") || !strings.Contains(got, "https://example.org/key.asc") {
 		t.Errorf("KeySource.String() = %q, want the link without its query, fragment or user", got)
 	}
+}
+
+// onlyName returns key's one user ID.
+func onlyName(t *testing.T, key *openpgp.Entity) string {
+	t.Helper()
+	if len(key.Identities) != 1 {
+		t.Fatalf("onlyName: %d user IDs", len(key.Identities))
+	}
+	for name := range key.Identities {
+		return name
+	}
+	return ""
+}
+
+// rewritten returns sig, a v4 signature, written out, changed by edit
+// (given its body and where the unsigned area's length starts), and read
+// back.
+func rewritten(t *testing.T, sig *packet.Signature, edit func(body []byte, unsignedAt int) []byte) *packet.Signature {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := sig.Serialize(&buf); err != nil {
+		t.Fatal(err)
+	}
+	body, ok := packetBody(buf.Bytes())
+	if !ok || sig.Version != 4 {
+		t.Fatal("rewritten: a v4 signature written by go-crypto expected")
+	}
+	nb := edit(slices.Clone(body), 6+(int(body[4])<<8|int(body[5])))
+	p, err := packet.Read(bytes.NewReader(slices.Concat([]byte{0xc2, 0xff, byte(len(nb) >> 24), byte(len(nb) >> 16), byte(len(nb) >> 8), byte(len(nb))}, nb)))
+	if err != nil {
+		t.Fatalf("rewritten: %v", err)
+	}
+	return p.(*packet.Signature)
+}
+
+// firstNumber returns where sig's body (rewritten's) holds the signature's
+// first number, its bit count first.
+func firstNumber(body []byte, unsignedAt int) int {
+	return unsignedAt + 2 + (int(body[unsignedAt])<<8 | int(body[unsignedAt+1])) + 2
+}
+
+// hashTagVariant returns sig with its hash tag set to tag: go-crypto
+// checks no v4 signature's hash tag, so anyone can make the copy.
+func hashTagVariant(t *testing.T, sig *packet.Signature, tag uint16) *packet.Signature {
+	return rewritten(t, sig, func(body []byte, at int) []byte {
+		i := firstNumber(body, at) - 2
+		body[i], body[i+1] = byte(tag>>8), byte(tag)
+		return body
+	})
+}
+
+// bitCountVariant returns sig with its first number's bit count set to
+// bits: go-crypto reads the same number.
+func bitCountVariant(t *testing.T, sig *packet.Signature, bits int) *packet.Signature {
+	return rewritten(t, sig, func(body []byte, at int) []byte {
+		i := firstNumber(body, at)
+		body[i], body[i+1] = byte(bits>>8), byte(bits)
+		return body
+	})
+}
+
+// zeroPadded returns sig with its first number written with pad leading
+// zero bytes: the same number, so the same valid signature.
+func zeroPadded(t *testing.T, sig *packet.Signature, pad int) *packet.Signature {
+	return rewritten(t, sig, func(body []byte, at int) []byte {
+		i := firstNumber(body, at)
+		n := (int(body[i])<<8 | int(body[i+1]) + 7) / 8
+		bits := (n + pad) * 8
+		return slices.Concat(body[:i], []byte{byte(bits >> 8), byte(bits)}, make([]byte, pad), body[i+2:])
+	})
+}
+
+// TestMergeSameSignedPart checks copies of one revocation that differ
+// only where nobody signs: the hash tag, a number's bit count, leading
+// zeros. Each is the one signature (review of S3.4's fixes).
+func TestMergeSameSignedPart(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	ecdsa, err := openpgp.NewEntity("App", "", "release@example.invalid", &packet.Config{
+		Time: func() time.Time { return t0 }, Algorithm: packet.PubKeyAlgoECDSA, Curve: packet.CurveNistP256, DefaultHash: crypto.SHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		key     *openpgp.Entity
+		variant func(*packet.Signature, int) *packet.Signature
+	}{
+		{"the hash tag", key, func(s *packet.Signature, i int) *packet.Signature { return hashTagVariant(t, s, uint16(0x1000+i)) }},
+		{"a number's bit count", key, func(s *packet.Signature, i int) *packet.Signature {
+			var buf bytes.Buffer
+			_ = s.Serialize(&buf)
+			body, _ := packetBody(buf.Bytes())
+			at := 6 + (int(body[4])<<8 | int(body[5]))
+			i0 := firstNumber(body, at)
+			bits := int(body[i0])<<8 | int(body[i0+1])
+			return bitCountVariant(t, s, (bits+7)/8*8-7+i)
+		}},
+		{"an ECDSA number's leading zeros", ecdsa, func(s *packet.Signature, i int) *packet.Signature { return zeroPadded(t, s, 1+i) }},
+	}
+	for _, tt := range tests {
+		stored := roundTrip(t, tt.key)
+		if err := tt.key.Revoke(packet.KeySuperseded, "", &packet.Config{Time: func() time.Time { return t0.Add(time.Hour) }}); err != nil {
+			t.Fatal(err)
+		}
+		rev := tt.key.Revocations[0].Packet
+		fresh := roundTrip(t, tt.key)
+		fresh.Revocations = nil
+		for i := range 3 {
+			fresh.Revocations = append(fresh.Revocations, packet.NewVerifiableSig(tt.variant(rev, i)))
+		}
+		if _, rejected, err := Merge(stored, fresh); err != nil || len(stored.Revocations) != 1 {
+			t.Errorf("Merge(3 copies of one revocation differing in %s) = %d revocations, %v, %v; want one", tt.name, len(stored.Revocations), rejected, err)
+		}
+		tt.key.Revocations = nil
+	}
+}
+
+// sigSize is s's size written out.
+func sigSize(t *testing.T, s *packet.Signature) int {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := s.Serialize(&buf); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Len()
+}
+
+// fillKey merges into stored signatures from sign (the i-th, of about
+// size bytes) until stored is exactly maxKeySize, or Merge adds nothing.
+func fillKey(t *testing.T, stored *openpgp.Entity, sign func(i, size int) *packet.Signature) {
+	t.Helper()
+	const chunk, smallest = 4000, 400
+	for i := 0; ; i++ {
+		left := maxKeySize - keySize(stored)
+		if left == 0 {
+			return
+		}
+		target := left
+		if left > chunk {
+			target = min(chunk, left-smallest)
+		}
+		var s *packet.Signature
+		for p := target; ; {
+			s = sign(i, p)
+			n := sigSize(t, s)
+			if n == target {
+				break
+			}
+			if p += target - n; p < 0 {
+				t.Fatalf("fillKey: no signature of %d bytes", target)
+			}
+		}
+		fresh := &openpgp.Entity{PrimaryKey: stored.PrimaryKey, DirectSignatures: []*packet.VerifiableSignature{packet.NewVerifiableSig(s)}}
+		changed, rejected, err := Merge(stored, fresh)
+		if err != nil || len(rejected) > 0 {
+			t.Fatalf("fillKey: Merge = %q, %v", rejected, err)
+		}
+		if !changed {
+			return
+		}
+	}
+}
+
+// TestMergeFullKeyTakesRevocation checks that a stored key filled to
+// maxKeySize still takes the project's revocation: filled by copies of a
+// signature that anyone can make (from a release's key file), or by real
+// signatures whoever stole the key made (review of S3.4's fixes).
+func TestMergeFullKeyTakesRevocation(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	sign := func(key *openpgp.Entity, i int, notes []*packet.Notation) *packet.Signature {
+		pk := key.PrimaryKey
+		s := &packet.Signature{Version: 4, SigType: packet.SigTypeDirectSignature, PubKeyAlgo: pk.PubKeyAlgo, Hash: crypto.SHA256,
+			CreationTime: t0.Add(time.Duration(i+1) * time.Minute), IssuerKeyId: &pk.KeyId, Notations: notes}
+		if err := s.SignDirectKeyBinding(pk, key.PrivateKey, verifytest.Config(s.CreationTime, false)); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	fills := []struct {
+		name string
+		sign func(key *openpgp.Entity) func(i, size int) *packet.Signature
+	}{
+		{"padded copies anyone can make", func(key *openpgp.Entity) func(i, size int) *packet.Signature {
+			real := sign(key, 0, nil)
+			base := sigSize(t, real)
+			return func(i, size int) *packet.Signature {
+				return padded(t, hashTagVariant(t, real, uint16(i)), max(size-base-6, 0), byte(i))
+			}
+		}},
+		{"the thief's signed notes", func(key *openpgp.Entity) func(i, size int) *packet.Signature {
+			return func(i, size int) *packet.Signature {
+				return sign(key, i, []*packet.Notation{{Name: "x@example.invalid", Value: make([]byte, max(size-200, 0))}})
+			}
+		}},
+	}
+	for _, f := range fills {
+		key := verifytest.NewKey(t, "App", false, t0)
+		stored := roundTrip(t, key)
+		fillKey(t, stored, f.sign(key))
+		if err := key.Revoke(packet.KeyCompromised, "", verifytest.Config(t0.Add(48*time.Hour), false)); err != nil {
+			t.Fatal(err)
+		}
+		if _, rejected, err := Merge(stored, roundTrip(t, key)); err != nil || len(Revocations(stored)) != 1 {
+			t.Errorf("Merge(the project's revocation, after %s, at %d bytes) = %d revocations, %q, %v; want it kept", f.name, keySize(stored), len(Revocations(stored)), rejected, err)
+		}
+	}
+}
+
+// TestKeyThatSignedLimits checks that the key pinned at first use gets
+// Merge's limits: other people's certifications and padded copies are left
+// out, so it stays small and can take a later revocation (review of S3.4's
+// fixes).
+func TestKeyThatSignedLimits(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	other := verifytest.NewKey(t, "Other", false, t0)
+	name := onlyName(t, key)
+	big := roundTrip(t, key)
+	id := big.Identities[name]
+	cert := id.SelfCertifications[0].Packet
+	for i := range 20 {
+		id.SelfCertifications = append(id.SelfCertifications, packet.NewVerifiableSig(padded(t, cert, 60<<10, byte(i))))
+	}
+	if err := id.SignIdentity(other, verifytest.Config(t0, false)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2000 {
+		id.OtherCertifications = append(id.OtherCertifications, id.OtherCertifications[0])
+	}
+	file, err := SerializeKey(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, _, err := ReadKeys(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusted, err := KeyThatSigned(keys, []Signature{{Result: SigGood, Primary: key.PrimaryKey.Fingerprint}})
+	if err != nil || trusted == nil {
+		t.Fatalf("KeyThatSigned = %v, %v", trusted, err)
+	}
+	if n := keySize(trusted); n > 8<<10 || len(trusted.Identities[name].OtherCertifications) != 0 {
+		t.Errorf("KeyThatSigned(a key padded to %d bytes) = %d bytes, %d other certifications; want the bare key", len(file), n, len(trusted.Identities[name].OtherCertifications))
+	}
+	if _, err := LoadTrusted(Fingerprint(key.PrimaryKey.Fingerprint), mustSerialize(t, trusted)); err != nil {
+		t.Errorf("LoadTrusted(the key KeyThatSigned returned) = %v", err)
+	}
+	if err := key.Revoke(packet.KeyCompromised, "", verifytest.Config(t0.Add(48*time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	if _, rejected, err := Merge(trusted, roundTrip(t, key)); err != nil || len(Revocations(trusted)) != 1 {
+		t.Errorf("Merge(the project's revocation into the pinned key) = %d revocations, %q, %v; want it kept", len(Revocations(trusted)), rejected, err)
+	}
+}
+
+func mustSerialize(t *testing.T, key *openpgp.Entity) []byte {
+	t.Helper()
+	data, err := SerializeKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

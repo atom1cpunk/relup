@@ -895,3 +895,29 @@ func TestCheckClearsignedBinarySignature(t *testing.T) {
 		t.Errorf("CheckClearsigned(the marker in an unsigned notation) = %v, %v; want one good", countResults(sigs), err)
 	}
 }
+
+// TestCheckDetachedOwnKeyCopy checks that each signature in a file is
+// checked with a key of its own: go-crypto stores a self-signature's
+// check, which depends on the date, on the key. A signature made after
+// the key's only user ID was revoked stays refused when an older one
+// comes first in the file (review of S3.4's fixes).
+func TestCheckDetachedOwnKeyCopy(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	day := func(n int) time.Time { return t0.Add(time.Duration(n) * 24 * time.Hour) }
+	key := verifytest.NewKey(t, "App", false, t0)
+	verifytest.RevokeUserID(t, key, onlyName(t, key), day(20))
+	sub := verifytest.SigningSubkey(t, key)
+	data := []byte("app")
+	early := verifytest.SignRaw(t, sub.PrivateKey, data, verifytest.RawOptions{At: day(10)})
+	late := verifytest.SignRaw(t, sub.PrivateKey, data, verifytest.RawOptions{At: day(30)})
+
+	alone, err := CheckDetached(t.Context(), openpgp.EntityList{roundTrip(t, key)}, bytes.NewReader(data), late, now)
+	if err != nil || len(alone) != 1 || alone[0].Result == SigGood {
+		t.Fatalf("CheckDetached(the late signature alone) = %+v, %v; the test needs it refused", alone, err)
+	}
+	keys := openpgp.EntityList{roundTrip(t, key)}
+	both, err := CheckDetached(t.Context(), keys, bytes.NewReader(data), slices.Concat(early, late), now)
+	if err != nil || len(both) != 2 || both[0].Result != SigGood || both[1].Result != alone[0].Result {
+		t.Errorf("CheckDetached(early, then late) = %+v, %v; want good, then %v", both, err, alone[0].Result)
+	}
+}

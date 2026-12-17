@@ -92,7 +92,8 @@ const maxSignatures = 16
 // (6b.8). Each signature gets its own result: one good signature never
 // hides a bad one, since go-crypto reports no error overall when any one
 // is good (phase 0b), and one that can't be read never hides the others
-// (readSignatures). now is this computer's clock. It stops when ctx is
+// (readSignatures). Each signature is checked with a copy of the keys of
+// its own (freshRing). now is this computer's clock. It stops when ctx is
 // done.
 //
 // A file holding a clearsigned message ("X.asc" beside a plain "X", both
@@ -124,8 +125,12 @@ func checkBlocks(ctx context.Context, keys openpgp.EntityList, signed io.Reader,
 		}
 		return unsupported, nil
 	}
+	ring, err := newFreshRing(keys)
+	if err != nil {
+		return nil, err
+	}
 	config := &packet.Config{Time: func() time.Time { return now }}
-	md, err := openpgp.VerifyDetachedSignatureReader(keys, signed, bytes.NewReader(raw), config)
+	md, err := openpgp.VerifyDetachedSignatureReader(ring, signed, bytes.NewReader(raw), config)
 	if err != nil {
 		if len(unsupported) > 0 {
 			return unsupported, nil
@@ -137,6 +142,9 @@ func checkBlocks(ctx context.Context, keys openpgp.EntityList, signed io.Reader,
 			return nil, err
 		}
 		return nil, fmt.Errorf("checking a signature: %w", err)
+	}
+	if ring.err != nil {
+		return nil, ring.err
 	}
 	var sigs []Signature
 	for _, c := range md.SignatureCandidates {
@@ -153,6 +161,49 @@ func checkBlocks(ctx context.Context, keys openpgp.EntityList, signed io.Reader,
 	}
 	return sigs, nil
 }
+
+// A freshRing hands go-crypto a new copy of the keys at each lookup, so
+// each signature is checked with a key of its own: go-crypto stores the
+// result of checking a key's self-signatures, which depends on the date,
+// on the key, so one signature's date would decide the next one's check
+// (the review of S3.4's fixes). It holds the keys written out; one that
+// can't be read back is an error (err), never the shared key.
+type freshRing struct {
+	keys [][]byte
+	err  error
+}
+
+func newFreshRing(keys openpgp.EntityList) (*freshRing, error) {
+	r := &freshRing{}
+	for _, k := range keys {
+		data, err := SerializeKey(k)
+		if err != nil {
+			return nil, err
+		}
+		r.keys = append(r.keys, data)
+	}
+	return r, nil
+}
+
+// copies returns a new copy of every key.
+func (r *freshRing) copies() openpgp.EntityList {
+	var el openpgp.EntityList
+	for _, data := range r.keys {
+		keys, err := openpgp.ReadKeyRing(bytes.NewReader(data))
+		if err != nil || len(keys) != 1 {
+			r.err = cmp.Or(r.err, fmt.Errorf("copying a key: %v", err))
+			continue
+		}
+		el = append(el, keys[0])
+	}
+	return el
+}
+
+// KeysById is openpgp.EntityList's, on new copies.
+func (r *freshRing) KeysById(id uint64) []openpgp.Key { return r.copies().KeysById(id) }
+
+// EntitiesById is openpgp.EntityList's, on new copies.
+func (r *freshRing) EntitiesById(id uint64) []*openpgp.Entity { return r.copies().EntitiesById(id) }
 
 // readSignatures reads the signature packets of each block before anything
 // is checked. It returns those go-crypto can check, joined, and the rest
@@ -405,6 +456,10 @@ func keyStateAt(e *openpgp.Entity, s Signature) error {
 // or revoked signing subkey only as "no valid signing key"), otherwise
 // go-crypto's own words.
 func badReason(e *openpgp.Entity, s Signature, err error) string {
+	e, copyErr := freshCopy(e) // a check at s's date on a key of its own
+	if copyErr != nil {
+		return "bad signature: " + err.Error()
+	}
 	keyErr := keyStateAt(e, s)
 	switch {
 	case errors.Is(keyErr, pgperrors.ErrKeyRevoked) || errors.Is(err, pgperrors.ErrKeyRevoked):
