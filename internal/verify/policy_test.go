@@ -199,6 +199,8 @@ func TestJudgeSignatures(t *testing.T) {
 	unknown := Signature{Primary: fpr, Issuer: []byte{9, 9}, Result: SigGood, Created: day(5)}
 	other := Signature{Primary: []byte{7}, Issuer: []byte{7}, Result: SigGood, Created: day(5)}
 	badUnknown := Signature{Primary: fpr, Issuer: []byte{9, 9}, Result: SigBad, Created: day(5)}
+	subFpr := verifytest.SigningSubkey(t, key).PublicKey.Fingerprint
+	namingPrimary := Signature{Primary: fpr, Issuer: fpr, Signer: subFpr, Result: SigGood, Created: day(5)}
 
 	tests := []struct {
 		name     string
@@ -214,6 +216,7 @@ func TestJudgeSignatures(t *testing.T) {
 		{"by a key the trusted key doesn't hold", []Signature{byPrimary, unknown}, day(10), false, 0},
 		{"another key's and a bad one are left out", []Signature{byPrimary, other, badUnknown}, day(10), true, 0},
 		{"an unknown release date", []Signature{byPrimary}, time.Time{}, false, 0},
+		{"by the subkey, naming the primary key, superseded before", []Signature{namingPrimary}, day(25), false, 0},
 	}
 	for _, tt := range tests {
 		j := JudgeSignatures(key, tt.sigs, tt.released, day(30))

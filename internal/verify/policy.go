@@ -224,15 +224,16 @@ func sigLine(s Signature) string {
 
 // JudgeSignatures judges key, the trusted key, at released, the
 // release's date, for each key that made a good signature by it among
-// sigs (JudgeKey): the first that fails, or OK with every note. A good
-// signature whose key key doesn't hold fails.
+// sigs (JudgeKey), the key go-crypto checked it with (Signer), never the
+// one its unsigned fields name: the first that fails, or OK with every
+// note. A good signature whose key key doesn't hold fails.
 func JudgeSignatures(key *openpgp.Entity, sigs []Signature, released, now time.Time) KeyJudgement {
 	j := KeyJudgement{OK: true}
 	for _, s := range sigs {
 		if s.Result != SigGood || !bytes.Equal(s.Primary, key.PrimaryKey.Fingerprint) {
 			continue
 		}
-		signer := keyOf(key, s.Issuer, s.KeyID)
+		signer := signerOf(key, s)
 		if signer == nil {
 			return KeyJudgement{Reason: "the key that made a signature isn't part of the trusted key"}
 		}
