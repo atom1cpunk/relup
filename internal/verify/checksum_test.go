@@ -179,13 +179,17 @@ func TestParseChecksumsClearsigned(t *testing.T) {
 }
 
 func TestListKind(t *testing.T) {
+	const file = "app.tar.gz"
 	tests := []struct {
 		name  string
 		size  int
 		other bool
 	}{
 		{"SHA256SUMS", 32, false},
-		{"SHASUMS256.txt", 0, false},
+		{"SHA256SUMS.asc", 32, false},
+		{"SHASUMS256.txt", 32, false},
+		{"checksums.sha256", 32, false},
+		{"sha512sum", 64, false},
 		{"Files-SHA256-Hashes.txt", 32, false},
 		{"SHA512SUMS.txt", 64, false},
 		{"checksums.txt", 0, false},
@@ -198,9 +202,27 @@ func TestListKind(t *testing.T) {
 		{"MD5SUMS", 0, true},
 		{"SHA1SUMS", 0, true},
 		{"web2-checksums.txt", 0, false},
+		{"blake3-checksums.txt", 0, true},
+		{"app.md5", 0, true},
+		{"app.tar.gz.sha512", 64, false},
+		{"app.tar.gz.SHA256.asc", 32, false},
+		{"app.tar.gz.DIGEST", 0, false},
+		// Only the part about the list counts, never the program's name,
+		// version or commit (round 2 of the review).
+		{"tool-1.0-b2.tar.gz.sha256", 32, false},
+		{"b2-linux.sha256", 32, false},
+		{"md5deep-4.4.tar.gz.sha256", 32, false},
+		{"tool_1.0_b3_checksums.txt", 0, false},
+		{"app_1.0.0-b2_checksums.txt", 0, false},
+		{"blake-app-checksums.txt", 0, false},
+		{"sha512tool_1.0_checksums.txt", 0, false},
 	}
 	for _, tt := range tests {
-		size, other := listKind(tt.name)
+		f := file
+		if strings.HasSuffix(tt.name, ".tar.gz.sha256") {
+			f = strings.TrimSuffix(tt.name, ".sha256")
+		}
+		size, other := listKind(tt.name, f)
 		if size != tt.size || other != tt.other {
 			t.Errorf("listKind(%q) = %d, %v; want %d, %v", tt.name, size, other, tt.size, tt.other)
 		}
@@ -249,15 +271,44 @@ func TestCheckLists(t *testing.T) {
 		{"the exact name beats folders", []List{{"SUMS", []byte(s256 + "  " + file + "\n" + zero + "  linux-arm64/" + file + "\n")}}, file, h, Passed},
 		{"the exact name doesn't match", []List{{"SUMS", []byte(zero + "  " + file + "\n" + s256 + "  linux-amd64/" + file + "\n")}}, file, h, Failed},
 		{"several folders, no exact name: unclear", []List{{"SUMS", []byte(s256 + "  linux-amd64/" + file + "\n" + zero + "  linux-arm64/" + file + "\n")}}, file, h, Absent},
+		{"a file's own list, its name holding b2", []List{{"WezTerm-20240203-110809-b2e4f1a0-Ubuntu20.04.AppImage.sha256", []byte(s256 + "  WezTerm-20240203-110809-b2e4f1a0-Ubuntu20.04.AppImage\n")}}, "WezTerm-20240203-110809-b2e4f1a0-Ubuntu20.04.AppImage", h, Passed},
+		{"a release-wide list, its project name holding sha512", []List{{"sha512tool_1.0_checksums.txt", []byte(s256 + "  " + file + "\n")}}, file, h, Passed},
 		{"one folder listed twice, differently", []List{{"SUMS", []byte(s256 + "  dist/" + file + "\n" + zero + "  dist/" + file + "\n")}}, file, h, Failed},
 	}
 	for _, tt := range tests {
-		got := CheckLists(tt.lists, tt.file, tt.h)
+		got := CheckLists(tt.lists, tt.file, tt.h, nil)
 		if got.Outcome != tt.want || got.Reason == "" {
 			t.Errorf("CheckLists(%s) = %+v, want %v with a reason", tt.name, got, tt.want)
 		}
 	}
-	if got := CheckLists([]List{l256, l512}, file, h); got.Reason != "checksum list: SHA256SUMS.txt, SHA512SUMS.txt matches" {
+	// A list whose name doesn't say its hash: GitHub's digests of the
+	// release's other files decide whether its lengths tell the truth.
+	other := HashBytes([]byte("another file"))
+	otherHex := hex.EncodeToString(other.SHA256[:])
+	digests := map[string]string{"other.rpm": "sha256:" + otherHex}
+	blake := List{"tool_2.1.0_checksums.txt", []byte(zero + "  " + file + "\n" + strings.Repeat("11", 32) + "  other.rpm\n")}
+	sha2 := List{"tool_2.1.0_checksums.txt", []byte(zero + "  " + file + "\n" + otherHex + "  other.rpm\n")}
+	byDigests := []struct {
+		name    string
+		list    List
+		digests map[string]string
+		want    Outcome
+	}{
+		{"other lines don't match their digests: another hash, skipped", blake, digests, Absent},
+		{"another line matches its digest: SHA-256, so the mismatch fails", sha2, digests, Failed},
+		{"no digests to compare: the lengths are believed", blake, nil, Failed},
+		{"a digest of another kind can't be compared", blake, map[string]string{"other.rpm": "sha512:" + strings.Repeat("11", 64)}, Failed},
+		{"a list whose name says SHA-256 is never second-guessed", List{"SHA256SUMS", blake.Data}, digests, Failed},
+		{"a folder in the list: compared by the name", List{"checksums.txt", []byte(zero + "  " + file + "\n" + strings.Repeat("11", 32) + "  dist/other.rpm\n")}, digests, Absent},
+	}
+	for _, tt := range byDigests {
+		got := CheckLists([]List{tt.list}, file, h, tt.digests)
+		if got.Outcome != tt.want || got.Reason == "" {
+			t.Errorf("CheckLists(%s) = %+v, want %v with a reason", tt.name, got, tt.want)
+		}
+	}
+
+	if got := CheckLists([]List{l256, l512}, file, h, nil); got.Reason != "checksum list: SHA256SUMS.txt, SHA512SUMS.txt matches" {
 		t.Errorf("CheckLists() reason = %q, naming both lists", got.Reason)
 	}
 }
@@ -313,6 +364,12 @@ func TestChecksumLists(t *testing.T) {
 			[]string{"app", "b2sums.txt", "B3SUMS", "SHA3-256SUMS", "MD5SUMS", "SHA1SUMS", "SHA256SUMS"},
 			"app",
 			[]string{"SHA256SUMS"},
+		},
+		{
+			"a version or project name holding a hash's name",
+			[]string{"app.tar.gz", "app_1.0.0-b2_checksums.txt", "blake-app-checksums.txt", "b2-linux.sha256", "b3sums.txt"},
+			"app.tar.gz",
+			[]string{"app_1.0.0-b2_checksums.txt", "blake-app-checksums.txt", "b2-linux.sha256"},
 		},
 	}
 	for _, tt := range tests {

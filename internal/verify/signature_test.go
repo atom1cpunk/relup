@@ -587,7 +587,7 @@ func TestOwnClearsignedList(t *testing.T) {
 	}
 	h := HashBytes([]byte("app"))
 	list := List{"app.tar.gz.sha256.asc", []byte(hex.EncodeToString(h.SHA256[:]) + "\n")}
-	if got := CheckLists([]List{list}, "app.tar.gz", h); got.Outcome != Passed {
+	if got := CheckLists([]List{list}, "app.tar.gz", h, nil); got.Outcome != Passed {
 		t.Errorf("CheckLists(the signed text of app.tar.gz.sha256.asc) = %+v, want passed", got)
 	}
 }

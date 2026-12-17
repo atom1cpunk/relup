@@ -415,7 +415,7 @@ func cutSigEnding(name string) (string, bool) {
 // releaseWideList reports whether name looks like a release-wide checksum
 // list of a hash relup uses.
 func releaseWideList(name string) bool {
-	if _, other := listKind(name); other {
+	if _, other := releaseKind(name); other {
 		return false
 	}
 	lower := strings.ToLower(name)

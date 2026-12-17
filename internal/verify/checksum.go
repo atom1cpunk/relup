@@ -247,32 +247,103 @@ func unescape(s string) (string, bool) {
 	return b.String(), true
 }
 
-// listKind reads which hash a list holds from its name: 32 for a name
-// saying SHA-256, 64 for SHA-512, 0 when it says neither (each line's
-// length decides). other is true for a list of a hash relup doesn't use
-// (BLAKE2, BLAKE3, SHA-3, SHA-224, SHA-384, MD5, SHA-1: "b2sums.txt",
-// "B3SUMS", "SHA3-256SUMS"), whose lengths would otherwise pass for
-// SHA-256 or SHA-512.
-func listKind(name string) (size int, other bool) {
+// listKind reads which hash list, a checksum list for file, holds from its
+// name: 32 for a name saying SHA-256, 64 for SHA-512, 0 when it says
+// neither (each line's length decides, and CheckLists asks GitHub's digests
+// whether that's right: sha2ByDigests). other is true for a list of a hash
+// relup doesn't use, whose lengths would otherwise pass for SHA-256 or
+// SHA-512. Only the part of the name that is about the list counts, never
+// the program's name, version or commit around it: for file's own list
+// ("app.tar.gz.sha256"), the ending after file's name; for a release-wide
+// list, whole words (releaseKind).
+func listKind(list, file string) (size int, other bool) {
+	if stem := stripSigEnding(list); namedAfter(stem, file) {
+		switch ending := strings.ToLower(stem[len(file):]); {
+		case strings.HasPrefix(ending, ".sha256"):
+			return sha256.Size, false
+		case strings.HasPrefix(ending, ".sha512"):
+			return sha512.Size, false
+		}
+		return 0, false
+	}
+	return releaseKind(list)
+}
+
+// releaseKind is listKind for a release-wide list. Its name is read in
+// words (runs of letters and digits), each without a final "sum" or
+// "sums"; a hash is named by a whole word: "SHA256SUMS", "SHASUMS256.txt",
+// "checksums.sha256" say SHA-256; "b2sums.txt", "B3SUMS",
+// "blake3-checksums.txt", "SHA3-256SUMS", "sha384sums", "MD5SUMS" say a
+// hash relup doesn't use. BLAKE2 and BLAKE3 count only as "b2sum" or
+// "b3sum" (with or without the "s"), or a word starting "blake2" or
+// "blake3": a bare "b2" is as likely a version ("tool-1.0-b2").
+func releaseKind(name string) (size int, other bool) {
 	words := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
 	})
+	var s256, s512 bool
 	for _, w := range words {
-		for _, p := range []string{"b2", "b3", "blake", "sha3", "sha224", "sha384", "md5", "sha1"} {
-			if strings.HasPrefix(w, p) {
-				return 0, true
-			}
+		short := strings.TrimSuffix(strings.TrimSuffix(w, "s"), "sum")
+		switch {
+		case short == "sha256", w == "shasums256", w == "shasum256":
+			s256 = true
+		case short == "sha512", w == "shasums512", w == "shasum512":
+			s512 = true
+		case short != w && (short == "b2" || short == "b3"),
+			strings.HasPrefix(w, "blake2"), strings.HasPrefix(w, "blake3"),
+			slices.Contains([]string{"sha3", "sha224", "sha384", "md5", "sha1"}, short):
+			other = true
 		}
 	}
-	s256 := strings.Contains(strings.ToLower(name), "sha256")
-	s512 := strings.Contains(strings.ToLower(name), "sha512")
 	switch {
+	case other:
+		return 0, true
 	case s256 && !s512:
 		return sha256.Size, false
 	case s512 && !s256:
 		return sha512.Size, false
 	}
 	return 0, false
+}
+
+// sha2ByDigests tells, for a list whose name doesn't say its hash, whether
+// its hashes are SHA-256 or SHA-512 as their lengths suggest, from its
+// lines for the release's other files: sha2 when one matches that file's
+// GitHub digest; known without sha2 when some can be compared and none
+// matches (BLAKE3, SHA3-256 … of the same length); not known when none
+// can be compared, and the lengths are taken at their word. digests are
+// GitHub's digests of the release's files, by name.
+func sha2ByDigests(entries []Entry, file string, digests map[string]string) (sha2, known bool) {
+	for _, e := range entries {
+		if e.Name == "" || e.Name == file {
+			continue
+		}
+		d, ok := digests[e.Path]
+		if !ok {
+			d, ok = digests[e.Name]
+		}
+		want, readable := digestSum(d)
+		if !ok || !readable || len(want) != len(e.Sum) {
+			continue
+		}
+		if bytes.Equal(want, e.Sum) {
+			return true, true
+		}
+		known = true
+	}
+	return false, known
+}
+
+// digestSum reads a GitHub digest of a kind relup uses ("sha256:<hex>",
+// "sha512:<hex>").
+func digestSum(digest string) ([]byte, bool) {
+	alg, sum, _ := strings.Cut(digest, ":")
+	size := map[string]int{"sha256": sha256.Size, "sha512": sha512.Size}[strings.ToLower(alg)]
+	got, err := hex.DecodeString(sum)
+	if size == 0 || err != nil || len(got) != size {
+		return nil, false
+	}
+	return got, true
 }
 
 // A List is a checksum list from a release: its file name and contents.
@@ -288,15 +359,18 @@ type List struct {
 // unclear for "app" and counts as not naming it). A hash alone counts only
 // in a list named after the file ("app.tar.gz.sha256"). A list of a hash
 // relup doesn't use (listKind) is skipped, and so is a clearsigned one,
-// which is checked through its signed text.
+// which is checked through its signed text. A list whose name doesn't say
+// its hash is read by each line's length, unless its lines for other files
+// show it holds another hash (sha2ByDigests, with digests: GitHub's digest
+// of each of the release's files, by name); then it's skipped.
 //
 // Passed when at least one line counts and all that count match; Failed
 // when any doesn't (a file listed twice with different hashes fails, since
 // one of them can't match); Absent when no list names the file.
-func CheckLists(lists []List, file string, h Hashes) Check {
+func CheckLists(lists []List, file string, h Hashes, digests map[string]string) Check {
 	var matched, failed, notes []string
 	for _, l := range lists {
-		size, other := listKind(l.Name)
+		size, other := listKind(l.Name, file)
 		if other {
 			notes = append(notes, l.Name+" holds hashes relup doesn't use")
 			continue
@@ -305,6 +379,12 @@ func CheckLists(lists []List, file string, h Hashes) Check {
 		if errors.Is(err, ErrClearsigned) {
 			notes = append(notes, l.Name+" is clearsigned, read through its signature")
 			continue
+		}
+		if size == 0 {
+			if sha2, known := sha2ByDigests(entries, file, digests); known && !sha2 {
+				notes = append(notes, l.Name+" holds hashes relup doesn't use")
+				continue
+			}
 		}
 		var exact, byName, bare []Entry
 		paths := map[string]bool{}
@@ -403,7 +483,7 @@ var (
 // relup doesn't use (listKind), and another file's own list, which is one
 // named "<x>.sha256" (or another per-file ending) when the release has a
 // file called exactly "<x>". Lists that turn out not to name file are left
-// out by CheckLists.
+// out by CheckLists. A list's kind is read as listKind reads it.
 func ChecksumLists(names []string, file string) []string {
 	var lists []string
 	for _, n := range names {
