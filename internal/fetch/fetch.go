@@ -188,6 +188,10 @@ type StatusError struct {
 	URL    string // without its query
 	Status int
 	Header http.Header // the answer's: GitHub's rate limit headers
+	// API is whether GitHub's API gave the answer, not a host it
+	// redirected to: only the API's answers speak of its rate limits, the
+	// token or a file's ID (3b).
+	API bool
 }
 
 func (e *StatusError) Error() string {

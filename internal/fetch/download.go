@@ -64,7 +64,7 @@ func freeBytes(st syscall.Statfs_t) uint64 {
 // token, and may redirect only to a download host, which never gets it. A
 // failed download leaves no file. An answer that isn't a success is a
 // *StatusError: what it means (a rate limit, a rejected token) is for the
-// caller.
+// caller, and only if the API gave it (StatusError.API).
 func (c *Client) DownloadFile(ctx context.Context, path string, size int64, dir, name string) (err error) {
 	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') {
 		return fmt.Errorf("a download's file name %q isn't a plain name", name)
@@ -145,7 +145,10 @@ func (c *Client) download(ctx context.Context, u *url.URL, size int64, w io.Writ
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return &StatusError{URL: redact(resp.Request.URL), Status: resp.StatusCode, Header: resp.Header}
+		return &StatusError{
+			URL: redact(resp.Request.URL), Status: resp.StatusCode, Header: resp.Header,
+			API: resp.Request.URL.Host == c.hosts.API,
+		}
 	}
 	if resp.ContentLength > size {
 		return fmt.Errorf("downloading %s: %d bytes, %d declared: %w", redact(u), resp.ContentLength, size, ErrTooLarge)

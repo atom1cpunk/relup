@@ -314,7 +314,9 @@ func assetPath(repoID, assetID int64) string {
 // DownloadFile downloads a, a file of a release of the repository with ID
 // repoID, into a new file called name in dir, by fetch.Client.DownloadFile's
 // rules. Each download is a request to GitHub's API and counts against its
-// rate limit (3b.2). A file no longer there under a's ID is ErrAssetGone.
+// rate limit (3b.2). A file the API no longer has under a's ID is
+// ErrAssetGone. An asset host's refusal fails the download alone: it is no
+// rate limit or rejected token.
 func (s *Session) DownloadFile(ctx context.Context, repoID int64, a Asset, dir, name string) error {
 	return s.download(ctx, repoID, a, func(f *fetch.Client, path string) error {
 		return f.DownloadFile(ctx, path, a.Size, dir, name)
@@ -349,8 +351,10 @@ func (s *Session) download(ctx context.Context, repoID int64, a Asset, get func(
 	var failed error // the last answer that wasn't a success
 	err := s.send(ctx, func(f *fetch.Client) (int, http.Header, error) {
 		failed = get(f, path)
+		// Only the API's answers are about its limits or the token; an
+		// asset host's refusal is the download's own failure.
 		var se *fetch.StatusError
-		if errors.As(failed, &se) {
+		if errors.As(failed, &se) && se.API {
 			return se.Status, se.Header, nil
 		}
 		if failed != nil {
@@ -362,7 +366,7 @@ func (s *Session) download(ctx context.Context, repoID int64, a Asset, get func(
 		return err
 	}
 	var se *fetch.StatusError
-	if errors.As(failed, &se) && se.Status == http.StatusNotFound {
+	if errors.As(failed, &se) && se.API && se.Status == http.StatusNotFound {
 		return fmt.Errorf("downloading %s: %w", a.Name, ErrAssetGone)
 	}
 	return failed

@@ -2,6 +2,7 @@ package github
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -398,6 +399,34 @@ func TestDownloadLimits(t *testing.T) {
 			t.Errorf("the requests = %+v; want a 401, then the download without the token", reqs)
 		}
 	})
+	// An asset host's refusal is the download's own failure: GitHub's API
+	// answered the redirect, so it's no rate limit, rejected token or
+	// file gone, and the session goes on (review of S3.1's fixes).
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests} {
+		t.Run(fmt.Sprintf("the asset host answers %d", status), func(t *testing.T) {
+			fk := newFake(t)
+			fk.s.FailAssetsNext(1, status)
+			s := fk.session(day1, 0)
+			_, err := s.DownloadSmall(t.Context(), 52733423, a)
+			var se *fetch.StatusError
+			if !errors.As(err, &se) || se.Status != status || errors.Is(err, ErrAssetGone) {
+				t.Fatalf("DownloadSmall() = %v, want the asset host's %d", err, status)
+			}
+			if s.Limited() || s.TokenRejected() {
+				t.Errorf("after the asset host's %d: Limited() = %v, TokenRejected() = %v; want both false", status, s.Limited(), s.TokenRejected())
+			}
+			if n := len(fk.s.Requests()); n != 2 {
+				t.Errorf("%d requests, want 2: the API's redirect and the asset host's answer, no retry", n)
+			}
+			before := len(fk.s.Requests())
+			if _, _, from, err := s.Releases(t.Context(), 52733423, 1); err != nil || from.Problem != nil {
+				t.Errorf("Releases() after the asset host's %d = %v, problem %v; want GitHub's answer", status, err, from.Problem)
+			}
+			if reqs := fk.s.Requests()[before:]; len(reqs) == 0 || reqs[0].Authorization == "" {
+				t.Errorf("Releases() after the asset host's %d sent %+v, want a request with the token", status, reqs)
+			}
+		})
+	}
 	t.Run("a session that only reads", func(t *testing.T) {
 		fk := newFake(t)
 		if _, err := NewSession(nil, fk.cache, day1, 0).DownloadSmall(t.Context(), 52733423, a); err == nil {

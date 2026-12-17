@@ -367,6 +367,19 @@ func TestFaults(t *testing.T) {
 	if a := get(t, s, "/repositories/52733423"); a.status != http.StatusOK {
 		t.Errorf("after the dropped one = %d, want 200", a.status)
 	}
+
+	s.FailAssetsNext(1, http.StatusForbidden)
+	before := len(s.Requests())
+	if a := download(t, s, AssetPath(52733423, 20)); a.status != http.StatusForbidden || a.header.Get("X-RateLimit-Remaining") != "" {
+		t.Errorf("a download the asset server fails = %d, limit headers %v; want 403 without them", a.status, a.header)
+	}
+	reqs := s.Requests()[before:]
+	if len(reqs) != 2 || reqs[0].Server != "api" || reqs[0].Status != http.StatusFound || reqs[1].Server != "assets" {
+		t.Errorf("the requests = %+v, want the API's redirect, then the asset server's failure", reqs)
+	}
+	if a := download(t, s, AssetPath(52733423, 20)); a.status != http.StatusOK {
+		t.Errorf("after the asset server's failure = %d, want 200", a.status)
+	}
 }
 
 func TestDelay(t *testing.T) {

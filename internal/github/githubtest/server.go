@@ -116,13 +116,15 @@ type rateLimit struct {
 }
 
 type faults struct {
-	delay     time.Duration
-	delayFrom int // the first request (counting from 1) delay applies to
-	started   int // requests started so far
-	fail      int // how many more requests fail with failStatus
-	status    int
-	drop      int // how many more requests have their connection dropped
-	stallAt   int // downloads stop after this many bytes; -1: never
+	delay       time.Duration
+	delayFrom   int // the first request (counting from 1) delay applies to
+	started     int // requests started so far
+	fail        int // how many more requests fail with status
+	status      int
+	assetFail   int // how many more asset server requests fail with assetStatus
+	assetStatus int
+	drop        int // how many more requests have their connection dropped
+	stallAt     int // downloads stop after this many bytes; -1: never
 }
 
 // NewServer starts a fake GitHub with no repositories and no rate limit. It
@@ -228,6 +230,15 @@ func (s *Server) FailNext(n, status int) {
 	s.faults.fail, s.faults.status = n, status
 }
 
+// FailAssetsNext makes the next n requests to the asset server answer
+// status, with no rate limit headers, as GitHub's asset hosts do; the API's
+// redirects to it are answered as usual.
+func (s *Server) FailAssetsNext(n, status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.faults.assetFail, s.faults.assetStatus = n, status
+}
+
 // DropNext makes the next n requests have their connection closed without
 // an answer. Go's HTTP client sends a GET again, once, when a connection it
 // reused closes like this, so a test that wants the client to see the error
@@ -291,7 +302,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, server string, an
 		dropConnection(w)
 		return
 	}
-	if status, ok := s.takeFail(); ok {
+	if status, ok := s.takeFail(server); ok {
 		rec.Status = status
 		writeJSON(w, status, message{http.StatusText(status)})
 		return
@@ -667,9 +678,13 @@ func (s *Server) takeDrop() bool {
 	return false
 }
 
-func (s *Server) takeFail() (int, bool) {
+func (s *Server) takeFail(server string) (int, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if server == "assets" && s.faults.assetFail > 0 {
+		s.faults.assetFail--
+		return s.faults.assetStatus, true
+	}
 	if s.faults.fail > 0 {
 		s.faults.fail--
 		return s.faults.status, true
