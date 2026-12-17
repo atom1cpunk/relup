@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/atom1cpunk/relup/internal/github/githubtest"
 )
 
@@ -568,5 +570,19 @@ func TestFreeBytes(t *testing.T) {
 		if got := freeBytes(tt.st); got != tt.want {
 			t.Errorf("freeBytes(%d blocks, bsize %d, frsize %d) = %d, want %d", tt.st.Bavail, tt.st.Bsize, tt.st.Frsize, got, tt.want)
 		}
+	}
+}
+
+// TestGitHubHosts pins 15.9's table: release files start at the API and
+// may be redirected only to the two asset hosts, never to github.com
+// (review of S3.1's fixes).
+func TestGitHubHosts(t *testing.T) {
+	want := Hosts{
+		API:       "api.github.com",
+		Downloads: []string{"release-assets.githubusercontent.com", "objects.githubusercontent.com"},
+		KeyServer: "keys.openpgp.org",
+	}
+	if diff := cmp.Diff(want, GitHub()); diff != "" {
+		t.Errorf("GitHub() differs (-want +got):\n%s", diff)
 	}
 }

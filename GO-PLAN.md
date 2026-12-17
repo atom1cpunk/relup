@@ -707,6 +707,7 @@ Every xhigh review, one row each, added as its report arrives (`/fresh-review` d
 | S2.7 | 3 (fixes) | fresh | 12 | 3 | `7912767` |
 | S3.1 | 1 | in session | 1 | 1 | `beab022` |
 | S3.1 | 2 | fresh | 6 | 1 | `e575f7b` |
+| S3.1 | 3 (fixes) | fresh | 2 | 1 | `ad8503f`, and the commit adding this row |
 | S3.2 | 1 | in session | 7 | – | `c45c224` |
 | S3.3 | 1 | in session | 12 | 5 | `5fffa7c` |
 | S3.4 | 1 | fresh | 11 | 6 | `a8c57ee` |
