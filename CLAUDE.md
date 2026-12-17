@@ -40,6 +40,7 @@ relup installs the newest versions of programs straight from their GitHub releas
   - Anything that can wait (network, package tools, downloads) takes a `context.Context` first, so Ctrl-C stops it cleanly; never stored in a struct.
   - No package-level mutable state; dependencies are passed explicitly.
   - Errors: `%w` only when callers need to inspect the cause, `%v` otherwise; `%w` at the end.
+  - Comments (the user's rule, 2026-12-17): only what is true and why: what the code does, and the reason it can't show (a go-crypto behaviour, a decision in `GO-PLAN.md`). No reasoning that argues the code is right or safe, and no history: which review, finding or round prompted a change belongs in the commit message and `GO-PLAN.md`, never in a comment.
   - Tests: plain `testing`, table-driven, `go-cmp` for comparisons (tests only); no assertion libraries; failures read `Func(input) = got, want want`. Fuzz every parser of outside data (`go test -fuzz`).
   - `os.Root` for all file work confined to one folder (unpacking).
   - Output, errors, colour, prompts and scripting follow https://clig.dev; honour `NO_COLOR` (https://no-color.org); colour is never the only signal.
