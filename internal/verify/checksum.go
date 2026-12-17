@@ -30,9 +30,7 @@ type Hashes struct {
 // HashFile reads the file at path once and returns its hashes. It stops
 // when ctx is done (verifying is waiting: Ctrl-C stops it at once, 9a.3).
 // The file is a download in the run's own temp folder (0700), which is
-// then installed without being downloaded again (6a.4); only a program
-// running as the user could swap it in between, which the threat model
-// leaves out (GO-PLAN.md §1).
+// then installed without being downloaded again (6a.4).
 func HashFile(ctx context.Context, path string) (Hashes, error) {
 	f, err := os.Open(path) //nolint:gosec // G304: a download in relup's own temp folder
 	if err != nil {
@@ -129,8 +127,7 @@ const clearsignedMarker = "-----BEGIN PGP SIGNED MESSAGE-----"
 
 // markerLine reports whether line starts a clearsigned message: the
 // marker alone on its line, with spaces or a byte order mark around it.
-// ParseChecksums, CheckDetached and CheckClearsigned all go by it, so a
-// list is never read as plain where its signed text would be checked.
+// ParseChecksums, CheckDetached and CheckClearsigned all go by it.
 func markerLine(line string) bool {
 	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "\uFEFF")) == clearsignedMarker
 }
@@ -160,11 +157,11 @@ type Entry struct {
 // between hash and name; the BSD form ("SHA256 (<name>) = <hex>") and
 // OpenSSL's ("SHA256(<name>)= <hex>", "SHA2-256(<name>)= <hex>"); or a
 // hash alone. A name of "-" (standard input: "sha256sum < app > app.sha256")
-// is read as a hash alone. The hash's length gives
-// its size: 64 hex digits for SHA-256, 128 for SHA-512; any other (MD5,
-// SHA-1) is skipped, and so is every line that isn't a checksum. A list
-// with a clearsigned message anywhere in it fails with ErrClearsigned:
-// nothing around the signed text may count.
+// is read as a hash alone. The hash's length gives its size: 64 hex
+// digits for SHA-256, 128 for SHA-512; any other (MD5, SHA-1) is skipped,
+// and so is every line that isn't a checksum. A list with a clearsigned
+// message anywhere in it fails with ErrClearsigned: nothing around the
+// signed text may count.
 func ParseChecksums(data []byte) ([]Entry, error) {
 	text := strings.TrimPrefix(string(data), "\uFEFF")
 	var entries []Entry
@@ -435,8 +432,8 @@ type List struct {
 // when it names file.
 //
 // Passed when at least one line counts and all that count match; Failed
-// when any doesn't (a file listed twice with different hashes fails, since
-// one of them can't match); Absent when no list names the file.
+// when any doesn't (a file listed twice with different hashes fails);
+// Absent when no list names the file.
 func CheckLists(lists []List, file string, h Hashes, digests map[string]string) Check {
 	var matched, failed, notes []string
 	for _, l := range lists {
@@ -558,10 +555,10 @@ var (
 // ChecksumLists returns the names among a release's files that may be
 // checksum lists for file, to download and check: file's own list
 // ("<file>.sha256", "<file>.DIGEST" …) and every release-wide list. Left
-// out: signatures (SignatureFiles), lists of hashes
-// relup doesn't use (listKind), and another file's own list, which is one
-// named "<x>.sha256" (or another per-file ending) when the release has a
-// file called exactly "<x>". Lists that turn out not to name file are left
+// out: signatures (SignatureFiles), lists of hashes relup doesn't use
+// (listKind), and another file's own list, which is one named
+// "<x>.sha256" (or another per-file ending) when the release has a file
+// called exactly "<x>". Lists that turn out not to name file are left
 // out by CheckLists. A list's kind is read as listKind reads it.
 func ChecksumLists(names []string, file string) []string {
 	var lists []string

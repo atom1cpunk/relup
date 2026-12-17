@@ -31,8 +31,8 @@ type Hosts struct {
 
 // GitHub returns the real hosts. The asset hosts are
 // release-assets.githubusercontent.com, where GitHub redirects today, and
-// its previous one in case it moves back. github.com isn't one: release files
-// are downloaded by their ID through the API (15.9), never by name.
+// its previous one in case it moves back. github.com isn't one: release
+// files are downloaded by their ID through the API (15.9), never by name.
 func GitHub() Hosts {
 	return Hosts{
 		API:       "api.github.com",
@@ -126,8 +126,8 @@ func (c *Client) WithoutToken() *Client {
 // requests, to every request (redirects included) that goes to exactly
 // https://<API host>, and removes any Authorization header from every other:
 // Go's client would otherwise copy it onto redirects (15.9). It is given
-// the token only for API calls, so no other kind of request (a key link
-// redirected to the API host) ever carries it. It also removes the Referer
+// the token only for API calls, never for another kind of request (a key
+// link redirected to the API host). It also removes the Referer
 // Go's client sets on redirects: the previous link, query and all.
 type tokenTransport struct {
 	base    http.RoundTripper

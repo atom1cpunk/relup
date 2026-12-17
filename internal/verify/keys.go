@@ -513,9 +513,7 @@ func validOwners(key *openpgp.Entity, now time.Time) []string {
 // Duplicates are found by what the signature covers (signedPart): its
 // kind, algorithms and signed area, for that user ID or subkey. Anyone
 // can change the rest (the unsigned area, a v4 signature's hash tag, how
-// its numbers are written) and keep it valid, so copies that differ only
-// there are one signature; two real signatures over the same signed area
-// say the same thing.
+// its numbers are written) and keep it valid.
 //
 // Size limits: anyone can pad what the key signed, and whoever holds the
 // key can sign more. A signature with an unsigned area over maxUnsigned,
@@ -874,10 +872,8 @@ func LoadTrusted(fingerprint string, data []byte) (*openpgp.Entity, error) {
 type Refreshed struct {
 	// Changed: something new was merged into the key.
 	Changed bool
-	// Refreshed: the key's own source gave it (keys.openpgp.org or the
-	// user's link; the release's key files only for a key that came from
-	// one, since they prove nothing); false means "key not refreshed" in
-	// the summary.
+	// Refreshed: the source the key first came from (key_from) gave it;
+	// false means "key not refreshed" in the summary.
 	Refreshed bool
 	// Notes say, for the verification details, what each source gave,
 	// what was rejected and why a source failed.

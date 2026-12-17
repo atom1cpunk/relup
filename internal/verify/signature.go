@@ -275,9 +275,9 @@ func readSignatures(blocks [][]byte, lost int) (raw []byte, unusable []Signature
 }
 
 // unarmor returns a signature file's blocks of binary packets: the file
-// itself, or the body of each of its armored signature blocks, whatever text comes
-// between them, and a byte order mark at the start of any line (files
-// joined together). lost counts the blocks armor.Decode passed over
+// itself, or the body of each of its armored signature blocks, whatever
+// text comes between them, and a byte order mark at the start of any line
+// (files joined together). lost counts the blocks armor.Decode passed over
 // without a word (text in front of the BEGIN line, no blank line after
 // the headers): each is a signature that can't be read, never one that
 // silently isn't there.
