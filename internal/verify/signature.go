@@ -3,6 +3,7 @@ package verify
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto"
 	"errors"
@@ -79,8 +80,8 @@ type Signature struct {
 var ErrNotOpenPGP = errors.New("not an OpenPGP signature")
 
 // ErrTooManySignatures reports a signature file with more signatures than
-// any project publishes: each one naming a key given would mean reading
-// the whole program file again. It counts as none.
+// any project publishes: go-crypto reads the program file once, but hashes
+// it once for each signature. It counts as none.
 var ErrTooManySignatures = errors.New("too many signatures in one file")
 
 // maxSignatures is the most signatures one file may hold.
@@ -90,9 +91,9 @@ const maxSignatures = 16
 // (binary, or armored in one block or several), over signed, against keys
 // (6b.8). Each signature gets its own result: one good signature never
 // hides a bad one, since go-crypto reports no error overall when any one
-// is good (phase 0b). A signature go-crypto can't read (an unsupported
-// hash or algorithm) is unusable, with its reason. now is this computer's
-// clock. It stops when ctx is done.
+// is good (phase 0b), and one that can't be read never hides the others
+// (readSignatures). now is this computer's clock. It stops when ctx is
+// done.
 //
 // A file holding a clearsigned message ("X.asc" beside a plain "X", both
 // the same list) fails with ErrClearsigned: it's checked with
@@ -102,19 +103,13 @@ func CheckDetached(ctx context.Context, keys openpgp.EntityList, signed io.Reade
 	if hasClearsignedMarker(sig) {
 		return nil, ErrClearsigned
 	}
-	raw, lost, err := unarmor(sig)
+	blocks, lost, err := unarmor(sig)
 	if err != nil {
 		return nil, err
 	}
-	unsupported, err := countSignatures(raw)
+	raw, unsupported, err := readSignatures(blocks, lost)
 	if err != nil {
 		return nil, err
-	}
-	for range lost {
-		unsupported = append(unsupported, Signature{Result: SigUnusable, Reason: "in an armored block relup can't read"})
-	}
-	if len(unsupported) > maxSignatures {
-		return nil, ErrTooManySignatures
 	}
 	if len(raw) == 0 {
 		if len(unsupported) == 0 {
@@ -152,55 +147,85 @@ func CheckDetached(ctx context.Context, keys openpgp.EntityList, signed io.Reade
 	return sigs, nil
 }
 
-// countSignatures reads raw's packets before anything is checked: more
-// than maxSignatures signatures refuse the file, and signatures go-crypto
-// can't read come back as unusable, with the reason (go-crypto skips them
-// without a word).
-func countSignatures(raw []byte) ([]Signature, error) {
-	r := packet.NewReader(bytes.NewReader(raw))
-	n := 0
-	var unsupported []Signature
-	for {
-		p, err := r.NextWithUnsupported()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrNotOpenPGP, err)
-		}
-		switch p := p.(type) {
-		case *packet.Signature:
-			n++
-		case *packet.UnsupportedPacket:
-			if _, ok := p.IncompletePacket.(*packet.Signature); ok {
+// readSignatures reads the signature packets of each block before anything
+// is checked. It returns those go-crypto can check, joined, and the rest
+// as unusable, with the reason: one go-crypto can't read (an unsupported
+// hash or algorithm, which it skips without a word; a broken packet) or
+// one that names no key at all, either of which would make go-crypto
+// refuse the whole file. A broken packet ends its block, since what
+// follows can't be trusted to start a packet; lost blocks (unarmor) are
+// unusable too. More than maxSignatures refuse the file; a file in which
+// no signature can be found at all isn't OpenPGP.
+func readSignatures(blocks [][]byte, lost int) (raw []byte, unusable []Signature, err error) {
+	n := 0            // signatures, usable or not
+	found := lost > 0 // any sign that the file is OpenPGP
+	use := func(reason string) {
+		n++
+		unusable = append(unusable, Signature{Result: SigUnusable, Reason: reason})
+	}
+	for range lost {
+		use("in an armored block relup can't read")
+	}
+	var first error
+	for _, b := range blocks {
+		br := bytes.NewReader(b)
+		r := packet.NewReader(br)
+		for n <= maxSignatures {
+			start := len(b) - br.Len()
+			p, err := r.NextWithUnsupported()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				first = cmp.Or(first, err)
+				use("a signature relup can't read: " + err.Error())
+				break
+			}
+			switch p := p.(type) {
+			case *packet.Signature:
+				found = true
+				if p.IssuerKeyId == nil {
+					use("a signature that names no key")
+					continue
+				}
 				n++
-				unsupported = append(unsupported, Signature{Result: SigUnusable, Reason: "a signature relup can't check: " + p.Error.Error()})
+				raw = append(raw, b[start:len(b)-br.Len()]...)
+			case *packet.UnsupportedPacket:
+				if _, ok := p.IncompletePacket.(*packet.Signature); ok {
+					found = true
+					use("a signature relup can't check: " + p.Error.Error())
+				}
 			}
 		}
-		if n > maxSignatures {
-			return nil, ErrTooManySignatures
-		}
 	}
-	return unsupported, nil
+	switch {
+	case !found && first != nil:
+		return nil, nil, fmt.Errorf("%w: %v", ErrNotOpenPGP, first)
+	case !found:
+		return nil, nil, ErrNotOpenPGP
+	case n > maxSignatures:
+		return nil, nil, ErrTooManySignatures
+	}
+	return raw, unusable, nil
 }
 
 const armoredSignature = "-----BEGIN PGP SIGNATURE-----"
 
-// unarmor returns a signature file's binary packets: the file itself, or
-// the bodies of all its armored signature blocks, whatever text comes
+// unarmor returns a signature file's blocks of binary packets: the file
+// itself, or the body of each of its armored signature blocks, whatever text comes
 // between them, and a byte order mark at the start of any line (files
 // joined together). lost counts the blocks armor.Decode passed over
 // without a word (text in front of the BEGIN line, no blank line after
 // the headers): each is a signature that can't be read, never one that
 // silently isn't there.
-func unarmor(sig []byte) (raw []byte, lost int, err error) {
+func unarmor(sig []byte) (blocks [][]byte, lost int, err error) {
 	if !bytes.Contains(sig, []byte(armoredSignature)) {
-		return sig, 0, nil
+		return [][]byte{sig}, 0, nil
 	}
 	text := joinedArmor(sig)
 	// One buffered reader for every block: armor.Decode reads ahead.
 	r := bufio.NewReader(bytes.NewReader(text))
-	blocks := 0
+	found := 0
 	for {
 		block, err := armor.Decode(r)
 		if errors.Is(err, io.EOF) {
@@ -212,18 +237,18 @@ func unarmor(sig []byte) (raw []byte, lost int, err error) {
 		if block.Type != "PGP SIGNATURE" {
 			continue
 		}
-		blocks++
+		found++
 		body, err := io.ReadAll(block.Body)
 		if err != nil {
 			return nil, 0, ErrNotOpenPGP
 		}
-		raw = append(raw, body...)
+		blocks = append(blocks, body)
 	}
-	lost = max(0, bytes.Count(text, []byte(armoredSignature))-blocks)
-	if len(raw) == 0 && lost == 0 {
+	lost = max(0, bytes.Count(text, []byte(armoredSignature))-found)
+	if len(blocks) == 0 && lost == 0 {
 		return nil, 0, ErrNotOpenPGP
 	}
-	return raw, lost, nil
+	return blocks, lost, nil
 }
 
 // joinedArmor prepares data, armored files maybe joined together, for
@@ -245,18 +270,7 @@ func signature(c *openpgp.SignatureCandidate, now time.Time) Signature {
 			s.Issuer = p.IssuerFingerprint
 		}
 	}
-	// go-crypto picks the key by the issuer's key ID, which a v4
-	// signature can carry unsigned: the key counts only if the signature
-	// names one at all, and, when it also names a fingerprint, only if
-	// that fingerprint is the picked key's (go-crypto takes key ID 0 for
-	// any key).
 	e := c.SignedByEntity
-	if s.KeyID == 0 && len(s.Issuer) == 0 {
-		e = nil
-	}
-	if e != nil && len(s.Issuer) > 0 && keyOf(e, s.Issuer, 0) == nil {
-		e = nil
-	}
 	err := c.SignatureError
 	if e == nil || errors.Is(err, pgperrors.ErrUnknownIssuer) {
 		s.Result, s.Reason = SigNoKey, "made by a key relup doesn't have"
@@ -264,6 +278,16 @@ func signature(c *openpgp.SignatureCandidate, now time.Time) Signature {
 	}
 	if reason := weak(err, s.Hash); reason != "" {
 		s.Result, s.Reason = SigUnusable, reason
+		return s
+	}
+	// go-crypto picks the key by the issuer's key ID, which a v4
+	// signature can carry unsigned. A failed check by the picked key is
+	// bad by it, whatever the issuer fields say (6b.5; relup only adds
+	// rejections, 6b.8). A good one counts for it only if the signature
+	// names a key at all (go-crypto takes key ID 0 for any key) and, when
+	// it names a fingerprint, that one is the picked key's.
+	if err == nil && (s.KeyID == 0 && len(s.Issuer) == 0 || len(s.Issuer) > 0 && keyOf(e, s.Issuer, 0) == nil) {
+		s.Result, s.Reason = SigNoKey, "it names no key, or another key than the one it was checked with"
 		return s
 	}
 	s.Primary = e.PrimaryKey.Fingerprint
@@ -469,9 +493,8 @@ func SignatureFiles(names []string, file string) []SignatureFile {
 
 // cutSigEnding returns name without its signature ending, in any case.
 func cutSigEnding(name string) (string, bool) {
-	lower := strings.ToLower(name)
 	for _, e := range sigEndings {
-		if strings.HasSuffix(lower, e) && len(name) > len(e) {
+		if len(name) > len(e) && strings.EqualFold(name[len(name)-len(e):], e) {
 			return name[:len(name)-len(e)], true
 		}
 	}

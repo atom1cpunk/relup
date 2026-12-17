@@ -476,8 +476,13 @@ func TestSignatureIssuer(t *testing.T) {
 		{"good", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: sub.Fingerprint, SignedByEntity: key}, SigGood, true},
 		{"bad", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: sub.Fingerprint, SignedByEntity: key, SignatureError: failed}, SigBad, true},
 		{"bad, key ID only", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, SignedByEntity: key, SignatureError: failed}, SigBad, true},
-		{"key ID 0, no fingerprint", openpgp.SignatureCandidate{SignedByEntity: key, SignatureError: failed}, SigNoKey, false},
-		{"the key's ID, another fingerprint", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: otherFpr, SignedByEntity: key, SignatureError: failed}, SigNoKey, false},
+		// A failed check by the picked key is bad by it, whatever the
+		// unsigned issuer fields say (round 2 of the review: 6b.5, 6b.8);
+		// a good one counts for it only if they name it.
+		{"bad, key ID 0, no fingerprint", openpgp.SignatureCandidate{SignedByEntity: key, SignatureError: failed}, SigBad, true},
+		{"bad, the key's ID, another fingerprint", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: otherFpr, SignedByEntity: key, SignatureError: failed}, SigBad, true},
+		{"good, key ID 0, no fingerprint", openpgp.SignatureCandidate{SignedByEntity: key}, SigNoKey, false},
+		{"good, the key's ID, another fingerprint", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, IssuerFingerprint: otherFpr, SignedByEntity: key}, SigNoKey, false},
 		{"no key picked", openpgp.SignatureCandidate{IssuerKeyId: sub.KeyId, SignatureError: failed}, SigNoKey, false},
 	}
 	for _, tt := range tests {
@@ -702,6 +707,89 @@ func TestCheckDetachedJoined(t *testing.T) {
 		}
 		if err != nil || !slices.Equal(got, tt.want) {
 			t.Errorf("CheckDetached(%s) = %v, %v; want %v", tt.name, got, err, tt.want)
+		}
+	}
+}
+
+// TestCheckDetachedBroken checks that a signature go-crypto would refuse
+// the whole file for (one naming no key; a broken packet) is unusable on
+// its own, and the others in the file still count (round 2 of the
+// review).
+func TestCheckDetachedBroken(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	other := verifytest.NewKey(t, "Other", false, t0)
+	data := []byte("app")
+	good := verifytest.Sign(t, key, data, verifytest.SignOptions{At: t0})
+
+	// Another signer's signature with neither issuer subpacket: their
+	// types renamed to an unknown one (101), in both areas.
+	noIssuer := verifytest.SignRaw(t, verifytest.SigningSubkey(t, other).PrivateKey, data, verifytest.RawOptions{At: t0})
+	body := noIssuer[2:] // a one-byte length: version, type, algorithm, hash, hashed length
+	rename := func(area []byte) {
+		for i := 0; i < len(area); i += 1 + int(area[i]) {
+			if typ := area[i+1] & 0x7f; typ == 16 || typ == 33 {
+				area[i+1] = 101
+			}
+		}
+	}
+	hashed := int(body[4])<<8 | int(body[5])
+	rename(body[6 : 6+hashed])
+	unhashed := int(body[6+hashed])<<8 | int(body[7+hashed])
+	rename(body[8+hashed : 8+hashed+unhashed])
+
+	// A signature packet cut short: its length says more than there is.
+	broken := bytes.Clone(good[:len(good)-8])
+
+	armored := func(raw []byte) []byte {
+		var buf bytes.Buffer
+		w, err := armor.Encode(&buf, "PGP SIGNATURE", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write(raw)
+		_ = w.Close()
+		return buf.Bytes()
+	}
+	tests := []struct {
+		name string
+		sig  []byte
+		want []SigResult
+	}{
+		{"good, then one naming no key", append(bytes.Clone(good), noIssuer...), []SigResult{SigGood, SigUnusable}},
+		{"one naming no key, then good", append(bytes.Clone(noIssuer), good...), []SigResult{SigGood, SigUnusable}},
+		{"good, then a broken block", append(append(armored(good), '\n'), armored(broken)...), []SigResult{SigGood, SigUnusable}},
+		{"a broken block, then good", append(append(armored(broken), '\n'), armored(good)...), []SigResult{SigGood, SigUnusable}},
+	}
+	for _, tt := range tests {
+		sigs, err := CheckDetached(t.Context(), openpgp.EntityList{key}, bytes.NewReader(data), tt.sig, now)
+		var got []SigResult
+		for _, s := range sigs {
+			got = append(got, s.Result)
+		}
+		if err != nil || !slices.Equal(got, tt.want) {
+			t.Errorf("CheckDetached(%s) = %v, %v; want %v", tt.name, got, err, tt.want)
+		}
+	}
+	if _, err := CheckDetached(t.Context(), openpgp.EntityList{key}, bytes.NewReader(data), broken, now); !errors.Is(err, ErrNotOpenPGP) {
+		t.Errorf("CheckDetached(only a broken packet) = %v, want ErrNotOpenPGP", err)
+	}
+}
+
+func TestCutSigEnding(t *testing.T) {
+	tests := []struct {
+		name, stem string
+		ok         bool
+	}{
+		{"SHA256SUMS.asc", "SHA256SUMS", true},
+		{"app.SIG", "app", true},
+		{".gpg", ".gpg", false},
+		{"app.s\u0130g", "app.s\u0130g", false}, // lower-cased, İ is "i̇": not ".sig"
+		{"\u0130.asc", "\u0130", true},
+	}
+	for _, tt := range tests {
+		if stem, ok := cutSigEnding(tt.name); stem != tt.stem || ok != tt.ok {
+			t.Errorf("cutSigEnding(%q) = %q, %v; want %q, %v", tt.name, stem, ok, tt.stem, tt.ok)
 		}
 	}
 }
