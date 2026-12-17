@@ -23,7 +23,7 @@ One `Agent` call, `subagent_type: general-purpose`, in the background, no `model
 
 > You are reviewing code in the git repository at `<absolute path of the checkout>` (the Go rewrite of relup, on branch `go`). Read `CLAUDE.md` first, then run `/code-review xhigh <range>`. Change nothing: no edits, no commits, no branches, no `git stash` or `checkout`; put any scratch files in your scratchpad, never in the repository.
 >
-> The code is stage `<stage>`. Check it against `GO-PLAN.md`: `<the §9 entry and the §1 rule numbers>`. Report where the code breaks a rule there, and where the plan leaves a gap the code falls into.
+> The code is stage `<stage>`. Check it against `GO-PLAN.md`: `<the §9 entry and the §1 rule numbers>`. Report bugs (where the code breaks a rule there or fails on some input) and, apart from them, gaps (a case the plan doesn't decide, a step no stage owns, a doc comment or plan text that says something the code doesn't do).
 >
 > `<For a redo:>` An earlier review of this range found and fixed: `<the list>`. Say for each of your findings whether it still applies on `go` today, and whether it's one of those again.
 >
@@ -31,14 +31,14 @@ One `Agent` call, `subagent_type: general-purpose`, in the background, no `model
 >
 > `<For a whole phase:>` Review how the stages fit together, not bugs inside one stage: gaps, a path that skips a check, stages that disagree. The stages and their plan sections: `<list>`.
 >
-> Severity: **important** means a bad file could be installed or a check skipped, or a real run fails, loses data or breaks the system, with ordinary input or input an attacker could control; anything else is smaller. **Every finding needs a failing test**: the file, the line, and the exact input that makes it fail, as a Go test in your scratchpad, run against the repository with `go test -overlay` and failing there. A finding you can't show failing is an opinion, not a bug: drop it, and don't report it.
+> Severity: **important** means a bad file could be installed or a check skipped, or a real run fails, loses data or breaks the system, with ordinary input or input an attacker could control; anything else is smaller. **Every bug needs a failing test**: the file, the line, and the exact input that makes it fail, as a Go test in your scratchpad, run against the repository with `go test -overlay` and failing there. A bug you can't show failing is an opinion: drop it, and don't report it. Gaps aren't bugs and need no test: for each, give the plan section or doc comment and the code it concerns, and what's left undecided or untrue.
 >
-> Your final message is the report and nothing else is passed on, so put every finding in it in full: file and line, the exact input, what goes wrong and the concrete scenario, severity, and the failing test: its full code, its path in your scratchpad, the command that runs it, and the failure it prints. Leave none out and don't summarise.
+> Your final message is the report and nothing else is passed on, so put every finding in it in full, bugs and gaps in separate sections. For a bug: file and line, the exact input, what goes wrong and the concrete scenario, severity, and the failing test: its full code, its path in your scratchpad, the command that runs it, and the failure it prints. For a gap: the plan section or doc comment, the code it concerns, and what's undecided or untrue. Leave none out and don't summarise.
 
 ## 3. When the report arrives
 
-- Run each finding's test with the command given, and drop any finding whose test is missing or doesn't fail; tell the user which were dropped and why. CLAUDE.md "Checks": a finding without a failing test is an opinion.
-- Pass the user every remaining finding in full, grouped important first. Don't shorten it: the helper's report reaches only this session.
+- Run each bug's test with the command given, and drop any bug whose test is missing or doesn't fail; tell the user which were dropped and why. CLAUDE.md "Checks": a bug without a failing test is an opinion. Gaps need no test.
+- Pass the user every remaining bug in full, grouped important first, then the gaps, each to be decided with the user. Don't shorten it: the helper's report reaches only this session.
 - Save the report in the scratchpad, and give the user its full path.
 - Add the row to `GO-PLAN.md` §9 "Reviews" (stage, round, reviewer `fresh`, findings, important, and the fix commit once there is one); update "Still to run".
 - Then follow CLAUDE.md "Checks" for the rounds: important findings in one commit, looked for elsewhere first, design changes decided with the user; smaller ones in a commit of their own; each fix with a test that fails without it.
