@@ -918,3 +918,20 @@ func TestCheckDetachedOwnKeyCopy(t *testing.T) {
 		t.Errorf("CheckDetached(early, then late) = %+v, %v; want good, then %v", both, err, alone[0].Result)
 	}
 }
+
+// TestSignatureAfterEmptyMarker checks a signature file with a marker
+// packet with no body between two signatures: go-crypto's reader ends
+// there, and the bad signature after it still counts.
+func TestSignatureAfterEmptyMarker(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	priv := verifytest.SigningSubkey(t, key).PrivateKey
+	data := []byte("app 1.0")
+	good := verifytest.SignRaw(t, priv, data, verifytest.RawOptions{At: t0.Add(time.Hour)})
+	bad := verifytest.SignRaw(t, priv, []byte("something else"), verifytest.RawOptions{At: t0.Add(time.Hour)})
+	file := slices.Concat(good, []byte{0xca, 0x00}, bad)
+	sigs, err := CheckDetached(t.Context(), openpgp.EntityList{key}, bytes.NewReader(data), file, t0.Add(2*time.Hour))
+	if err != nil || len(sigs) != 2 || !slices.ContainsFunc(sigs, func(s Signature) bool { return s.Result == SigBad }) {
+		t.Errorf("CheckDetached(a good signature, an empty marker packet, a bad signature) = %+v, %v; want both, one bad", sigs, err)
+	}
+}

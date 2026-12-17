@@ -31,10 +31,10 @@ var ErrNoKey = errors.New("no key found")
 // silently when other keys share its block, so relup counts the primary
 // keys itself, and armor.Decode passes over a block with text in front of
 // its BEGIN line, so relup counts the blocks too (joinedArmor). A file
-// with no key fails with ErrNoKey. The first copy of each key gets the
-// revocations of it the file holds apart from it (matchRevocations); the
-// other copies reach the trusted key through KeyThatSigned, which merges
-// every copy.
+// with no key fails with ErrNoKey. Every copy of each key gets the
+// revocations of it, or of its subkeys, that the file holds apart from it
+// (fileRevocations, matchRevocations), so whichever copy go-crypto picks
+// to check a signature has them.
 func ReadKeys(data []byte) (keys openpgp.EntityList, skipped []string, err error) {
 	blocks, skipped := keyBlocks(data)
 	for _, b := range blocks {
@@ -45,23 +45,43 @@ func ReadKeys(data []byte) (keys openpgp.EntityList, skipped []string, err error
 	if len(keys) == 0 {
 		return nil, skipped, noKey(skipped)
 	}
-	if cands := fileRevocations(data); len(cands) > 0 {
-		var order []string
-		groups := map[string][]*openpgp.Entity{}
-		for _, k := range keys {
-			f := string(k.PrimaryKey.Fingerprint)
-			if groups[f] == nil {
-				order = append(order, f)
-			}
-			groups[f] = append(groups[f], k)
+	cands, more := fileRevocations(data)
+	if more {
+		skipped = append(skipped, leftOut())
+	}
+	if len(cands) == 0 {
+		return keys, skipped, nil
+	}
+	var order []string
+	groups := map[string][]*openpgp.Entity{}
+	for _, k := range keys {
+		f := string(k.PrimaryKey.Fingerprint)
+		if groups[f] == nil {
+			order = append(order, f)
 		}
-		for _, f := range order {
-			group := groups[f]
-			fresh := matchRevocations(group[0].PrimaryKey, func() []openpgp.Subkey { return boundSubkeys(group) }, cands)
+		groups[f] = append(groups[f], k)
+	}
+	budget, all := maxRevocationChecks, true
+	for _, f := range order {
+		group := groups[f]
+		var subs []*packet.PublicKey
+		have := map[string]bool{}
+		for _, k := range group {
+			for _, sk := range k.Subkeys {
+				if !have[string(sk.PublicKey.Fingerprint)] {
+					have[string(sk.PublicKey.Fingerprint)] = true
+					subs = append(subs, sk.PublicKey)
+				}
+			}
+		}
+		m, complete := matchRevocations(group[0].PrimaryKey, subs, cands, &budget)
+		all = all && complete
+		for _, k := range group {
+			fresh := m.of(k)
 			if fresh == nil {
 				continue
 			}
-			_, rejected, err := Merge(group[0], fresh)
+			_, rejected, err := Merge(k, fresh)
 			if err != nil {
 				return nil, skipped, err
 			}
@@ -69,6 +89,9 @@ func ReadKeys(data []byte) (keys openpgp.EntityList, skipped []string, err error
 				skipped = append(skipped, "a revocation relup can't keep: "+r)
 			}
 		}
+	}
+	if !all {
+		skipped = append(skipped, tooMany())
 	}
 	return keys, skipped, nil
 }
@@ -156,8 +179,12 @@ func countPrimaryKeys(data []byte) int {
 
 // eachPacket calls fn with each packet of a block that go-crypto can read
 // (an UnsupportedPacket for one it knows but can't use). Like go-crypto's
-// own readers it goes on past a packet whose body it can't parse; after a
-// header it can't read, the rest of the block is no packet.
+// own readers it goes on past a packet whose body it can't parse. It stops
+// at the end of the block, or when the reader is left where no packet can
+// start: no further on, or at a byte without its top bit set, which every
+// packet header has. go-crypto's reader ends with io.EOF at a packet whose
+// body is empty and must not be (a marker packet with no body); eachPacket
+// goes on after it, with a new reader.
 func eachPacket(b []byte, fn func(packet.Packet)) {
 	br := bytes.NewReader(b)
 	r := packet.NewReader(br)
@@ -165,7 +192,11 @@ func eachPacket(b []byte, fn func(packet.Packet)) {
 		start := len(b) - br.Len()
 		p, err := r.NextWithUnsupported()
 		if errors.Is(err, io.EOF) {
-			return
+			if br.Len() == 0 || len(b)-br.Len() == start {
+				return
+			}
+			r = packet.NewReader(br)
+			continue
 		}
 		if err != nil {
 			// The next packet starts where the reader is; every header
@@ -310,14 +341,19 @@ func KeyThatSigned(keys openpgp.EntityList, sigs []Signature) (key *openpgp.Enti
 		}
 		if key != nil {
 			// What Merge refused may leave a key go-crypto won't read
-			// (a v4 key with no user ID), or one without the subkey that
-			// signed (a binding refused): never one relup can't load or
-			// that doesn't make the signature it was trusted from.
+			// (a v4 key with no user ID), one without the subkey that
+			// signed (a binding refused), or one whose signing key it
+			// keeps wasn't valid at the signature's date (an extension
+			// refused); such a key isn't returned.
 			if _, err := freshCopy(key); err != nil {
 				return nil, notes, fmt.Errorf("the key that signed can't be kept: %v", err)
 			}
-			if keyOf(key, s.Issuer, s.KeyID) == nil {
+			signer := keyOf(key, s.Issuer, s.KeyID)
+			if signer == nil {
 				return nil, notes, errors.New("the key that signed can't be kept: its signing key was refused")
+			}
+			if err := ValidAt(key, signer.Fingerprint, s.Created); err != nil {
+				return nil, notes, fmt.Errorf("the key that signed can't be kept: with what relup keeps of it, it wasn't valid at the signature's date: %v", err)
 			}
 			return key, notes, nil
 		}
@@ -914,19 +950,29 @@ func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources 
 			note("%s: rejected %s", src, x)
 		}
 	}
-	var cands []*packet.Signature
+	var cands []loneRevocation
 	seen := map[string]bool{}
 	revocations := func() {
-		if fresh := matchRevocations(key.PrimaryKey, func() []openpgp.Subkey { return key.Subkeys }, cands); fresh != nil {
+		subs := make([]*packet.PublicKey, 0, len(key.Subkeys))
+		for _, sk := range key.Subkeys {
+			subs = append(subs, sk.PublicKey)
+		}
+		budget := maxRevocationChecks
+		m, complete := matchRevocations(key.PrimaryKey, subs, cands, &budget)
+		if !complete {
+			note("%s", tooMany())
+		}
+		if fresh := m.of(key); fresh != nil {
 			merge("revocations published apart from the key", fresh)
 		}
 	}
 	// read merges what one source's file has; failed prefixes the note
 	// when it has no key.
 	read := func(src KeySource, data []byte, failed string) {
-		for _, c := range fileRevocations(data) {
-			if p, err := sigPacket(c); err == nil && !seen[string(p)] {
-				seen[string(p)] = true
+		lone, _ := fileRevocations(data) // ReadKeys notes the rest left out
+		for _, c := range lone {
+			if !seen[c.raw] {
+				seen[c.raw] = true
 				cands = append(cands, c)
 			}
 		}
@@ -974,87 +1020,154 @@ func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources 
 	return r, nil
 }
 
+// The limits on revocations published apart from a key (fileRevocations,
+// matchRevocations): a real key file holds a handful, and a subkey
+// revocation doesn't say which subkey it revokes, so each is checked
+// against every subkey until one matches.
+const (
+	maxLoneRevocations  = 64   // read from one file
+	maxRevocationChecks = 1024 // signature checks in one matchRevocations
+)
+
+// leftOut and tooMany are the notes when a limit is reached.
+func leftOut() string {
+	return fmt.Sprintf("more than %d revocations published apart from a key: the rest left out", maxLoneRevocations)
+}
+
+func tooMany() string {
+	return fmt.Sprintf("revocations published apart from a key that took over %d checks to match: the rest left out", maxRevocationChecks)
+}
+
+// loneRevocation is a key or subkey revocation read from a key file apart
+// from a key: raw is the packet as sigPacket writes it, signed what it
+// covers (signedPart).
+type loneRevocation struct {
+	sig    *packet.Signature
+	raw    string
+	signed string
+}
+
 // fileRevocations returns the key and subkey revocations in a key file,
 // wherever they are (eachPacket): published on their own (gpg's revocation
 // certificate, a block with no key), inside a key, or after a key's
-// packets, where go-crypto drops them without a word.
-func fileRevocations(data []byte) []*packet.Signature {
-	var revs []*packet.Signature
+// packets, where go-crypto drops them without a word. Copies with the
+// same bytes count once, and at most maxLoneRevocations are returned;
+// more says there were others. One relup can't write out is left out:
+// Merge would refuse it.
+func fileRevocations(data []byte) (revs []loneRevocation, more bool) {
+	seen := map[string]bool{}
 	blocks, _ := keyBlocks(data)
 	for _, b := range blocks {
 		eachPacket(b, func(p packet.Packet) {
-			if s, ok := p.(*packet.Signature); ok && (s.SigType == packet.SigTypeKeyRevocation || s.SigType == packet.SigTypeSubkeyRevocation) {
-				revs = append(revs, s)
+			s, ok := p.(*packet.Signature)
+			if !ok || s.SigType != packet.SigTypeKeyRevocation && s.SigType != packet.SigTypeSubkeyRevocation {
+				return
 			}
+			raw, err := sigPacket(s)
+			signed, _, _, ok := signedPart(s)
+			if err != nil || !ok || seen[string(raw)] {
+				return
+			}
+			seen[string(raw)] = true
+			if len(revs) == maxLoneRevocations {
+				more = true
+				return
+			}
+			revs = append(revs, loneRevocation{sig: s, raw: string(raw), signed: string(signed)})
 		})
 	}
-	return revs
+	return revs, more
 }
 
-// matchRevocations returns, as a key to merge, the revocations among revs
-// that pk signed: of pk itself, or of one of subkeys (called only when a
-// subkey revocation names pk), found by checking it against each. A
+// matched holds the revocations matchRevocations found: of the key, and
+// of each subkey by its fingerprint.
+type matched struct {
+	key []string // raw packets
+	sub map[string][]string
+}
+
+// matchRevocations returns the revocations among revs that pk signed: of
+// pk itself, or of one of subkeys, found by checking it against each. A
 // revocation counts only if it names pk as its issuer, by fingerprint or
-// key ID, so each is checked against one key at most. A subkey comes with
-// its bindings, so Merge can add it. nil if none.
-func matchRevocations(pk *packet.PublicKey, subkeys func() []openpgp.Subkey, revs []*packet.Signature) *openpgp.Entity {
-	fresh := &openpgp.Entity{PrimaryKey: pk}
-	var subs []openpgp.Subkey
-	found, listed := false, false
-	matched := map[string]bool{} // signedPart of those that matched
-	for _, s := range revs {
+// key ID. Each check takes one from budget; complete is false when the
+// budget ran out before every revocation was checked. Revocations covering
+// the same thing for the same key or subkey count once.
+func matchRevocations(pk *packet.PublicKey, subkeys []*packet.PublicKey, revs []loneRevocation, budget *int) (m matched, complete bool) {
+	m.sub = map[string][]string{}
+	seen := map[string]bool{} // the key or subkey, then signed
+	for _, r := range revs {
+		s := r.sig
 		names := len(s.IssuerFingerprint) > 0 && bytes.Equal(s.IssuerFingerprint, pk.Fingerprint) ||
 			len(s.IssuerFingerprint) == 0 && s.IssuerKeyId != nil && *s.IssuerKeyId == pk.KeyId
-		signed, _, _, ok := signedPart(s)
-		if !names || !ok || matched[string(signed)] {
+		if !names {
 			continue
 		}
 		switch s.SigType {
 		case packet.SigTypeKeyRevocation:
+			id := string(pk.Fingerprint) + "\x00" + r.signed
+			if seen[id] {
+				continue
+			}
+			if *budget <= 0 {
+				return m, false
+			}
+			*budget--
 			if pk.VerifyRevocationSignature(s) == nil {
-				fresh.Revocations = append(fresh.Revocations, packet.NewVerifiableSig(s))
-				found, matched[string(signed)] = true, true
+				seen[id] = true
+				m.key = append(m.key, r.raw)
 			}
 		case packet.SigTypeSubkeyRevocation:
-			if !listed {
-				subs, listed = subkeys(), true
-			}
-			for _, sk := range subs {
-				if pk.VerifySubkeyRevocationSignature(s, sk.PublicKey) == nil {
-					fresh.Subkeys = append(fresh.Subkeys, openpgp.Subkey{Primary: fresh, PublicKey: sk.PublicKey, Bindings: sk.Bindings,
-						Revocations: []*packet.VerifiableSignature{packet.NewVerifiableSig(s)}})
-					found, matched[string(signed)] = true, true
+			for _, sk := range subkeys {
+				id := string(sk.Fingerprint) + "\x00" + r.signed
+				if seen[id] {
+					continue
+				}
+				if *budget <= 0 {
+					return m, false
+				}
+				*budget--
+				if pk.VerifySubkeyRevocationSignature(s, sk) == nil {
+					seen[id] = true
+					f := string(sk.Fingerprint)
+					m.sub[f] = append(m.sub[f], r.raw)
 					break
 				}
 			}
+		}
+	}
+	return m, true
+}
+
+// of returns, as a key to merge into k, the revocations m holds of k's
+// primary key and of the subkeys k has, each subkey with k's own bindings
+// so Merge can match it; nil if none. Every signature is read anew from
+// its packet: go-crypto caches a check's result on a signature, so no
+// two keys share one.
+func (m matched) of(k *openpgp.Entity) *openpgp.Entity {
+	fresh := &openpgp.Entity{PrimaryKey: k.PrimaryKey}
+	found := false
+	read := func(raws []string) []*packet.VerifiableSignature {
+		var out []*packet.VerifiableSignature
+		for _, raw := range raws {
+			if p, err := packet.Read(strings.NewReader(raw)); err == nil {
+				if s, ok := p.(*packet.Signature); ok {
+					out = append(out, packet.NewVerifiableSig(s))
+				}
+			}
+		}
+		return out
+	}
+	if revs := read(m.key); len(revs) > 0 {
+		fresh.Revocations, found = revs, true
+	}
+	for _, sk := range k.Subkeys {
+		if revs := read(m.sub[string(sk.PublicKey.Fingerprint)]); len(revs) > 0 {
+			fresh.Subkeys = append(fresh.Subkeys, openpgp.Subkey{Primary: fresh, PublicKey: sk.PublicKey, Bindings: sk.Bindings, Revocations: revs})
+			found = true
 		}
 	}
 	if !found {
 		return nil
 	}
 	return fresh
-}
-
-// boundSubkeys returns the subkeys of copies of one key, once each, that
-// have a binding its primary key signed.
-func boundSubkeys(copies []*openpgp.Entity) []openpgp.Subkey {
-	pk := copies[0].PrimaryKey
-	var subs []openpgp.Subkey
-	have := map[string]bool{}
-	for _, k := range copies {
-		for _, sk := range k.Subkeys {
-			f := string(sk.PublicKey.Fingerprint)
-			if have[f] {
-				continue
-			}
-			for _, b := range sk.Bindings {
-				if pk.VerifyKeySignature(sk.PublicKey, b.Packet) == nil {
-					have[f] = true
-					subs = append(subs, openpgp.Subkey{PublicKey: sk.PublicKey, Bindings: []*packet.VerifiableSignature{b}})
-					break
-				}
-			}
-		}
-	}
-	return subs
 }

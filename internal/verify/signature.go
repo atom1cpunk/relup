@@ -232,7 +232,14 @@ func readSignatures(blocks [][]byte, lost int) (raw []byte, unusable []Signature
 			start := len(b) - br.Len()
 			p, err := r.NextWithUnsupported()
 			if errors.Is(err, io.EOF) {
-				break
+				// go-crypto's reader also ends with io.EOF at a packet
+				// whose body is empty and must not be (a marker packet
+				// with no body); the next packet starts after it.
+				if br.Len() == 0 || len(b)-br.Len() == start {
+					break
+				}
+				r = packet.NewReader(br)
+				continue
 			}
 			if err != nil {
 				first = cmp.Or(first, err)
