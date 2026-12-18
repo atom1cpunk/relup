@@ -731,7 +731,7 @@ Every xhigh review, one row each, added as its report arrives (`/fresh-review` d
 | S3.5a, S3.5b | 2 (fixes) | fresh | 1 bug, 4 gaps | 0 | `9802698` (a compromise named first), `93a44b0` (the gaps) |
 | S3.5c, S3.5d | 1 | fresh | 0 bugs, 7 gaps | 0 | `93a44b0` (the gaps) |
 | S3.5 | 3 (fixes) | fresh | 5 bugs, 6 gaps | 0 (one rated important by `/code-review`, smaller by the reviewer: nothing installs that wouldn't with the signature removed) | `3ba5f9b` |
-| S3.6 | 1 | fresh | 6 bugs, 8 gaps | 5 | the commit adding this row |
+| S3.6 | 1 | fresh | 6 bugs, 8 gaps | 5 | `c55f80e` |
 
 Still to run: one fixes-only review of S3.6's round-1 fixes; then phase 3's whole-phase review, which also covers S3.5's round-3 fixes (S3.5's rounds are done: three, the limit). Never reviewed: S1.1–S2.2, S2.4–S2.6 (undecided; phase 9 reviews the whole codebase).
 
