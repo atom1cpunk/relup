@@ -2,12 +2,14 @@ package verify
 
 import (
 	"bytes"
+	"crypto"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
+	openpgp "github.com/ProtonMail/go-crypto/openpgp/v2"
 
 	"github.com/atom1cpunk/relup/internal/verify/verifytest"
 )
@@ -21,13 +23,6 @@ var (
 
 func sigBy(key []byte, r SigResult) Signature {
 	return Signature{File: "app.sig", Primary: key, Result: r, Created: policyT0.Add(time.Hour)}
-}
-
-// revokedBy is a signature by key, bad because the key was revoked.
-func revokedBy(key []byte) Signature {
-	s := sigBy(key, SigBad)
-	s.Reason, s.Revoked = revokedReason, true
-	return s
 }
 
 // TestDecide checks each outcome of the policy and the order of its rules
@@ -115,7 +110,6 @@ func TestDecideAlways(t *testing.T) {
 		sigBy(foundKey, SigGood), sigBy(foundKey, SigBad),
 		sigBy(declinedKey, SigGood), sigBy(declinedKey, SigBad),
 		sigBy(nil, SigNoKey), sigBy(nil, SigUnusable),
-		revokedBy(foundKey),
 	}
 	var sets [][]Signature
 	for mask := range 1 << len(catalog) {
@@ -147,14 +141,14 @@ func TestDecideAlways(t *testing.T) {
 				for _, trusted := range [][]byte{nil, trustedKey} {
 					for _, declined := range [][]byte{nil, declinedKey} {
 						for _, refusedKeys := range [][][]byte{nil, {foundKey}} {
-							for _, keyOK := range []bool{true, false} {
+							for _, key := range []KeyJudgement{{OK: true}, {}, {Compromised: true}} {
 								for _, floor := range floors {
 									for _, older := range []bool{false, true} {
 										for _, person := range []bool{false, true} {
 											e := Evidence{
 												Digest: Check{Outcome: digest}, Lists: Check{Outcome: list},
 												Signatures: sigs, Trusted: trusted, Declined: declined, Refused: refusedKeys,
-												Key: KeyJudgement{OK: keyOK}, Floor: floor, Older: older,
+												Key: key, Floor: floor, Older: older,
 												Refreshed: true, Person: person,
 											}
 											v := Decide(e)
@@ -164,17 +158,19 @@ func TestDecideAlways(t *testing.T) {
 											}
 											passed := digest == Passed || list == Passed
 											goodT, badT := count(sigs, trusted, SigGood), count(sigs, trusted, SigBad)
-											badFound := slices.ContainsFunc(sigs, func(s Signature) bool { return s.Primary != nil && s.Result == SigBad && !s.Revoked })
+											badFound := slices.ContainsFunc(sigs, func(s Signature) bool { return s.Primary != nil && s.Result == SigBad })
 											switch {
 											case v.Label == "" || v.Action < Install || v.Action > Skip:
 												fail("every verdict has an action and a label")
 											case (digest == Failed || list == Failed) && v.Action != Block:
 												fail("a mismatch always blocks")
+											case key.Compromised && (v.Action != Block || digest != Failed && list != Failed && !strings.Contains(v.Label, "compromised")):
+												fail("a compromise always blocks, and is named unless a mismatch came first")
 											case trusted != nil && goodT == 0 && v.Action != Block:
 												fail("a trusted key with no good signature always blocks")
 											case trusted != nil && badT > 0 && v.Action != Block:
 												fail("a bad signature by the trusted key always blocks")
-											case trusted != nil && v.Action == Install && (!keyOK || !floor.IsZero() && !older && !signedAt.After(floor)):
+											case trusted != nil && v.Action == Install && (!key.OK || !floor.IsZero() && !older && !signedAt.After(floor)):
 												fail("a trusted key installs only valid at the release's date and signed after the floor")
 											case trusted == nil && badFound && v.Action != Block:
 												fail("with no key trusted, a bad signature by a found key blocks")
@@ -190,9 +186,7 @@ func TestDecideAlways(t *testing.T) {
 												fail("the first-use question offers a key, never the declined one")
 											case v.Action == AskKey && slices.ContainsFunc(refusedKeys, func(k []byte) bool { return bytes.Equal(k, v.Offer) }):
 												fail("a refused key is never offered")
-											case v.Action == AskKey && slices.ContainsFunc(sigs, func(s Signature) bool { return s.Revoked && bytes.Equal(s.Primary, v.Offer) }) && !slices.ContainsFunc(sigs, func(s Signature) bool { return s.Result == SigGood && bytes.Equal(s.Primary, v.Offer) }):
-												fail("a key known only by a revoked signature is never offered")
-											case trusted != nil && slices.ContainsFunc(sigs, func(s Signature) bool { return !bytes.Equal(s.Primary, trusted) }) && !slices.ContainsFunc(v.Reasons, func(r string) bool { return strings.HasSuffix(r, "(not counted: not the trusted key)") }):
+											case trusted != nil && slices.ContainsFunc(sigs, func(s Signature) bool { return s.Primary != nil && !bytes.Equal(s.Primary, trusted) }) && !slices.ContainsFunc(v.Reasons, func(r string) bool { return strings.HasSuffix(r, "(not counted: not the trusted key)") }):
 												fail("with a trusted key, other signatures are marked not counted")
 											}
 										}
@@ -296,14 +290,10 @@ func TestDecideCompromisedSigner(t *testing.T) {
 			Refreshed:  true,
 			Person:     true,
 		}
-		if len(sigs) != 1 || !sigs[0].Revoked {
-			t.Errorf("v6 %v: CheckDetached(by a subkey revoked as compromised) = %+v; want one signature, Revoked", v6, sigs)
-		}
-		// At first use the same key is never offered, and the program
-		// goes on without a trusted key (6b.11).
-		first := Decide(Evidence{Digest: Check{Outcome: Passed}, Signatures: sigs, Person: true})
-		if first.Action != Install || first.Label != "signature not trusted (checksum ✓)" || first.Offer != nil {
-			t.Errorf("v6 %v: Decide(first use, signed by a compromised subkey, digest passed) = %v %q, offer %x; want install, \"signature not trusted (checksum ✓)\", no offer", v6, first.Action, first.Label, first.Offer)
+		// At first use the same key blocks too, never offered (6b.11).
+		first := Decide(Evidence{Digest: Check{Outcome: Passed}, Signatures: sigs, Key: e.Key, Person: true})
+		if first.Action != Block || !strings.Contains(first.Label, "reports its key compromised") || first.Offer != nil {
+			t.Errorf("v6 %v: Decide(first use, signed by a compromised subkey, digest passed) = %v %q, offer %x; want block, \"blocked: the project reports its key compromised\"", v6, first.Action, first.Label, first.Offer)
 		}
 		v := Decide(e)
 		if v.Action != Block || !strings.Contains(v.Label, "reports its key compromised") {
@@ -341,5 +331,105 @@ func TestJudgeSignaturesCompromiseFirst(t *testing.T) {
 	v := Decide(Evidence{Signatures: []Signature{sigA, sigB}, Trusted: fpr, Key: j, Refreshed: true, Person: true})
 	if !strings.Contains(v.Label, "reports its key compromised") {
 		t.Errorf("Decide = %v %q; want \"blocked: the project reports its key compromised\"", v.Action, v.Label)
+	}
+}
+
+// TestDecideRevokedAtFirstUse checks that at first use a bad signature by
+// a revoked key blocks like any bad one (6b.11): go-crypto refuses a
+// revoked key before it checks the file, so a changed file and a forged
+// signature look the same as a revoked key's own.
+func TestDecideRevokedAtFirstUse(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	day := func(n int) time.Time { return t0.Add(time.Duration(n) * 24 * time.Hour) }
+	compromised := verifytest.NewKey(t, "App", false, t0)
+	sig := verifytest.Sign(t, compromised, []byte("a program\n"), verifytest.SignOptions{At: day(10)})
+	if err := verifytest.SigningSubkey(t, compromised).Revoke(packet.KeyCompromised, "", verifytest.Config(day(50), false)); err != nil {
+		t.Fatal(err)
+	}
+	superseded := verifytest.NewKey(t, "App", false, t0)
+	sub := verifytest.SigningSubkey(t, superseded)
+	if err := sub.Revoke(packet.KeySuperseded, "", verifytest.Config(day(20), false)); err != nil {
+		t.Fatal(err)
+	}
+	forged := verifytest.SignRaw(t, sub.PrivateKey, []byte("other bytes"), verifytest.RawOptions{At: day(25)})
+	tests := []struct {
+		name string
+		key  *openpgp.Entity
+		data string
+		sig  []byte
+	}{
+		{"a changed file signed by a subkey revoked as compromised", compromised, "tampered\n", sig},
+		{"a forged signature by a subkey superseded before it", superseded, "app", forged},
+	}
+	for _, tt := range tests {
+		keys, _, err := ReadKeys(verifytest.Public(t, tt.key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sigs, err := CheckDetached(t.Context(), keys, bytes.NewReader([]byte(tt.data)), tt.sig, day(60))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := Decide(Evidence{Digest: Check{Outcome: Passed}, Signatures: sigs, Person: true}); v.Action != Block {
+			t.Errorf("Decide(first use, %s, digest passed) = %v %q; want block", tt.name, v.Action, v.Label)
+		}
+	}
+}
+
+// TestJudgeSignaturesCompromiseAnyDate checks that a compromise is named
+// whatever else is wrong: the release's date unknown, or no signature by
+// the compromised key at all (6b.11).
+func TestJudgeSignaturesCompromiseAnyDate(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	day := func(n int) time.Time { return t0.Add(time.Duration(n) * 24 * time.Hour) }
+	subKey := verifytest.NewKey(t, "App", false, t0)
+	if err := verifytest.SigningSubkey(t, subKey).Revoke(packet.KeyCompromised, "", verifytest.Config(day(50), false)); err != nil {
+		t.Fatal(err)
+	}
+	subKey = roundTrip(t, subKey)
+	sfpr := verifytest.SigningSubkey(t, subKey).PublicKey.Fingerprint
+	good := Signature{Primary: subKey.PrimaryKey.Fingerprint, Issuer: sfpr, Signer: sfpr, Result: SigGood, Created: day(10)}
+	if j := JudgeSignatures(subKey, []Signature{good}, time.Time{}, day(60)); !j.Compromised {
+		t.Errorf("JudgeSignatures(good by a compromised subkey, the date unknown) = %+v; want compromised", j)
+	}
+
+	primary := verifytest.NewKey(t, "App", false, t0)
+	if err := primary.Revoke(packet.KeyCompromised, "", verifytest.Config(day(50), false)); err != nil {
+		t.Fatal(err)
+	}
+	primary = roundTrip(t, primary)
+	other := Signature{File: "app.sig", Result: SigNoKey, Reason: "made by a key relup doesn't have"}
+	j := JudgeSignatures(primary, []Signature{other}, day(40), day(60))
+	v := Decide(Evidence{Digest: Check{Outcome: Passed}, Signatures: []Signature{other}, Trusted: primary.PrimaryKey.Fingerprint, Key: j, Refreshed: true})
+	if !strings.Contains(v.Label, "compromised") {
+		t.Errorf("Decide(the trusted key revoked as compromised, signed by another key) = %v %q, judgement %+v; want the compromise named", v.Action, v.Label, j)
+	}
+}
+
+// TestDecideNotCountedOnlyOtherKeys checks that only a signature known to
+// be by another key is marked so: one by the trusted key that can't be
+// used names no key.
+func TestDecideNotCountedOnlyOtherKeys(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	data := []byte("app")
+	k := verifytest.NewKey(t, "App", false, t0)
+	sub := verifytest.SigningSubkey(t, k).PrivateKey
+	sig := slices.Concat(verifytest.SignRaw(t, sub, data, verifytest.RawOptions{At: t0.Add(time.Hour)}), verifytest.SignRaw(t, sub, data, verifytest.RawOptions{At: t0.Add(time.Hour), Hash: crypto.SHA1}))
+	sigs, err := CheckDetached(t.Context(), openpgp.EntityList{k}, bytes.NewReader(data), sig, t0.Add(2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := Decide(Evidence{Signatures: append(sigs, sigBy(foundKey, SigGood)), Trusted: k.PrimaryKey.Fingerprint, Key: KeyJudgement{OK: true}, Refreshed: true})
+	marked := 0
+	for _, r := range v.Reasons {
+		if strings.Contains(r, "not the trusted key") {
+			marked++
+			if strings.Contains(r, "too weak") {
+				t.Errorf("Decide(a good and a SHA-1 signature by the trusted key) reason %q; want the trusted key's signature not called another key's", r)
+			}
+		}
+	}
+	if marked != 1 {
+		t.Errorf("Decide(two signatures by the trusted key, one by another) reasons = %q; want the other key's marked once", v.Reasons)
 	}
 }

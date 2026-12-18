@@ -59,15 +59,17 @@ type Evidence struct {
 	// Owner is the trusted key's owner claim, for the label.
 	Owner string
 	// Key is the trusted key judged at the release's date for the keys
-	// that made its good signatures (JudgeSignatures).
+	// that made its signatures (JudgeSignatures). With no key trusted it
+	// is the judgement of the key the first-use question would offer
+	// (S3.6), of which only a compromise counts here: it blocks (6b.11).
 	Key KeyJudgement
 	// Declined is the primary fingerprint of the key the user declined
 	// to trust (6b.3); empty if none.
 	Declined []byte
 	// Refused are the primary fingerprints of keys found for the
-	// signatures that are never offered (6b.11): revoked, or not valid
-	// at the release's date (JudgeSignatures). Like a declined key, the
-	// program goes on without one.
+	// signatures that are never offered: not valid at the release's date
+	// (JudgeSignatures) for a reason other than a compromise. Like a
+	// declined key, the program goes on without one.
 	Refused [][]byte
 	// Floor is the date of the installed version's signature (6b.9);
 	// zero when there is nothing to compare.
@@ -96,7 +98,7 @@ type Verdict struct {
 	Reasons []string
 	// Offer is, for the first-use question, the primary fingerprint of
 	// the key to offer: the first in the signatures' order that made a
-	// good one and wasn't declined.
+	// good one and is neither declined nor refused.
 	Offer []byte
 }
 
@@ -109,11 +111,12 @@ type Verdict struct {
 //     the key is named first; other keys' signatures are ignored and
 //     marked so in the reasons (6b.6); otherwise install, signed;
 //   - with none: a bad signature by a key relup found for it blocks (the
-//     user's choice, 2026-12-17), unless the key was revoked (Revoked);
-//     a good one by a key neither declined nor refused asks the first-use
+//     user's choice, 2026-12-17), a revoked key's included, and so does
+//     a compromise of the key that would be offered (Key; 6b.11); a good
+//     one by a key neither declined nor refused asks the first-use
 //     question, or with nobody there carries on as before (6b.3); a
-//     revoked or refused key is never offered and goes on like a declined
-//     one (6b.11); a digest or list that passed installs (6c.2, 6c.3);
+//     refused key is never offered and goes on like a declined one; a
+//     digest or list that passed installs (6c.2, 6c.3);
 //     otherwise the unverified question (6c.4), skipped with nobody
 //     there (6c.7).
 func Decide(f Evidence) Verdict {
@@ -126,7 +129,7 @@ func Decide(f Evidence) Verdict {
 	add(f.Digest.Reason)
 	add(f.Lists.Reason)
 	for _, s := range f.Signatures {
-		if len(f.Trusted) > 0 && !bytes.Equal(s.Primary, f.Trusted) {
+		if len(f.Trusted) > 0 && len(s.Primary) > 0 && !bytes.Equal(s.Primary, f.Trusted) {
 			add(sigLine(s) + " (not counted: not the trusted key)")
 			continue
 		}
@@ -195,6 +198,10 @@ func Decide(f Evidence) Verdict {
 		return decide(Install, "signed by "+cmp.Or(f.Owner, Fingerprint(f.Trusted)))
 	}
 
+	if f.Key.Compromised {
+		add(f.Key.Reason)
+		return decide(Block, "blocked: the project reports its key compromised")
+	}
 	var offer []byte
 	declined, refused := false, false
 	isRefused := func(k []byte) bool {
@@ -205,8 +212,6 @@ func Decide(f Evidence) Verdict {
 			continue
 		}
 		switch {
-		case s.Result == SigBad && s.Revoked:
-			refused = true
 		case s.Result == SigBad:
 			return decide(Block, "blocked: bad signature by the project's key")
 		case s.Result != SigGood:
@@ -219,7 +224,7 @@ func Decide(f Evidence) Verdict {
 		}
 	}
 	if refused {
-		add("signed by a key relup won't offer: revoked, or not valid at the release's date")
+		add("signed by a key relup won't offer: not valid at the release's date")
 	}
 	if offer != nil {
 		if f.Person {
@@ -259,15 +264,19 @@ func sigLine(s Signature) string {
 	return line
 }
 
-// JudgeSignatures judges key, the trusted key, at released, the
-// release's date, for each key that made a good signature by it among
+// JudgeSignatures judges key, the trusted key or at first use the key
+// to offer, at released, the release's date, for each key that made a good signature by it among
 // sigs (JudgeKey), the key go-crypto checked it with (Signer), never the
 // one its unsigned fields name; a good signature whose key key doesn't
-// hold fails. A compromise of the key that made any of its good or bad
-// signatures comes first, so the reason names it (6b.11): go-crypto
-// already fails every signature by a key revoked as compromised. Then
-// the first other failure, or OK with every note.
+// hold fails. A compromise of the primary key, or of the key that made
+// any of its good or bad signatures, comes first, whatever the date, so
+// the reason names it (6b.11): go-crypto already fails every signature
+// by a key revoked as compromised. Then the first other failure, or OK
+// with every note.
 func JudgeSignatures(key *openpgp.Entity, sigs []Signature, released, now time.Time) KeyJudgement {
+	if c, ok := compromise(key, key.PrimaryKey.Fingerprint); ok {
+		return c
+	}
 	j := KeyJudgement{OK: true}
 	var failed *KeyJudgement
 	for _, s := range sigs {

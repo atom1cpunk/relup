@@ -68,11 +68,11 @@ type KeyJudgement struct {
 // date judged here. An unknown release date fails: the rules can't be
 // applied.
 func JudgeKey(key *openpgp.Entity, signer []byte, released, now time.Time) KeyJudgement {
-	if released.IsZero() {
-		return KeyJudgement{Reason: "the release's date is unknown, so the key can't be judged at it", UnknownDate: true}
-	}
 	if c, ok := compromise(key, signer); ok {
 		return c
+	}
+	if released.IsZero() {
+		return KeyJudgement{Reason: "the release's date is unknown, so the key can't be judged at it", UnknownDate: true}
 	}
 	var j KeyJudgement
 	revs := Revocations(key)

@@ -912,8 +912,9 @@ type Refreshed struct {
 	// false means "key not refreshed" in the summary.
 	Refreshed bool
 	// Notes say, for the verification details, what each source gave
-	// (one line each: the key, with something new or nothing new; not
-	// there; or why it failed), and what was refused.
+	// (a line each: the key, with something new or nothing new; not
+	// there; or why it failed), what was skipped in a source's file and
+	// what was refused.
 	Notes []string
 }
 
