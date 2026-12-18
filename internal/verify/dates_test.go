@@ -27,6 +27,7 @@ func TestReleaseDate(t *testing.T) {
 		{"files uploaded before publishing", t0, []time.Time{t0.Add(-time.Hour)}, t0},
 		{"a file added later", t0, []time.Time{t0.Add(-time.Hour), t0.Add(48 * time.Hour), t0.Add(time.Hour)}, t0.Add(48 * time.Hour)},
 		{"no publication time", time.Time{}, []time.Time{t0}, time.Time{}},
+		{"a file with no upload time", t0, []time.Time{t0.Add(time.Hour), {}}, time.Time{}},
 	}
 	for _, tt := range tests {
 		if got := ReleaseDate(tt.published, tt.uploaded...); !got.Equal(tt.want) {
@@ -236,6 +237,38 @@ func TestJudgeKeyBoth(t *testing.T) {
 		j = JudgeKey(e, verifytest.SigningSubkey(t, e).PublicKey.Fingerprint, day(10), day(60))
 		if !j.OK || !slices.ContainsFunc(j.Notes, func(n string) bool { return strings.Contains(n, "expired since") }) {
 			t.Errorf("v6 %v: JudgeKey(expires day 30, superseded day 20, released day 10, now day 60) = %+v; want OK with a note that it has expired since", v6, j)
+		}
+	}
+}
+
+// TestJudgeKeyKinds checks what a failed judgement says it was: a
+// compromise (6b.11) or an unknown release date, as data.
+func TestJudgeKeyKinds(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	day := func(n int) time.Time { return t0.Add(time.Duration(n) * 24 * time.Hour) }
+	revoked := func(reason packet.ReasonForRevocation) *openpgp.Entity {
+		k := verifytest.NewKey(t, "App", false, t0)
+		if err := k.Revoke(reason, "", verifytest.Config(day(5), false)); err != nil {
+			t.Fatal(err)
+		}
+		return roundTrip(t, k)
+	}
+	signer := func(k *openpgp.Entity) []byte { return verifytest.SigningSubkey(t, k).PublicKey.Fingerprint }
+	plain := verifytest.NewKey(t, "App", false, t0)
+	tests := []struct {
+		name                     string
+		j                        KeyJudgement
+		compromised, unknownDate bool
+	}{
+		{"compromised", JudgeKey(revoked(packet.KeyCompromised), signer(revoked(packet.KeyCompromised)), day(10), day(20)), true, false},
+		{"no reason", JudgeKey(revoked(packet.NoReason), signer(revoked(packet.NoReason)), day(10), day(20)), true, false},
+		{"superseded before", JudgeKey(revoked(packet.KeySuperseded), signer(revoked(packet.KeySuperseded)), day(10), day(20)), false, false},
+		{"unknown date", JudgeKey(plain, signer(plain), time.Time{}, day(20)), false, true},
+		{"valid", JudgeKey(plain, signer(plain), day(10), day(20)), false, false},
+	}
+	for _, tt := range tests {
+		if tt.j.Compromised != tt.compromised || tt.j.UnknownDate != tt.unknownDate {
+			t.Errorf("JudgeKey(%s) = %+v; want Compromised %v, UnknownDate %v", tt.name, tt.j, tt.compromised, tt.unknownDate)
 		}
 	}
 }

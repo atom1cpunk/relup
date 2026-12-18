@@ -53,8 +53,8 @@ type Evidence struct {
 	// its Result: unusable ones and those by no key given count as none
 	// (6c.3).
 	Signatures []Signature
-	// Trusted is the trusted key's primary fingerprint; nil when no key
-	// is trusted.
+	// Trusted is the trusted key's primary fingerprint; empty when no
+	// key is trusted.
 	Trusted []byte
 	// Owner is the trusted key's owner claim, for the label.
 	Owner string
@@ -62,7 +62,7 @@ type Evidence struct {
 	// that made its good signatures (JudgeSignatures).
 	Key KeyJudgement
 	// Declined is the primary fingerprint of the key the user declined
-	// to trust (6b.3); nil if none.
+	// to trust (6b.3); empty if none.
 	Declined []byte
 	// Floor is the date of the installed version's signature (6b.9);
 	// zero when there is nothing to compare.
@@ -82,13 +82,17 @@ type Evidence struct {
 // A Verdict is the policy's decision (6c.8): the action, the label the
 // summary shows (6c.1–5), and a short reason for each fact, for the
 // verification details (6c.9). For the unverified question the label is
-// the one a yes installs with; for the first-use question, the one if
-// the key is declined and a checksum passed (otherwise the unverified
-// question follows).
+// the one a yes installs with; for the first-use question, the one a
+// decline leads to: `signature not trusted (checksum ✓)` with a checksum
+// that passed, otherwise the unverified question's.
 type Verdict struct {
 	Action  Action
 	Label   string
 	Reasons []string
+	// Offer is, for the first-use question, the primary fingerprint of
+	// the key to offer: the first in the signatures' order that made a
+	// good one and wasn't declined.
+	Offer []byte
 }
 
 // Decide applies the policy (6c) to f. In order:
@@ -138,7 +142,7 @@ func Decide(f Evidence) Verdict {
 		return decide(Block, "blocked: the checksum list doesn't match")
 	}
 
-	if f.Trusted != nil {
+	if len(f.Trusted) > 0 {
 		if !f.Refreshed {
 			add("key not refreshed")
 		}
@@ -161,6 +165,12 @@ func Decide(f Evidence) Verdict {
 		}
 		if !f.Key.OK {
 			add(f.Key.Reason)
+			switch {
+			case f.Key.Compromised:
+				return decide(Block, "blocked: the project reports its key compromised")
+			case f.Key.UnknownDate:
+				return decide(Block, "blocked: the release's date is unknown")
+			}
 			return decide(Block, "blocked: the trusted key wasn't valid at the release's date")
 		}
 		for _, n := range f.Key.Notes {
@@ -173,24 +183,29 @@ func Decide(f Evidence) Verdict {
 		return decide(Install, "signed by "+cmp.Or(f.Owner, Fingerprint(f.Trusted)))
 	}
 
-	offered, declined := false, false
+	var offer []byte
+	declined := false
 	for _, s := range f.Signatures {
-		if s.Primary == nil {
+		if len(s.Primary) == 0 {
 			continue
 		}
 		switch {
 		case s.Result == SigBad:
 			return decide(Block, "blocked: bad signature by the project's key")
 		case s.Result != SigGood:
-		case f.Declined != nil && bytes.Equal(s.Primary, f.Declined):
+		case len(f.Declined) > 0 && bytes.Equal(s.Primary, f.Declined):
 			declined = true
-		default:
-			offered = true
+		case offer == nil:
+			offer = s.Primary
 		}
 	}
-	if offered {
+	if offer != nil {
 		if f.Person {
-			return decide(AskKey, checksum("signature not trusted"))
+			v.Offer = offer
+			if passed {
+				return decide(AskKey, "signature not trusted (checksum ✓)")
+			}
+			return decide(AskKey, "not signed, no checksum")
 		}
 		add("signed by a key not yet trusted: the question waits for a run with someone there")
 	}

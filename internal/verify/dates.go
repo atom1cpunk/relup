@@ -13,15 +13,19 @@ import (
 
 // ReleaseDate returns the date the date rules judge a release by (6b.6):
 // the later of its publication time and the upload time of each file
-// used (the program file, its signatures and checksum lists), since files
-// can be added to a published release later. It is zero, unknown, when
-// published is: GitHub gave no publication time.
+// used (every file downloaded for the check: the program file, its
+// signatures and checksum lists), since files can be added to a published
+// release later. It is zero, unknown, when published or any upload time
+// is: the date rules would fail open on a file left out.
 func ReleaseDate(published time.Time, uploaded ...time.Time) time.Time {
 	if published.IsZero() {
 		return time.Time{}
 	}
 	date := published
 	for _, u := range uploaded {
+		if u.IsZero() {
+			return time.Time{}
+		}
 		if u.After(date) {
 			date = u
 		}
@@ -39,6 +43,11 @@ type KeyJudgement struct {
 	// Reason says why not, for the verification details (6c.9); empty
 	// when OK.
 	Reason string
+	// Compromised: not OK because the key or the signing subkey was
+	// revoked as compromised, with no reason or an unknown one (6b.11).
+	Compromised bool
+	// UnknownDate: not OK because the release's date is unknown.
+	UnknownDate bool
 	// Notes say what changed after the release's date and doesn't count
 	// against it: the key has expired since, or was revoked as superseded
 	// or retired since.
@@ -60,7 +69,7 @@ type KeyJudgement struct {
 // applied.
 func JudgeKey(key *openpgp.Entity, signer []byte, released, now time.Time) KeyJudgement {
 	if released.IsZero() {
-		return KeyJudgement{Reason: "the release's date is unknown, so the key can't be judged at it"}
+		return KeyJudgement{Reason: "the release's date is unknown, so the key can't be judged at it", UnknownDate: true}
 	}
 	var j KeyJudgement
 	revs := Revocations(key)
@@ -85,7 +94,7 @@ func JudgeKey(key *openpgp.Entity, signer []byte, released, now time.Time) KeyJu
 		}
 		switch {
 		case r.Compromised():
-			return KeyJudgement{Reason: what + " was " + revokedAs(r) + " on " + day(r.Created)}
+			return KeyJudgement{Reason: what + " was " + revokedAs(r) + " on " + day(r.Created), Compromised: true}
 		case !r.Created.After(released):
 			return KeyJudgement{Reason: what + " was " + revokedAs(r) + " on " + day(r.Created) + ", on or before the release's date (" + day(released) + ")"}
 		default:

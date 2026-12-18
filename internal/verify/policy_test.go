@@ -57,6 +57,9 @@ func TestDecide(t *testing.T) {
 		{"signed only by another key", pinned(goodF), Block, "not signed by the trusted key", ""},
 		{"no signature for a trusted key", with(pinned(), func(e *Evidence) { e.Digest = passed }), Block, "not signed by the trusted key", ""},
 		{"another key's bad signature is ignored", pinned(goodT, badF), Install, "signed by", "signature app.sig: bad"},
+		{"the key compromised", with(pinned(goodT), func(e *Evidence) { e.Key = KeyJudgement{Reason: "revoked as compromised", Compromised: true} }), Block, "reports its key compromised", "revoked as compromised"},
+		{"the release's date unknown", with(pinned(goodT), func(e *Evidence) { e.Key = KeyJudgement{Reason: "unknown", UnknownDate: true} }), Block, "date is unknown", ""},
+		{"an empty trusted key is none", Evidence{Digest: passed, Trusted: []byte{}, Declined: []byte{}, Person: true}, Install, "not signed (checksum ✓)", ""},
 		{"the key not valid at the release's date", with(pinned(goodT), func(e *Evidence) { e.Key = KeyJudgement{Reason: "the key had expired"} }), Block, "wasn't valid", "the key had expired"},
 		{"the key expired since", with(pinned(goodT), func(e *Evidence) { e.Key = KeyJudgement{OK: true, Notes: []string{"expired since"}} }), Install, "signed by", "expired since"},
 		{"signed before the installed version", with(pinned(goodT), func(e *Evidence) { e.Floor = signedAt.Add(time.Hour) }), Block, "no later", "republished"},
@@ -73,7 +76,7 @@ func TestDecide(t *testing.T) {
 		{"nothing passed, unattended", Evidence{}, Skip, "skipped", "waits"},
 		{"unusable signatures count as none", Evidence{Digest: passed, Signatures: []Signature{noKey, unusable}}, Install, "not signed (checksum ✓)", ""},
 		{"a found key's good signature", Evidence{Digest: passed, Signatures: []Signature{goodF}, Person: true}, AskKey, "signature not trusted (checksum ✓)", ""},
-		{"a found key's good signature, no checksum", Evidence{Signatures: []Signature{goodF}, Person: true}, AskKey, "no checksum", ""},
+		{"a found key's good signature, no checksum", Evidence{Signatures: []Signature{goodF}, Person: true}, AskKey, "not signed, no checksum", ""},
 		{"a found key's good signature, unattended", Evidence{Digest: passed, Signatures: []Signature{goodF}}, Install, "not signed (checksum ✓)", "waits for a run"},
 		{"a found key's good signature, unattended, no checksum", Evidence{Signatures: []Signature{goodF}}, Skip, "skipped", "not yet trusted"},
 		{"a found key's bad signature", Evidence{Digest: passed, Signatures: []Signature{goodF, badF}, Person: true}, Block, "bad signature by the project's key", ""},
@@ -92,8 +95,12 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// TestDecideAlways runs the policy over every combination of the facts
-// and checks the rules that must always hold (6c.8).
+// TestDecideAlways runs the policy over the combinations of the facts the
+// action depends on (the checks, sets of up to three signatures, the
+// trusted and declined keys, the key's judgement, the floor, an older
+// version, someone there) and checks the rules that must always hold
+// (6c.8). The refresh, immutable, the owner and the key's notes only add
+// reasons, and are left at one value.
 func TestDecideAlways(t *testing.T) {
 	outcomes := []Outcome{Absent, Passed, Failed}
 	catalog := []Signature{
@@ -170,6 +177,8 @@ func TestDecideAlways(t *testing.T) {
 											fail("someone there is asked, not skipped")
 										case v.Action == AskKey && trusted != nil:
 											fail("the first-use question only with no key trusted")
+										case v.Action == AskKey && (len(v.Offer) == 0 || bytes.Equal(v.Offer, declined)):
+											fail("the first-use question offers a key, never the declined one")
 										}
 									}
 								}
@@ -223,5 +232,18 @@ func TestJudgeSignatures(t *testing.T) {
 		if j.OK != tt.ok || len(j.Notes) != tt.notes || !j.OK && j.Reason == "" {
 			t.Errorf("JudgeSignatures(%s) = %+v; want OK %v with %d notes", tt.name, j, tt.ok, tt.notes)
 		}
+	}
+}
+
+// TestDecideOffer checks which key the first-use question offers: the
+// first not declined that made a good signature.
+func TestDecideOffer(t *testing.T) {
+	second := []byte{4}
+	e := Evidence{
+		Signatures: []Signature{sigBy(declinedKey, SigGood), sigBy(foundKey, SigGood), sigBy(second, SigGood)},
+		Declined:   declinedKey, Person: true,
+	}
+	if v := Decide(e); v.Action != AskKey || !bytes.Equal(v.Offer, foundKey) {
+		t.Errorf("Decide(good signatures by the declined key, then two others) = %v, offer %X; want the question, offering %X", v.Action, v.Offer, foundKey)
 	}
 }
