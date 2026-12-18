@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -34,6 +35,11 @@ type verifyRun struct {
 	floor   time.Time
 	person  bool
 	missing string // a file listed in the release but gone from GitHub
+	// keyServer answers keys.openpgp.org's paths ("/vks/v1/by-fingerprint/…");
+	// any other path is 404, and nil answers 500 to every request.
+	keyServer map[string][]byte
+	link      string // the user's key link: a path on the key server
+	declined  []byte // the declined key's fingerprint
 }
 
 func (vr verifyRun) run(t *testing.T) (Verification, error) {
@@ -44,9 +50,24 @@ func (vr verifyRun) run(t *testing.T) (Verification, error) {
 	}}}
 	s.AddRepo(repo)
 	host := func(addr string) string { u, _ := url.Parse(addr); return u.Host }
+	ks := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if vr.keyServer == nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		body, ok := vr.keyServer[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(ks.Close)
+	cas := s.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs.Clone()
+	cas.AddCert(ks.Certificate())
 	f := fetch.New(fetch.Options{
-		Hosts:   fetch.Hosts{API: host(s.URL), Downloads: []string{host(s.AssetsURL)}},
-		RootCAs: s.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+		Hosts:   fetch.Hosts{API: host(s.URL), Downloads: []string{host(s.AssetsURL)}, KeyServer: host(ks.URL)},
+		RootCAs: cas,
 	})
 	session := github.NewSession(f, store.NewCache(t.TempDir()), time.Now(), 0)
 	releases, _, _, err := session.Releases(t.Context(), 1, 1)
@@ -75,6 +96,12 @@ func (vr verifyRun) run(t *testing.T) (Verification, error) {
 		Program: store.Program{Name: "app", RepoID: 1},
 		Release: rel, Asset: rel.Assets[0], Path: path,
 		Floor: vr.floor, Person: vr.person,
+	}
+	if vr.link != "" {
+		req.Program.KeyLink = ks.URL + vr.link
+	}
+	if vr.declined != nil {
+		req.Program.DeclinedKey = verify.Fingerprint(vr.declined)
 	}
 	if vr.key != nil {
 		req.Program.TrustedKey = verify.Fingerprint(vr.key.PrimaryKey.Fingerprint)
@@ -183,5 +210,86 @@ func TestVerifyDownloadFails(t *testing.T) {
 	vr := verifyRun{assets: []githubtest.Asset{{ID: 100, Name: "app-1.0-x86_64.AppImage", Data: []byte("app")}}, missing: "SHA256SUMS"}
 	if v, err := vr.run(t); !errors.Is(err, github.ErrAssetGone) {
 		t.Errorf("Verify(SHA256SUMS gone from GitHub) = %v %q, %v; want %v", v.Verdict.Action, v.Verdict.Label, err, github.ErrAssetGone)
+	}
+}
+
+// TestVerifyFirstUse checks first use, no key trusted (6b.2, 6b.3): the
+// key looked up by the signature's issuer at keys.openpgp.org, the user's
+// link and the release's key files, refreshed and judged before it is
+// offered, and the cases where it isn't.
+func TestVerifyFirstUse(t *testing.T) {
+	signedAt := verifyT0.Add(time.Hour)
+	program := []byte("app 1.0")
+	file := githubtest.Asset{ID: 100, Name: "app-1.0-x86_64.AppImage", Data: program}
+	sigFile := func(k *openpgp.Entity) githubtest.Asset {
+		return githubtest.Asset{ID: 101, Name: file.Name + ".asc", Data: verifytest.Sign(t, k, program, verifytest.SignOptions{At: signedAt, Armor: true})}
+	}
+	keyFile := func(k *openpgp.Entity) githubtest.Asset {
+		return githubtest.Asset{ID: 102, Name: "KEYS", Data: verifytest.Public(t, k)}
+	}
+	// served answers keys.openpgp.org's lookups of k: by its primary
+	// fingerprint (the refresh) and its signing subkey's (the signature's
+	// issuer).
+	served := func(k *openpgp.Entity) map[string][]byte {
+		pub := verifytest.Public(t, k)
+		return map[string][]byte{
+			"/vks/v1/by-fingerprint/" + verify.Fingerprint(k.PrimaryKey.Fingerprint):                             pub,
+			"/vks/v1/by-fingerprint/" + verify.Fingerprint(verifytest.SigningSubkey(t, k).PublicKey.Fingerprint): pub,
+		}
+	}
+
+	key := verifytest.NewKey(t, "App", false, verifyT0)
+	// expired: valid when it signed, expired before the release's date.
+	expired := verifytest.NewKey(t, "App", false, verifyT0)
+	verifytest.ExtendSubkey(t, expired, verifytest.SigningSubkey(t, expired), verifyT0, 90*time.Minute)
+	compromised := verifytest.NewKey(t, "App", false, verifyT0)
+	compromisedSig := sigFile(compromised)
+	if err := compromised.Revoke(packet.KeyCompromised, "", verifytest.Config(verifyT0.Add(3*time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name   string
+		vr     verifyRun
+		action verify.Action
+		label  string
+		source verify.SourceKind // the offered key's; 0 for no offer
+		detail string
+	}{
+		{"found at keys.openpgp.org", verifyRun{assets: []githubtest.Asset{file, sigFile(key)}, keyServer: served(key), person: true},
+			verify.AskKey, "signature not trusted (checksum ✓)", verify.FromKeyServer, "keys.openpgp.org: the key, nothing new"},
+		{"only in the release's key file", verifyRun{assets: []githubtest.Asset{file, sigFile(key), keyFile(key)}, keyServer: map[string][]byte{}, person: true},
+			verify.AskKey, "signature not trusted (checksum ✓)", verify.FromRelease, "keys.openpgp.org: none"},
+		{"at the user's link", verifyRun{assets: []githubtest.Asset{file, sigFile(key)}, keyServer: map[string][]byte{"/key.asc": verifytest.Public(t, key)}, link: "/key.asc", person: true},
+			verify.AskKey, "signature not trusted (checksum ✓)", verify.FromLink, "the project's link"},
+		{"keys.openpgp.org down, no other source", verifyRun{assets: []githubtest.Asset{file, sigFile(key)}, person: true},
+			verify.Install, "not signed (checksum ✓)", 0, "keys.openpgp.org:"},
+		{"nobody there", verifyRun{assets: []githubtest.Asset{file, sigFile(key)}, keyServer: served(key)},
+			verify.Install, "not signed (checksum ✓)", 0, "the question waits"},
+		{"declined before", verifyRun{assets: []githubtest.Asset{file, sigFile(key)}, keyServer: served(key), person: true, declined: key.PrimaryKey.Fingerprint},
+			verify.Install, "signature not trusted (checksum ✓)", 0, "result: signature not trusted"},
+		{"expired by the release's date", verifyRun{assets: []githubtest.Asset{file, sigFile(expired)}, keyServer: served(expired), person: true},
+			verify.Install, "signature not trusted (checksum ✓)", 0, "not offered"},
+		{"revoked as compromised", verifyRun{assets: []githubtest.Asset{file, compromisedSig}, keyServer: served(compromised), person: true},
+			verify.Block, "blocked: the project reports its key compromised", 0, "revoked as compromised"},
+	}
+	for _, tt := range tests {
+		v, err := tt.vr.run(t)
+		if err != nil {
+			t.Errorf("Verify(%s) = %v", tt.name, err)
+			continue
+		}
+		var source verify.SourceKind
+		if v.Offer != nil {
+			source = v.Offer.Facts.Source.Kind
+		}
+		hasDetail := slices.ContainsFunc(v.Details, func(l string) bool { return strings.Contains(l, tt.detail) })
+		if v.Verdict.Action != tt.action || v.Verdict.Label != tt.label || source != tt.source || !hasDetail {
+			t.Errorf("Verify(%s) = %v %q, offered from %v, details %q; want %v %q, from %v, a line with %q",
+				tt.name, v.Verdict.Action, v.Verdict.Label, source, v.Details, tt.action, tt.label, tt.source, tt.detail)
+		}
+		if v.Offer != nil && !bytes.Equal(v.Offer.Facts.Fingerprint, v.Verdict.Offer) {
+			t.Errorf("Verify(%s) offers %x, the verdict %x; want the same key", tt.name, v.Offer.Facts.Fingerprint, v.Verdict.Offer)
+		}
 	}
 }

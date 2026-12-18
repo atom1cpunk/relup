@@ -39,6 +39,9 @@ type Verification struct {
 	Findings verify.Findings
 	// Details are the verification details (6c.9).
 	Details []string
+	// Offer is, when the verdict asks the first-use question, the key it
+	// offers; nil otherwise.
+	Offer *KeyOffer
 	// Signed is the date of the newest good signature by the trusted key,
 	// which the install records as the next update's floor (6b.9); zero
 	// unless the verdict installs a file signed by it.
@@ -49,7 +52,9 @@ type Verification struct {
 // check its release offers (6a, 6b, 6c): GitHub's digest, the checksum
 // lists and signature files that may cover it, and, with a trusted key,
 // the key refreshed from its sources and the release's key files first
-// (RefreshKey), then judged at the release's date. The release's small
+// (RefreshKey), then judged at the release's date; with none, the keys
+// that may have made the signatures are looked up for the first-use
+// question (lookUpKeys, chooseKey). The release's small
 // files are downloaded by their IDs, in memory. A file that can't be
 // downloaded, or a stop, is an error, never a result with a check left
 // out; one over the size limit for small files (15.5) counts as none,
@@ -143,6 +148,22 @@ func Verify(ctx context.Context, s *github.Session, f *fetch.Client, l *store.Lo
 	if err != nil {
 		return Verification{}, err
 	}
+	keyNotes := refreshed.Notes
+	var c candidates
+	if key == nil {
+		// First use: the keys that may have made the signatures, then the
+		// checks again with them.
+		c, err = lookUpKeys(ctx, f, r.Program.KeyLink, found.Covering, releaseKeys, now)
+		if err != nil {
+			return Verification{}, err
+		}
+		if len(c.keys) > 0 {
+			found, err = verify.Gather(ctx, c.keys, files, now)
+			if err != nil {
+				return Verification{}, err
+			}
+		}
+	}
 	found.Notes = append(notes, found.Notes...)
 
 	ev := verify.Evidence{
@@ -153,15 +174,21 @@ func Verify(ctx context.Context, s *github.Session, f *fetch.Client, l *store.Lo
 	if declined, err := hex.DecodeString(r.Program.DeclinedKey); err == nil {
 		ev.Declined = declined
 	}
+	v := Verification{Findings: found}
 	if key != nil {
 		ev.Trusted = key.PrimaryKey.Fingerprint
 		ev.Key = verify.JudgeSignatures(key, found.Covering, found.Released, now)
 		if owners := verify.Facts(key, verify.KeySource{}, now).Owners; len(owners) > 0 {
 			ev.Owner = owners[0]
 		}
+		v.Verdict = verify.Decide(ev)
+	} else {
+		v.Verdict, v.Offer, keyNotes, err = chooseKey(ctx, f, r.Program.KeyLink, c, found, ev, releaseKeys, now)
+		if err != nil {
+			return Verification{}, err
+		}
 	}
-	v := Verification{Verdict: verify.Decide(ev), Findings: found}
-	v.Details = verify.Details(v.Verdict, found, r.Release.LeftOut, refreshed.Notes)
+	v.Details = verify.Details(v.Verdict, found, r.Release.LeftOut, keyNotes)
 	if key != nil && v.Verdict.Action == verify.Install {
 		v.Signed = verify.NewestSigned(found.Covering, ev.Trusted)
 	}
