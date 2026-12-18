@@ -20,6 +20,9 @@ import (
 type KeyOffer struct {
 	Key   *openpgp.Entity
 	Facts verify.KeyFacts // what the question shows; Facts.Source is pinned as key_from
+	// judgement is the key's at the release's date (JudgeSignatures),
+	// which passed.
+	judgement verify.KeyJudgement
 }
 
 // candidates are the keys found at first use for a release's signatures,
@@ -173,7 +176,7 @@ func chooseKey(ctx context.Context, f *fetch.Client, link string, c candidates, 
 			refuse(j.Reason)
 			continue
 		}
-		return v, &KeyOffer{Key: key, Facts: verify.Facts(key, src, now)}, notes, nil
+		return v, &KeyOffer{Key: key, Facts: verify.Facts(key, src, now), judgement: j}, notes, nil
 	}
 }
 

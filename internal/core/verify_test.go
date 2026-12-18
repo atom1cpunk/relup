@@ -44,6 +44,13 @@ type verifyRun struct {
 
 func (vr verifyRun) run(t *testing.T) (Verification, error) {
 	t.Helper()
+	_, v, err := vr.runReq(t)
+	return v, err
+}
+
+// runReq is run, also returning the request.
+func (vr verifyRun) runReq(t *testing.T) (VerifyRequest, Verification, error) {
+	t.Helper()
 	s := githubtest.NewServer(t)
 	repo := githubtest.Repo{ID: 1, Owner: "o", Name: "app", Releases: []githubtest.Release{{
 		ID: 10, TagName: "v1.0", PublishedAt: verifyT0.Add(2 * time.Hour), Assets: vr.assets,
@@ -111,7 +118,8 @@ func (vr verifyRun) run(t *testing.T) (Verification, error) {
 			t.Fatal(err)
 		}
 	}
-	return Verify(t.Context(), session, f, lock, dirs, req, verifyT0.Add(24*time.Hour))
+	v, err := Verify(t.Context(), session, f, lock, dirs, req, verifyT0.Add(24*time.Hour))
+	return req, v, err
 }
 
 // TestVerify checks a downloaded program file by what its release offers:

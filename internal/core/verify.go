@@ -42,6 +42,10 @@ type Verification struct {
 	// Offer is, when the verdict asks the first-use question, the key it
 	// offers; nil otherwise.
 	Offer *KeyOffer
+	// ev and keyNotes are what the verdict was decided from, for deciding
+	// again once the person answers (Answer).
+	ev       verify.Evidence
+	keyNotes []string
 	// Signed is the date of the newest good signature by the trusted key,
 	// which the install records as the next update's floor (6b.9); zero
 	// unless the verdict installs a file signed by it.
@@ -188,6 +192,7 @@ func Verify(ctx context.Context, s *github.Session, f *fetch.Client, l *store.Lo
 			return Verification{}, err
 		}
 	}
+	v.ev, v.keyNotes = ev, keyNotes
 	v.Details = verify.Details(v.Verdict, found, r.Release.LeftOut, keyNotes)
 	if key != nil && v.Verdict.Action == verify.Install {
 		v.Signed = verify.NewestSigned(found.Covering, ev.Trusted)
