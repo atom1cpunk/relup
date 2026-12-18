@@ -1106,7 +1106,7 @@ func TestKeyThatSignedLimits(t *testing.T) {
 	if n := keySize(trusted); n > 8<<10 || len(trusted.Identities[name].OtherCertifications) != 0 {
 		t.Errorf("KeyThatSigned(a key padded to %d bytes) = %d bytes, %d other certifications; want the bare key", len(file), n, len(trusted.Identities[name].OtherCertifications))
 	}
-	if len(notes) != 1 || !strings.Contains(notes[0], "rejected a direct-key signature") {
+	if len(notes) != 1 || !strings.Contains(notes[0], refusedNote+"a direct-key signature") {
 		t.Errorf("KeyThatSigned(a key with a padded direct-key signature) notes = %q; want it rejected", notes)
 	}
 	if _, err := LoadTrusted(Fingerprint(key.PrimaryKey.Fingerprint), mustSerialize(t, trusted)); err != nil {

@@ -86,7 +86,7 @@ func ReadKeys(data []byte) (keys openpgp.EntityList, skipped []string, err error
 				return nil, skipped, err
 			}
 			for _, r := range rejected {
-				skipped = append(skipped, "a revocation relup can't keep: "+r)
+				skipped = append(skipped, refusedNote+r)
 			}
 		}
 	}
@@ -336,7 +336,7 @@ func KeyThatSigned(keys openpgp.EntityList, sigs []Signature) (key *openpgp.Enti
 				return nil, nil, err
 			}
 			for _, r := range rejected {
-				notes = append(notes, "rejected "+r)
+				notes = append(notes, refusedNote+r)
 			}
 		}
 		if key != nil {
@@ -939,6 +939,16 @@ func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources 
 		}
 	}
 	fpr := key.PrimaryKey.Fingerprint
+	// refuse notes what Merge refused once, whichever source or path it
+	// came by: the same key file often holds it twice (ReadKeys, then the
+	// merge), and several sources may serve it.
+	refused := map[string]bool{}
+	refuse := func(src, what string) {
+		if !refused[what] {
+			refused[what] = true
+			note("%s: %s%s", src, refusedNote, what)
+		}
+	}
 	merge := func(src string, fresh *openpgp.Entity) {
 		changed, rejected, err := Merge(key, fresh)
 		if err != nil {
@@ -947,7 +957,7 @@ func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources 
 		}
 		r.Changed = r.Changed || changed
 		for _, x := range rejected {
-			note("%s: rejected %s", src, x)
+			refuse(src, x)
 		}
 	}
 	var cands []loneRevocation
@@ -982,6 +992,10 @@ func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources 
 			return
 		}
 		for _, s := range skipped {
+			if what, ok := strings.CutPrefix(s, refusedNote); ok {
+				refuse(src.String(), what)
+				continue
+			}
 			note("%v: skipped %s", src, s)
 		}
 		found := false
@@ -1028,6 +1042,10 @@ const (
 	maxLoneRevocations  = 64   // read from one file
 	maxRevocationChecks = 1024 // signature checks in one matchRevocations
 )
+
+// refusedNote starts the note on what Merge refused: "not kept: a
+// binding of subkey …: 8195 bytes of unsigned data".
+const refusedNote = "not kept: "
 
 // leftOut and tooMany are the notes when a limit is reached.
 func leftOut() string {
