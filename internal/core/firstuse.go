@@ -16,13 +16,19 @@ import (
 )
 
 // A KeyOffer is the key the first-use question offers (6b.3): refreshed
-// from every source and valid at the release's date.
+// from its sources (one that fails is a note) and valid at the release's
+// date.
 type KeyOffer struct {
-	Key   *openpgp.Entity
-	Facts verify.KeyFacts // what the question shows; Facts.Source is pinned as key_from
+	Key *openpgp.Entity
+	// Facts are what the question shows; Facts.Source is pinned as
+	// key_from, and Facts.Confirmed are only the owners keys.openpgp.org's
+	// own copy holds.
+	Facts verify.KeyFacts
 	// judgement is the key's at the release's date (JudgeSignatures),
-	// which passed.
+	// which passed; refreshed, whether its refresh reached the source it
+	// is pinned from (Refreshed.Refreshed).
 	judgement verify.KeyJudgement
+	refreshed bool
 }
 
 // candidates are the keys found at first use for a release's signatures,
@@ -30,7 +36,10 @@ type KeyOffer struct {
 type candidates struct {
 	keys    openpgp.EntityList
 	sources map[string]verify.KeySource // by primary fingerprint
-	notes   []string                    // what each source gave, for the details
+	// confirmed are, by primary fingerprint, the owners of the copies
+	// keys.openpgp.org served: the only ones whose email it confirmed.
+	confirmed map[string][]string
+	notes     []string // what each source gave, for the details
 }
 
 func (c *candidates) add(keys openpgp.EntityList, src verify.KeySource, now time.Time) {
@@ -44,6 +53,11 @@ func (c *candidates) add(keys openpgp.EntityList, src verify.KeySource, now time
 		if _, ok := c.sources[fpr]; !ok {
 			c.sources[fpr] = src
 		}
+		for _, o := range verify.Facts(k, src, now).Confirmed {
+			if !slices.Contains(c.confirmed[fpr], o) {
+				c.confirmed[fpr] = append(c.confirmed[fpr], o)
+			}
+		}
 	}
 }
 
@@ -54,7 +68,7 @@ func (c *candidates) add(keys openpgp.EntityList, src verify.KeySource, now time
 // skipped, since an outage must not stop the check; only a stop is an
 // error.
 func lookUpKeys(ctx context.Context, f *fetch.Client, link string, sigs []verify.Signature, releaseKeys map[string][]byte, now time.Time) (candidates, error) {
-	c := candidates{sources: map[string]verify.KeySource{}}
+	c := candidates{sources: map[string]verify.KeySource{}, confirmed: map[string][]string{}}
 	note := func(src verify.KeySource, format string, args ...any) {
 		c.notes = append(c.notes, fmt.Sprintf("%v: ", src)+fmt.Sprintf(format, args...))
 	}
@@ -114,40 +128,63 @@ func lookUpKeys(ctx context.Context, f *fetch.Client, link string, sigs []verify
 	return c, nil
 }
 
-// chooseKey runs the first-use decision (S3.6): Decide; when it would ask
+// A firstUse is what choosing a key at first use needs, kept so the
+// choice can run again after a no (Answer).
+type firstUse struct {
+	link        string
+	c           candidates
+	found       verify.Findings
+	releaseKeys map[string][]byte
+	now         time.Time
+}
+
+// compromise returns the judgement naming a compromise when any copy of a
+// key found for a signature covering the file is revoked as compromised
+// (6b.11): it blocks before anything is offered, with or without someone
+// there, whichever source the revocation came from and whether or not
+// go-crypto checked the signature with that copy.
+func (u *firstUse) compromise() (verify.KeyJudgement, bool) {
+	for _, k := range u.c.keys {
+		signed := slices.ContainsFunc(u.found.Covering, func(s verify.Signature) bool {
+			return (s.Result == verify.SigGood || s.Result == verify.SigBad) && bytes.Equal(s.Primary, k.PrimaryKey.Fingerprint)
+		})
+		if !signed {
+			continue
+		}
+		if j := verify.JudgeSignatures(k, u.found.Covering, u.found.Released, u.now); j.Compromised {
+			return j, true
+		}
+	}
+	return verify.KeyJudgement{}, false
+}
+
+// choose runs the first-use decision (S3.6): Decide; when it would ask
 // about a key, that key, made from every copy the sources gave
 // (KeyThatSigned), is refreshed from every source and judged at the
 // release's date; one that can't be kept, or fails, is refused (a
 // compromise blocks, 6b.11) and Decide runs again, so the next key that
 // signed may be offered. Each pass refuses one more key, so the loop ends.
 // It returns the verdict, the key offered (nil unless the verdict asks
-// about it) and what the sources and the refresh said.
-func chooseKey(ctx context.Context, f *fetch.Client, link string, c candidates, found verify.Findings, ev verify.Evidence, releaseKeys map[string][]byte, now time.Time) (verify.Verdict, *KeyOffer, []string, error) {
-	notes := c.notes
-	// A key revoked as compromised makes its signatures bad (go-crypto):
-	// the block names the compromise (6b.11).
-	for _, k := range c.keys {
-		if j := verify.JudgeSignatures(k, found.Covering, found.Released, now); j.Compromised && hasBad(found.Covering, k.PrimaryKey.Fingerprint) {
-			ev.Key = j
-			break
-		}
-	}
+// about it), the evidence with the refusals, and what the sources and the
+// refreshes said.
+func (u *firstUse) choose(ctx context.Context, f *fetch.Client, ev verify.Evidence) (verify.Verdict, *KeyOffer, verify.Evidence, []string, error) {
+	notes := slices.Clone(u.c.notes)
 	for {
 		v := verify.Decide(ev)
 		if v.Action != verify.AskKey {
-			return v, nil, notes, nil
+			return v, nil, ev, notes, nil
 		}
 		refuse := func(why string) {
 			notes = append(notes, fmt.Sprintf("key %s not offered: %s", verify.Fingerprint(v.Offer), why))
 			ev.Refused = append(ev.Refused, v.Offer)
 		}
 		var sigs []verify.Signature
-		for _, s := range found.Covering {
+		for _, s := range u.found.Covering {
 			if bytes.Equal(s.Primary, v.Offer) {
 				sigs = append(sigs, s)
 			}
 		}
-		key, kept, err := verify.KeyThatSigned(c.keys, sigs)
+		key, kept, err := verify.KeyThatSigned(u.c.keys, sigs)
 		notes = append(notes, kept...)
 		switch {
 		case err != nil:
@@ -157,17 +194,17 @@ func chooseKey(ctx context.Context, f *fetch.Client, link string, c candidates, 
 			refuse("no copy of it could be kept")
 			continue
 		}
-		src := c.sources[string(v.Offer)]
+		src := u.c.sources[string(v.Offer)]
 		sources := []verify.KeySource{{Kind: verify.FromKeyServer}}
-		if link != "" {
-			sources = append(sources, verify.KeySource{Kind: verify.FromLink, Link: link})
+		if u.link != "" {
+			sources = append(sources, verify.KeySource{Kind: verify.FromLink, Link: u.link})
 		}
-		r, err := verify.Refresh(ctx, f, key, sources, releaseKeys, src.Kind)
+		r, err := verify.Refresh(ctx, f, key, sources, u.releaseKeys, src.Kind)
 		notes = append(notes, r.Notes...)
 		if err != nil {
-			return verify.Verdict{}, nil, notes, err
+			return verify.Verdict{}, nil, ev, notes, err
 		}
-		j := verify.JudgeSignatures(key, found.Covering, found.Released, now)
+		j := verify.JudgeSignatures(key, u.found.Covering, u.found.Released, u.now)
 		switch {
 		case j.Compromised:
 			ev.Key = j
@@ -176,14 +213,13 @@ func chooseKey(ctx context.Context, f *fetch.Client, link string, c candidates, 
 			refuse(j.Reason)
 			continue
 		}
-		return v, &KeyOffer{Key: key, Facts: verify.Facts(key, src, now), judgement: j}, notes, nil
+		facts := verify.Facts(key, src, u.now)
+		facts.Confirmed = nil
+		for _, o := range facts.Owners {
+			if slices.Contains(u.c.confirmed[string(v.Offer)], o) {
+				facts.Confirmed = append(facts.Confirmed, o)
+			}
+		}
+		return v, &KeyOffer{Key: key, Facts: facts, judgement: j, refreshed: r.Refreshed}, ev, notes, nil
 	}
-}
-
-// hasBad reports whether a bad signature among sigs was made by the key
-// with primary fingerprint fpr.
-func hasBad(sigs []verify.Signature, fpr []byte) bool {
-	return slices.ContainsFunc(sigs, func(s verify.Signature) bool {
-		return s.Result == verify.SigBad && bytes.Equal(s.Primary, fpr)
-	})
 }

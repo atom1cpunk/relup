@@ -1,18 +1,22 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
+	"github.com/atom1cpunk/relup/internal/fetch"
 	"github.com/atom1cpunk/relup/internal/store"
 	"github.com/atom1cpunk/relup/internal/verify"
 )
 
 // UI is how core asks the person running relup (GO-PLAN.md §5): the plain
 // front end, the TUI, and a scripted fake in core's tests. A security
-// question is never answered for the person: with nobody there, or under
-// --yes, an implementation fails rather than answer.
+// question is never answered for the person: --yes doesn't answer it
+// (someone there is asked), and with nobody there an implementation fails
+// rather than answer.
 type UI interface {
 	// TrustKey asks the first-use question for program's key (6b.3): its
 	// facts, with no default and the verification details on request.
@@ -29,53 +33,63 @@ const notInstalled = "not installed: no checksum or signature"
 // Answer asks the person what v's verdict leaves to them (6b.3, 6c.4)
 // and returns the verification decided again with the answers, and the
 // program with them recorded: a key trusted (trusted_key, key_from, and
-// in key its public key for state.json) or declined (declined_key). A
-// decline is decided again, so with no checksum the unverified question
-// follows. After a no to that one the verdict is Skip, labelled
-// notInstalled. A verdict that would ask with nobody there is an error:
-// Decide never gives one, and no question is answered for the person
-// (6c.7). The caller saves the program (SaveTrust, or with a new
-// program).
-func Answer(ctx context.Context, ui UI, r VerifyRequest, v Verification) (Verification, store.Program, []byte, error) {
+// in key its public key for state.json) or declined (added to
+// declined_keys). After a no, the next key that signed, neither declined
+// nor refused, is refreshed, judged and offered in turn (f fetches for
+// the refresh); each no declines one more key, so the questions end. With
+// no checksum the unverified question follows; after a no to it the
+// verdict is Skip, labelled notInstalled. A verdict that would ask with
+// nobody there is an error: Decide never gives one, and no question is
+// answered for the person (6c.7). On any error the program comes back
+// unchanged, so nothing half answered is saved. The caller saves the
+// program (SaveTrust, or with a new program).
+func Answer(ctx context.Context, ui UI, f *fetch.Client, r VerifyRequest, v Verification) (Verification, store.Program, []byte, error) {
 	p := r.Program
-	var key []byte
+	p.DeclinedKeys = slices.Clone(p.DeclinedKeys)
 	ask := v.Verdict.Action == verify.AskKey || v.Verdict.Action == verify.AskUnverified
 	if ask && !r.Person {
-		return v, p, nil, errors.New("a security question with nobody to answer it")
+		return v, r.Program, nil, errors.New("a security question with nobody to answer it")
 	}
-	if v.Verdict.Action == verify.AskKey {
-		if v.Offer == nil {
-			return v, p, nil, errors.New("the first-use question without a key to offer")
+	var key []byte
+	for v.Verdict.Action == verify.AskKey {
+		if v.Offer == nil || v.first == nil {
+			return v, r.Program, nil, errors.New("the first-use question without a key to offer")
 		}
 		yes, err := ui.TrustKey(ctx, p.Name, v.Offer.Facts, v.Details)
 		if err != nil {
-			return v, p, nil, err
+			return v, r.Program, nil, err
 		}
-		fpr := v.Offer.Facts.Fingerprint
-		if yes {
-			key, err = verify.SerializeKey(v.Offer.Key)
-			if err != nil {
-				return v, p, nil, fmt.Errorf("keeping the key: %w", err)
-			}
-			p.TrustedKey, p.KeyFrom, p.DeclinedKey = verify.Fingerprint(fpr), keyFromName(v.Offer.Facts.Source.Kind), ""
-			v.ev.Trusted, v.ev.Key, v.ev.Refreshed = fpr, v.Offer.judgement, true
-			if len(v.Offer.Facts.Owners) > 0 {
-				v.ev.Owner = v.Offer.Facts.Owners[0]
-			}
-		} else {
-			p.DeclinedKey = verify.Fingerprint(fpr)
-			v.ev.Declined = fpr
-		}
+		o := v.Offer
+		fpr := o.Facts.Fingerprint
 		v.Offer = nil
-		v.Verdict = verify.Decide(v.ev)
-		if yes && v.Verdict.Action == verify.Install {
-			v.Signed = verify.NewestSigned(v.Findings.Covering, fpr)
+		if yes {
+			key, err = verify.SerializeKey(o.Key)
+			if err != nil {
+				return v, r.Program, nil, fmt.Errorf("keeping the key: %w", err)
+			}
+			p.TrustedKey, p.KeyFrom, p.DeclinedKeys = verify.Fingerprint(fpr), keyFromName(o.Facts.Source.Kind), nil
+			v.ev.Trusted, v.ev.Key, v.ev.Refreshed = fpr, o.judgement, o.refreshed
+			v.ev.Owner = cmp.Or(first(o.Facts.Confirmed), first(o.Facts.Owners))
+			v.Verdict = verify.Decide(v.ev)
+			if v.Verdict.Action == verify.Install {
+				v.Signed = verify.NewestSigned(v.Findings.Covering, fpr)
+			}
+			break
 		}
+		p.DeclinedKeys = append(p.DeclinedKeys, verify.Fingerprint(fpr))
+		v.ev.Declined = append(v.ev.Declined, fpr)
+		var notes []string
+		v.Verdict, v.Offer, v.ev, notes, err = v.first.choose(ctx, f, v.ev)
+		if err != nil {
+			return v, r.Program, nil, err
+		}
+		v.keyNotes = append(v.keyNotes, notes...) // Details shows a line once
+		v.Details = verify.Details(v.Verdict, v.Findings, r.Release.LeftOut, v.keyNotes)
 	}
 	if v.Verdict.Action == verify.AskUnverified {
 		yes, err := ui.InstallUnverified(ctx, r.Asset.Name)
 		if err != nil {
-			return v, p, key, err
+			return v, r.Program, nil, err
 		}
 		if yes {
 			v.Verdict.Action = verify.Install
@@ -85,6 +99,14 @@ func Answer(ctx context.Context, ui UI, r VerifyRequest, v Verification) (Verifi
 	}
 	v.Details = verify.Details(v.Verdict, v.Findings, r.Release.LeftOut, v.keyNotes)
 	return v, p, key, nil
+}
+
+// first returns the first of s, or "".
+func first(s []string) string {
+	if len(s) == 0 {
+		return ""
+	}
+	return s[0]
 }
 
 // keyFromName is key_from's value for a source (store.Program.KeyFrom).
@@ -120,7 +142,7 @@ func SaveTrust(l *store.Lock, d store.Dirs, p store.Program, key []byte) error {
 		if err != nil {
 			return err
 		}
-		c.Programs[i].TrustedKey, c.Programs[i].KeyFrom, c.Programs[i].DeclinedKey = p.TrustedKey, p.KeyFrom, p.DeclinedKey
+		c.Programs[i].TrustedKey, c.Programs[i].KeyFrom, c.Programs[i].DeclinedKeys = p.TrustedKey, p.KeyFrom, p.DeclinedKeys
 		return nil
 	})
 	if err != nil {

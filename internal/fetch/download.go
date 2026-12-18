@@ -151,7 +151,7 @@ func (c *Client) download(ctx context.Context, u *url.URL, size int64, w io.Writ
 		}
 	}
 	if resp.ContentLength > size {
-		return fmt.Errorf("downloading %s: %d bytes, %d declared: %w", redact(u), resp.ContentLength, size, ErrTooLarge)
+		return fmt.Errorf("downloading %s: %d bytes, %d declared: %w", redact(u), resp.ContentLength, size, ErrLargerThanDeclared)
 	}
 	n, err := io.Copy(w, io.LimitReader(resp.Body, size+1))
 	if err != nil {
@@ -159,7 +159,7 @@ func (c *Client) download(ctx context.Context, u *url.URL, size int64, w io.Writ
 	}
 	switch {
 	case n > size:
-		return fmt.Errorf("downloading %s: more than the %d bytes declared: %w", redact(u), size, ErrTooLarge)
+		return fmt.Errorf("downloading %s: more than the %d bytes declared: %w", redact(u), size, ErrLargerThanDeclared)
 	case n < size:
 		return fmt.Errorf("downloading %s: %d of %d bytes: %w", redact(u), n, size, errShort)
 	}

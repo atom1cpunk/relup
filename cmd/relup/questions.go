@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,8 +15,8 @@ import (
 // The plain front end asks core's questions.
 var _ core.UI = (*app)(nil)
 
-// TrustKey asks the first-use question (6b.3): the key's owner as a
-// claim, its fingerprint, source and creation date, with no default; "d"
+// TrustKey asks the first-use question (6b.3): the key's owners as
+// claims, "email confirmed" only by those keys.openpgp.org published, its fingerprint, source and creation date, with no default; "d"
 // shows the verification details (6c.9). --yes never answers it, and with
 // nobody to answer it fails.
 func (a *app) TrustKey(ctx context.Context, program string, f verify.KeyFacts, details []string) (bool, error) {
@@ -23,10 +24,14 @@ func (a *app) TrustKey(ctx context.Context, program string, f verify.KeyFacts, d
 	fmt.Fprintf(&b, "%s is signed by a key relup doesn't trust yet.\n", program)
 	owner := "claims no owner"
 	if len(f.Owners) > 0 {
-		owner = "claims to be " + strings.Join(f.Owners, "; ")
-		if f.Confirmed {
-			owner += " (email confirmed)"
+		var claims []string
+		for _, o := range f.Owners {
+			if slices.Contains(f.Confirmed, o) {
+				o += " (email confirmed)"
+			}
+			claims = append(claims, o)
 		}
+		owner = "claims to be " + strings.Join(claims, "; ")
 	}
 	fmt.Fprintf(&b, "  Key:         %s\n", safetext.Line(owner))
 	fmt.Fprintf(&b, "  Fingerprint: %s\n", groupedFingerprint(f.Fingerprint))

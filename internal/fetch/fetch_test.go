@@ -166,7 +166,7 @@ func TestDownloadFileFails(t *testing.T) {
 		{
 			name:    "larger than declared",
 			size:    5,
-			wantErr: func(err error) bool { return errors.Is(err, ErrTooLarge) },
+			wantErr: func(err error) bool { return errors.Is(err, ErrLargerThanDeclared) && !errors.Is(err, ErrTooLarge) },
 		},
 		{
 			name:    "smaller than declared",
@@ -275,7 +275,7 @@ func TestDownloadSmall(t *testing.T) {
 		limit   int64
 		wantErr func(error) bool
 	}{
-		{"larger than declared", path, 5, 0, func(err error) bool { return errors.Is(err, ErrTooLarge) }},
+		{"larger than declared", path, 5, 0, func(err error) bool { return errors.Is(err, ErrLargerThanDeclared) && !errors.Is(err, ErrTooLarge) }},
 		{"smaller than declared", path, 20, 0, func(err error) bool { return errors.Is(err, errShort) }},
 		{"over the limit", path, 10, 9, func(err error) bool { return errors.Is(err, ErrTooLarge) }},
 		{"not found", githubtest.AssetPath(1, 999), 10, 0, func(err error) bool { var e *StatusError; return errors.As(err, &e) && e.Status == 404 }},

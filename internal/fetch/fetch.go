@@ -201,8 +201,13 @@ func (e *StatusError) Error() string {
 // ErrStalled reports a body that received nothing for the idle time.
 var ErrStalled = errors.New("no data received for too long")
 
-// ErrTooLarge reports an answer larger than its limit or declared size.
+// ErrTooLarge reports an answer, or a file's declared size, over relup's
+// limit for it.
 var ErrTooLarge = errors.New("larger than allowed")
+
+// ErrLargerThanDeclared reports a download that brought more than the
+// size GitHub listed: a failed download, never a file over a limit.
+var ErrLargerThanDeclared = errors.New("larger than its listed size")
 
 // A row is one kind of request: the hosts it may start at, the hosts its
 // redirects may lead to, and whether it may carry the token.

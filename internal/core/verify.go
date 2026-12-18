@@ -42,10 +42,12 @@ type Verification struct {
 	// Offer is, when the verdict asks the first-use question, the key it
 	// offers; nil otherwise.
 	Offer *KeyOffer
-	// ev and keyNotes are what the verdict was decided from, for deciding
-	// again once the person answers (Answer).
+	// ev, keyNotes and first are what the verdict was decided from, for
+	// deciding again once the person answers (Answer); first is nil
+	// unless no key is trusted.
 	ev       verify.Evidence
 	keyNotes []string
+	first    *firstUse
 	// Signed is the date of the newest good signature by the trusted key,
 	// which the install records as the next update's floor (6b.9); zero
 	// unless the verdict installs a file signed by it.
@@ -58,7 +60,7 @@ type Verification struct {
 // the key refreshed from its sources and the release's key files first
 // (RefreshKey), then judged at the release's date; with none, the keys
 // that may have made the signatures are looked up for the first-use
-// question (lookUpKeys, chooseKey). The release's small
+// question (lookUpKeys, firstUse.choose). The release's small
 // files are downloaded by their IDs, in memory. A file that can't be
 // downloaded, or a stop, is an error, never a result with a check left
 // out; one over the size limit for small files (15.5) counts as none,
@@ -153,11 +155,11 @@ func Verify(ctx context.Context, s *github.Session, f *fetch.Client, l *store.Lo
 		return Verification{}, err
 	}
 	keyNotes := refreshed.Notes
-	var c candidates
+	var first *firstUse
 	if key == nil {
 		// First use: the keys that may have made the signatures, then the
 		// checks again with them.
-		c, err = lookUpKeys(ctx, f, r.Program.KeyLink, found.Covering, releaseKeys, now)
+		c, err := lookUpKeys(ctx, f, r.Program.KeyLink, found.Covering, releaseKeys, now)
 		if err != nil {
 			return Verification{}, err
 		}
@@ -167,6 +169,7 @@ func Verify(ctx context.Context, s *github.Session, f *fetch.Client, l *store.Lo
 				return Verification{}, err
 			}
 		}
+		first = &firstUse{link: r.Program.KeyLink, c: c, releaseKeys: releaseKeys, now: now}
 	}
 	found.Notes = append(notes, found.Notes...)
 
@@ -175,8 +178,10 @@ func Verify(ctx context.Context, s *github.Session, f *fetch.Client, l *store.Lo
 		Floor: r.Floor, Older: r.Older, Refreshed: refreshed.Refreshed,
 		Immutable: r.Release.Immutable, Person: r.Person,
 	}
-	if declined, err := hex.DecodeString(r.Program.DeclinedKey); err == nil {
-		ev.Declined = declined
+	for _, k := range r.Program.DeclinedKeys {
+		if declined, err := hex.DecodeString(k); err == nil {
+			ev.Declined = append(ev.Declined, declined)
+		}
 	}
 	v := Verification{Findings: found}
 	if key != nil {
@@ -187,10 +192,15 @@ func Verify(ctx context.Context, s *github.Session, f *fetch.Client, l *store.Lo
 		}
 		v.Verdict = verify.Decide(ev)
 	} else {
-		v.Verdict, v.Offer, keyNotes, err = chooseKey(ctx, f, r.Program.KeyLink, c, found, ev, releaseKeys, now)
+		first.found = found
+		if j, ok := first.compromise(); ok {
+			ev.Key = j
+		}
+		v.Verdict, v.Offer, ev, keyNotes, err = first.choose(ctx, f, ev)
 		if err != nil {
 			return Verification{}, err
 		}
+		v.first = first
 	}
 	v.ev, v.keyNotes = ev, keyNotes
 	v.Details = verify.Details(v.Verdict, found, r.Release.LeftOut, keyNotes)

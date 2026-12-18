@@ -40,16 +40,18 @@ type verifyRun struct {
 	keyServer map[string][]byte
 	link      string // the user's key link: a path on the key server
 	declined  []byte // the declined key's fingerprint
+	shrink    string // a file whose listed size is made smaller than it is
 }
 
 func (vr verifyRun) run(t *testing.T) (Verification, error) {
 	t.Helper()
-	_, v, err := vr.runReq(t)
+	_, v, _, err := vr.runReq(t)
 	return v, err
 }
 
-// runReq is run, also returning the request.
-func (vr verifyRun) runReq(t *testing.T) (VerifyRequest, Verification, error) {
+// runReq is run, also returning the request and the fetch client, which
+// Answer refreshes with.
+func (vr verifyRun) runReq(t *testing.T) (VerifyRequest, Verification, *fetch.Client, error) {
 	t.Helper()
 	s := githubtest.NewServer(t)
 	repo := githubtest.Repo{ID: 1, Owner: "o", Name: "app", Releases: []githubtest.Release{{
@@ -82,6 +84,11 @@ func (vr verifyRun) runReq(t *testing.T) (VerifyRequest, Verification, error) {
 		t.Fatalf("Releases() = %v, %v", releases, err)
 	}
 	rel := releases[0]
+	for i := range rel.Assets {
+		if rel.Assets[i].Name == vr.shrink {
+			rel.Assets[i].Size = 10
+		}
+	}
 	if vr.missing != "" {
 		rel.Assets = append(rel.Assets, github.Asset{ID: 999, Name: vr.missing, Size: 10, Uploaded: verifyT0})
 	}
@@ -108,7 +115,7 @@ func (vr verifyRun) runReq(t *testing.T) (VerifyRequest, Verification, error) {
 		req.Program.KeyLink = ks.URL + vr.link
 	}
 	if vr.declined != nil {
-		req.Program.DeclinedKey = verify.Fingerprint(vr.declined)
+		req.Program.DeclinedKeys = []string{verify.Fingerprint(vr.declined)}
 	}
 	if vr.key != nil {
 		req.Program.TrustedKey = verify.Fingerprint(vr.key.PrimaryKey.Fingerprint)
@@ -119,7 +126,7 @@ func (vr verifyRun) runReq(t *testing.T) (VerifyRequest, Verification, error) {
 		}
 	}
 	v, err := Verify(t.Context(), session, f, lock, dirs, req, verifyT0.Add(24*time.Hour))
-	return req, v, err
+	return req, v, f, err
 }
 
 // TestVerify checks a downloaded program file by what its release offers:
@@ -299,5 +306,79 @@ func TestVerifyFirstUse(t *testing.T) {
 		if v.Offer != nil && !bytes.Equal(v.Offer.Facts.Fingerprint, v.Verdict.Offer) {
 			t.Errorf("Verify(%s) offers %x, the verdict %x; want the same key", tt.name, v.Offer.Facts.Fingerprint, v.Verdict.Offer)
 		}
+	}
+}
+
+// TestVerifyConfirmedOwners checks that only the identities
+// keys.openpgp.org published are shown as confirmed (6b.3), not ones a
+// release's key file adds to the same key.
+func TestVerifyConfirmedOwners(t *testing.T) {
+	key := verifytest.NewKey(t, "App", false, verifyT0)
+	served := verifytest.Public(t, key)
+	if err := key.AddUserId("Project Security", "", "security@project.example", verifytest.Config(verifyT0, false)); err != nil {
+		t.Fatal(err)
+	}
+	program := []byte("app 1.0")
+	file := githubtest.Asset{ID: 100, Name: "app-1.0-x86_64.AppImage", Data: program}
+	vr := verifyRun{
+		assets: []githubtest.Asset{file,
+			{ID: 101, Name: file.Name + ".asc", Data: verifytest.Sign(t, key, program, verifytest.SignOptions{At: verifyT0.Add(time.Hour), Armor: true})},
+			{ID: 102, Name: "KEYS", Data: verifytest.Public(t, key)},
+		},
+		keyServer: map[string][]byte{
+			"/vks/v1/by-fingerprint/" + verify.Fingerprint(key.PrimaryKey.Fingerprint):                             served,
+			"/vks/v1/by-fingerprint/" + verify.Fingerprint(verifytest.SigningSubkey(t, key).PublicKey.Fingerprint): served,
+		},
+		person: true,
+	}
+	v, err := vr.run(t)
+	if err != nil || v.Offer == nil {
+		t.Fatalf("Verify() = %v, offer %v, %v", v.Verdict.Action, v.Offer, err)
+	}
+	f := v.Offer.Facts
+	if !slices.Equal(f.Confirmed, []string{"App <release@example.invalid>"}) || len(f.Owners) != 2 {
+		t.Errorf("Verify() offer: owners %q, confirmed %q; want both owners, only App's confirmed", f.Owners, f.Confirmed)
+	}
+}
+
+// TestVerifyCompromiseInAnotherCopy checks that a compromise published in
+// one source's copy of the key blocks at first use (6b.11), with or
+// without someone there, though go-crypto checked the signature with a
+// clean copy from another.
+func TestVerifyCompromiseInAnotherCopy(t *testing.T) {
+	k := verifytest.NewKey(t, "App", false, verifyT0)
+	pub := verifytest.Public(t, k)
+	served := map[string][]byte{
+		"/vks/v1/by-fingerprint/" + verify.Fingerprint(k.PrimaryKey.Fingerprint):                             pub,
+		"/vks/v1/by-fingerprint/" + verify.Fingerprint(verifytest.SigningSubkey(t, k).PublicKey.Fingerprint): pub,
+	}
+	program := []byte("app 1.0")
+	sig := verifytest.Sign(t, k, program, verifytest.SignOptions{At: verifyT0.Add(time.Hour), Armor: true})
+	if err := k.Revoke(packet.KeyCompromised, "", verifytest.Config(verifyT0.Add(3*time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	file := githubtest.Asset{ID: 100, Name: "app-1.0-x86_64.AppImage", Data: program}
+	for _, person := range []bool{true, false} {
+		vr := verifyRun{assets: []githubtest.Asset{file,
+			{ID: 101, Name: file.Name + ".asc", Data: sig},
+			{ID: 102, Name: "KEYS", Data: verifytest.Public(t, k)},
+		}, keyServer: served, person: person}
+		v, err := vr.run(t)
+		if err != nil || v.Verdict.Action != verify.Block || !strings.Contains(v.Verdict.Label, "compromised") {
+			t.Errorf("Verify(person %v, the key revoked as compromised in the release's KEYS only) = %v %q, %v; want blocked, compromised", person, v.Verdict.Action, v.Verdict.Label, err)
+		}
+	}
+}
+
+// TestVerifyLargerThanListed checks that a small file that downloads
+// larger than GitHub listed it fails the check: a failed download, never
+// a file over the limit that counts as none.
+func TestVerifyLargerThanListed(t *testing.T) {
+	vr := verifyRun{assets: []githubtest.Asset{
+		{ID: 100, Name: "app-1.0-x86_64.AppImage", Data: []byte("app 1.0")},
+		{ID: 101, Name: "SHA256SUMS", Data: []byte(strings.Repeat("0", 64) + "  app-1.0-x86_64.AppImage\n")},
+	}, shrink: "SHA256SUMS"}
+	if v, err := vr.run(t); !errors.Is(err, fetch.ErrLargerThanDeclared) {
+		t.Errorf("Verify(SHA256SUMS larger than listed) = %v %q, %v; want %v", v.Verdict.Action, v.Verdict.Label, err, fetch.ErrLargerThanDeclared)
 	}
 }

@@ -25,8 +25,8 @@ func questionApp(t *testing.T, stdin string, person bool) (*app, *bytes.Buffer) 
 func TestTrustKey(t *testing.T) {
 	facts := verify.KeyFacts{
 		Fingerprint: []byte{0xA1, 0xB2, 0xC3, 0xD4, 0xE5},
-		Owners:      []string{"App <app@example.org>\x1b[31m"},
-		Confirmed:   true,
+		Owners:      []string{"App <app@example.org>\x1b[31m", "Other <other@example.org>"},
+		Confirmed:   []string{"App <app@example.org>\x1b[31m"},
 		Source:      verify.KeySource{Kind: verify.FromKeyServer},
 		Created:     time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC),
 	}
@@ -38,7 +38,7 @@ func TestTrustKey(t *testing.T) {
 		err    error
 		shown  []string // parts of stderr
 	}{
-		{"yes", "y\n", true, true, nil, []string{"claims to be App <app@example.org>", "(email confirmed)", "A1B2 C3D4 E5", "keys.openpgp.org", "2026-01-02"}},
+		{"yes", "y\n", true, true, nil, []string{"claims to be App <app@example.org>", "(email confirmed); Other <other@example.org>\n", "A1B2 C3D4 E5", "keys.openpgp.org", "2026-01-02"}},
 		{"no", "no\n", true, false, nil, nil},
 		{"no default: Enter asks again, d shows the details", "\nd\ny\n", true, true, nil, []string{"  result: signature not trusted"}},
 		{"the end of input", "", true, false, errCancelled, nil},

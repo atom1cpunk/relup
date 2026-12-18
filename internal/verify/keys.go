@@ -491,11 +491,14 @@ func KeyFiles(names []string) []string {
 
 // KeyFacts are what the first-use question shows (6b.3).
 type KeyFacts struct {
-	Fingerprint []byte    // the primary key's
-	Owners      []string  // the user IDs it claims, sorted
-	Confirmed   bool      // the email was confirmed (keys.openpgp.org only)
-	Source      KeySource // where it came from
-	Created     time.Time
+	Fingerprint []byte   // the primary key's
+	Owners      []string // the user IDs it claims, sorted
+	// Confirmed are the owners whose email keys.openpgp.org confirmed: the
+	// ones its copy of the key holds (it publishes no others). A key
+	// merged from several sources may claim more.
+	Confirmed []string
+	Source    KeySource // where it came from
+	Created   time.Time
 }
 
 // Facts returns the first-use facts of key from src at now. Only user IDs
@@ -506,10 +509,19 @@ func Facts(key *openpgp.Entity, src KeySource, now time.Time) KeyFacts {
 	return KeyFacts{
 		Fingerprint: key.PrimaryKey.Fingerprint,
 		Owners:      owners,
-		Confirmed:   src.Kind == FromKeyServer && len(owners) > 0,
+		Confirmed:   confirmed(owners, src),
 		Source:      src,
 		Created:     key.PrimaryKey.CreationTime,
 	}
+}
+
+// confirmed returns owners when src is keys.openpgp.org, which publishes
+// only identities whose email it confirmed; none otherwise.
+func confirmed(owners []string, src KeySource) []string {
+	if src.Kind != FromKeyServer {
+		return nil
+	}
+	return owners
 }
 
 // FirstUse reports whether a key from src can be offered for first use at

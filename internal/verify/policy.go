@@ -63,9 +63,9 @@ type Evidence struct {
 	// is the judgement of the key the first-use question would offer
 	// (S3.6), of which only a compromise counts here: it blocks (6b.11).
 	Key KeyJudgement
-	// Declined is the primary fingerprint of the key the user declined
-	// to trust (6b.3); empty if none.
-	Declined []byte
+	// Declined are the primary fingerprints of the keys the user
+	// declined to trust (6b.3).
+	Declined [][]byte
 	// Refused are the primary fingerprints of keys found for the
 	// signatures that are never offered: not valid at the release's date
 	// (JudgeSignatures) for a reason other than a compromise. Like a
@@ -204,9 +204,6 @@ func Decide(f Evidence) Verdict {
 	}
 	var offer []byte
 	declined, refused := false, false
-	isRefused := func(k []byte) bool {
-		return slices.ContainsFunc(f.Refused, func(r []byte) bool { return len(r) > 0 && bytes.Equal(r, k) })
-	}
 	for _, s := range f.Signatures {
 		if len(s.Primary) == 0 {
 			continue
@@ -215,9 +212,9 @@ func Decide(f Evidence) Verdict {
 		case s.Result == SigBad:
 			return decide(Block, "blocked: bad signature by the project's key")
 		case s.Result != SigGood:
-		case len(f.Declined) > 0 && bytes.Equal(s.Primary, f.Declined):
+		case in(f.Declined, s.Primary):
 			declined = true
-		case isRefused(s.Primary):
+		case in(f.Refused, s.Primary):
 			refused = true
 		case offer == nil:
 			offer = s.Primary
@@ -318,4 +315,10 @@ func JudgeSignatures(key *openpgp.Entity, sigs []Signature, released, now time.T
 		return *failed
 	}
 	return j
+}
+
+// in reports whether keys holds the fingerprint fpr; an empty one in keys
+// counts as none.
+func in(keys [][]byte, fpr []byte) bool {
+	return slices.ContainsFunc(keys, func(k []byte) bool { return len(k) > 0 && bytes.Equal(k, fpr) })
 }

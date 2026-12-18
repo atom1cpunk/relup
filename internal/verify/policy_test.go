@@ -61,7 +61,7 @@ func TestDecide(t *testing.T) {
 		{"another key's bad signature is ignored", pinned(goodT, badF), Install, "signed by", "signature app.sig: bad"},
 		{"the key compromised", with(pinned(goodT), func(e *Evidence) { e.Key = KeyJudgement{Reason: "revoked as compromised", Compromised: true} }), Block, "reports its key compromised", "revoked as compromised"},
 		{"the release's date unknown", with(pinned(goodT), func(e *Evidence) { e.Key = KeyJudgement{Reason: "unknown", UnknownDate: true} }), Block, "date is unknown", ""},
-		{"an empty trusted key is none", Evidence{Digest: passed, Trusted: []byte{}, Declined: []byte{}, Person: true}, Install, "not signed (checksum ✓)", ""},
+		{"an empty trusted key is none", Evidence{Digest: passed, Trusted: []byte{}, Declined: [][]byte{{}}, Person: true}, Install, "not signed (checksum ✓)", ""},
 		{"the key not valid at the release's date", with(pinned(goodT), func(e *Evidence) { e.Key = KeyJudgement{Reason: "the key had expired"} }), Block, "wasn't valid", "the key had expired"},
 		{"the key expired since", with(pinned(goodT), func(e *Evidence) { e.Key = KeyJudgement{OK: true, Notes: []string{"expired since"}} }), Install, "signed by", "expired since"},
 		{"signed before the installed version", with(pinned(goodT), func(e *Evidence) { e.Floor = signedAt.Add(time.Hour) }), Block, "no later", "republished"},
@@ -83,10 +83,10 @@ func TestDecide(t *testing.T) {
 		{"a found key's good signature, unattended, no checksum", Evidence{Signatures: []Signature{goodF}}, Skip, "skipped", "not yet trusted"},
 		{"a found key's bad signature", Evidence{Digest: passed, Signatures: []Signature{goodF, badF}, Person: true}, Block, "bad signature by the project's key", ""},
 		{"a found key's good signature, the digest fails", Evidence{Digest: failed, Signatures: []Signature{goodF}, Person: true}, Block, "digest", ""},
-		{"the declined key's signature", Evidence{Digest: passed, Signatures: []Signature{goodD}, Declined: declinedKey, Person: true}, Install, "signature not trusted (checksum ✓)", ""},
-		{"the declined key's signature, no checksum", Evidence{Signatures: []Signature{goodD}, Declined: declinedKey, Person: true}, AskUnverified, "not signed, no checksum", ""},
-		{"the declined key's bad signature", Evidence{Digest: passed, Signatures: []Signature{badD}, Declined: declinedKey, Person: true}, Block, "bad signature", ""},
-		{"the declined key's and another's", Evidence{Digest: passed, Signatures: []Signature{goodD, goodF}, Declined: declinedKey, Person: true}, AskKey, "", ""},
+		{"the declined key's signature", Evidence{Digest: passed, Signatures: []Signature{goodD}, Declined: [][]byte{declinedKey}, Person: true}, Install, "signature not trusted (checksum ✓)", ""},
+		{"the declined key's signature, no checksum", Evidence{Signatures: []Signature{goodD}, Declined: [][]byte{declinedKey}, Person: true}, AskUnverified, "not signed, no checksum", ""},
+		{"the declined key's bad signature", Evidence{Digest: passed, Signatures: []Signature{badD}, Declined: [][]byte{declinedKey}, Person: true}, Block, "bad signature", ""},
+		{"the declined key's and another's", Evidence{Digest: passed, Signatures: []Signature{goodD, goodF}, Declined: [][]byte{declinedKey}, Person: true}, AskKey, "", ""},
 	}
 	for _, tt := range tests {
 		v := Decide(tt.e)
@@ -139,7 +139,7 @@ func TestDecideAlways(t *testing.T) {
 		for _, list := range outcomes {
 			for _, sigs := range sets {
 				for _, trusted := range [][]byte{nil, trustedKey} {
-					for _, declined := range [][]byte{nil, declinedKey} {
+					for _, declined := range [][][]byte{nil, {declinedKey}} {
 						for _, refusedKeys := range [][][]byte{nil, {foundKey}} {
 							for _, key := range []KeyJudgement{{OK: true}, {}, {Compromised: true}} {
 								for _, floor := range floors {
@@ -182,7 +182,7 @@ func TestDecideAlways(t *testing.T) {
 												fail("someone there is asked, not skipped")
 											case v.Action == AskKey && trusted != nil:
 												fail("the first-use question only with no key trusted")
-											case v.Action == AskKey && (len(v.Offer) == 0 || bytes.Equal(v.Offer, declined)):
+											case v.Action == AskKey && (len(v.Offer) == 0 || in(declined, v.Offer)):
 												fail("the first-use question offers a key, never the declined one")
 											case v.Action == AskKey && slices.ContainsFunc(refusedKeys, func(k []byte) bool { return bytes.Equal(k, v.Offer) }):
 												fail("a refused key is never offered")
@@ -251,7 +251,7 @@ func TestDecideOffer(t *testing.T) {
 	second := []byte{4}
 	e := Evidence{
 		Signatures: []Signature{sigBy(declinedKey, SigGood), sigBy(foundKey, SigGood), sigBy(second, SigGood)},
-		Declined:   declinedKey, Person: true,
+		Declined:   [][]byte{declinedKey}, Person: true,
 	}
 	if v := Decide(e); v.Action != AskKey || !bytes.Equal(v.Offer, foundKey) {
 		t.Errorf("Decide(good signatures by the declined key, then two others) = %v, offer %X; want the question, offering %X", v.Action, v.Offer, foundKey)

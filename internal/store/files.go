@@ -52,9 +52,10 @@ type Program struct {
 	// KeyLink is the link the user gave for the program's key, used only
 	// for that key: first use and each refresh (15.9); "" for none.
 	KeyLink string `json:"key_link"`
-	// DeclinedKey is the fingerprint of a key the user declined to trust:
-	// the question returns only when the key changes (6b.3).
-	DeclinedKey string `json:"declined_key"`
+	// DeclinedKeys are the fingerprints of the keys the user declined to
+	// trust, in upper-case hex: the question returns only for another key
+	// (6b.3). Two keys sign during a key change, so each may be declined.
+	DeclinedKeys []string `json:"declined_keys"`
 }
 
 // State is state.json: what relup did (2b).
