@@ -247,3 +247,74 @@ func TestDecideOffer(t *testing.T) {
 		t.Errorf("Decide(good signatures by the declined key, then two others) = %v, offer %X; want the question, offering %X", v.Action, v.Offer, foundKey)
 	}
 }
+
+// A release signed by the trusted key's signing subkey on day 10 and
+// published that day; on day 50 the project revokes the subkey as
+// compromised (code 2), and relup checks on day 60. 6b.11 and the
+// S3.5b: the update is blocked and relup says the project reports its
+// key compromised, though go-crypto calls the signature bad.
+func TestDecideCompromisedSigner(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	day := func(n int) time.Time { return t0.Add(time.Duration(n) * 24 * time.Hour) }
+	for _, v6 := range []bool{false, true} {
+		k := verifytest.NewKey(t, "App", v6, t0)
+		data := []byte("a program\n")
+		sig := verifytest.Sign(t, k, data, verifytest.SignOptions{At: day(10)})
+		if err := verifytest.SigningSubkey(t, k).Revoke(packet.KeyCompromised, "", verifytest.Config(day(50), v6)); err != nil {
+			t.Fatal(err)
+		}
+		keys, _, err := ReadKeys(verifytest.Public(t, k))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sigs, err := CheckDetached(t.Context(), keys, bytes.NewReader(data), sig, day(60))
+		if err != nil {
+			t.Fatal(err)
+		}
+		released := ReleaseDate(day(10), day(10))
+		e := Evidence{
+			Signatures: sigs,
+			Trusted:    keys[0].PrimaryKey.Fingerprint,
+			Owner:      "App",
+			Key:        JudgeSignatures(keys[0], sigs, released, day(60)),
+			Refreshed:  true,
+			Person:     true,
+		}
+		v := Decide(e)
+		if v.Action != Block || !strings.Contains(v.Label, "reports its key compromised") {
+			t.Errorf("v6 %v: Decide(signing subkey revoked as compromised on day 50, release day 10, sigs %+v) = %v %q; want block, \"blocked: the project reports its key compromised\"", v6, sigs, v.Action, v.Label)
+		}
+	}
+}
+
+// Two good signatures by the trusted key, by subkey A (expired on day
+// 30) and subkey B (revoked as compromised on day 50, a revocation the
+// key judged holds, e.g. merged by a refresh after the check), on a
+// release dated day 40: the compromise is named, whichever signature
+// comes first.
+func TestJudgeSignaturesCompromiseFirst(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	day := func(n int) time.Time { return t0.Add(time.Duration(n) * 24 * time.Hour) }
+	k := verifytest.NewKey(t, "App", false, t0)
+	a := verifytest.SigningSubkey(t, k)
+	verifytest.ExtendSubkey(t, k, a, t0.Add(time.Hour), 30*24*time.Hour)
+	if err := k.AddSigningSubkey(verifytest.Config(t0, false)); err != nil {
+		t.Fatal(err)
+	}
+	b := &k.Subkeys[len(k.Subkeys)-1]
+	if err := b.Revoke(packet.KeyCompromised, "", verifytest.Config(day(50), false)); err != nil {
+		t.Fatal(err)
+	}
+	k = roundTrip(t, k)
+	fpr := k.PrimaryKey.Fingerprint
+	sigA := Signature{Primary: fpr, Issuer: a.PublicKey.Fingerprint, Signer: a.PublicKey.Fingerprint, Result: SigGood, Created: day(10)}
+	sigB := Signature{Primary: fpr, Issuer: b.PublicKey.Fingerprint, Signer: b.PublicKey.Fingerprint, Result: SigGood, Created: day(10)}
+	j := JudgeSignatures(k, []Signature{sigA, sigB}, day(40), day(60))
+	if j.OK || !j.Compromised {
+		t.Errorf("JudgeSignatures(A expired day 30, B compromised day 50, released day 40) = %+v; want Compromised", j)
+	}
+	v := Decide(Evidence{Signatures: []Signature{sigA, sigB}, Trusted: fpr, Key: j, Refreshed: true, Person: true})
+	if !strings.Contains(v.Label, "reports its key compromised") {
+		t.Errorf("Decide = %v %q; want \"blocked: the project reports its key compromised\"", v.Action, v.Label)
+	}
+}

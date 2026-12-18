@@ -71,19 +71,12 @@ func JudgeKey(key *openpgp.Entity, signer []byte, released, now time.Time) KeyJu
 	if released.IsZero() {
 		return KeyJudgement{Reason: "the release's date is unknown, so the key can't be judged at it", UnknownDate: true}
 	}
+	if c, ok := compromise(key, signer); ok {
+		return c
+	}
 	var j KeyJudgement
 	revs := Revocations(key)
-	// A compromise counts first, so the reason says so (6b.11), then
-	// the oldest.
-	slices.SortFunc(revs, func(a, b Revocation) int {
-		if a.Compromised() != b.Compromised() {
-			if a.Compromised() {
-				return -1
-			}
-			return 1
-		}
-		return a.Created.Compare(b.Created)
-	})
+	slices.SortFunc(revs, func(a, b Revocation) int { return a.Created.Compare(b.Created) })
 	for _, r := range revs {
 		if !bytes.Equal(r.Key, key.PrimaryKey.Fingerprint) && !bytes.Equal(r.Key, signer) {
 			continue
@@ -94,7 +87,6 @@ func JudgeKey(key *openpgp.Entity, signer []byte, released, now time.Time) KeyJu
 		}
 		switch {
 		case r.Compromised():
-			return KeyJudgement{Reason: what + " was " + revokedAs(r) + " on " + day(r.Created), Compromised: true}
 		case !r.Created.After(released):
 			return KeyJudgement{Reason: what + " was " + revokedAs(r) + " on " + day(r.Created) + ", on or before the release's date (" + day(released) + ")"}
 		default:
@@ -128,6 +120,27 @@ func expiredAt(key *openpgp.Entity, signer []byte, at time.Time) bool {
 		c.Subkeys[i].Revocations = nil
 	}
 	return errors.Is(ValidAt(c, signer, at), pgperrors.ErrKeyExpired)
+}
+
+// compromise returns the judgement on key when its primary key or the
+// key with fingerprint signer was revoked as compromised, with no reason
+// or an unknown one: it counts at any date (6b.11). The oldest such
+// revocation is named.
+func compromise(key *openpgp.Entity, signer []byte) (KeyJudgement, bool) {
+	revs := Revocations(key)
+	slices.SortFunc(revs, func(a, b Revocation) int { return a.Created.Compare(b.Created) })
+	for _, r := range revs {
+		primary := bytes.Equal(r.Key, key.PrimaryKey.Fingerprint)
+		if !r.Compromised() || !primary && !bytes.Equal(r.Key, signer) {
+			continue
+		}
+		what := "the key"
+		if !primary {
+			what = "the signing subkey"
+		}
+		return KeyJudgement{Reason: what + " was " + revokedAs(r) + " on " + day(r.Created), Compromised: true}, true
+	}
+	return KeyJudgement{}, false
 }
 
 // revokedAs says how r revoked its key: "revoked as compromised".

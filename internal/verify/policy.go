@@ -158,6 +158,9 @@ func Decide(f Evidence) Verdict {
 			}
 		}
 		switch {
+		case f.Key.Compromised:
+			add(f.Key.Reason)
+			return decide(Block, "blocked: the project reports its key compromised")
 		case bad > 0:
 			return decide(Block, "blocked: bad signature by the trusted key")
 		case good == 0:
@@ -165,10 +168,7 @@ func Decide(f Evidence) Verdict {
 		}
 		if !f.Key.OK {
 			add(f.Key.Reason)
-			switch {
-			case f.Key.Compromised:
-				return decide(Block, "blocked: the project reports its key compromised")
-			case f.Key.UnknownDate:
+			if f.Key.UnknownDate {
 				return decide(Block, "blocked: the release's date is unknown")
 			}
 			return decide(Block, "blocked: the trusted key wasn't valid at the release's date")
@@ -240,27 +240,51 @@ func sigLine(s Signature) string {
 // JudgeSignatures judges key, the trusted key, at released, the
 // release's date, for each key that made a good signature by it among
 // sigs (JudgeKey), the key go-crypto checked it with (Signer), never the
-// one its unsigned fields name: the first that fails, or OK with every
-// note. A good signature whose key key doesn't hold fails.
+// one its unsigned fields name; a good signature whose key key doesn't
+// hold fails. A compromise of the key that made any of its good or bad
+// signatures comes first, so the reason names it (6b.11): go-crypto
+// already fails every signature by a key revoked as compromised. Then
+// the first other failure, or OK with every note.
 func JudgeSignatures(key *openpgp.Entity, sigs []Signature, released, now time.Time) KeyJudgement {
 	j := KeyJudgement{OK: true}
+	var failed *KeyJudgement
 	for _, s := range sigs {
-		if s.Result != SigGood || !bytes.Equal(s.Primary, key.PrimaryKey.Fingerprint) {
+		if !bytes.Equal(s.Primary, key.PrimaryKey.Fingerprint) || s.Result != SigGood && s.Result != SigBad {
 			continue
 		}
 		signer := signerOf(key, s)
-		if signer == nil {
-			return KeyJudgement{Reason: "the key that made a signature isn't part of the trusted key"}
+		switch {
+		case signer == nil && s.Result == SigGood:
+			if failed == nil {
+				failed = &KeyJudgement{Reason: "the key that made a signature isn't part of the trusted key"}
+			}
+			continue
+		case signer == nil:
+			continue
+		case s.Result == SigBad:
+			if c, ok := compromise(key, signer.Fingerprint); ok {
+				return c
+			}
+			continue
 		}
 		sj := JudgeKey(key, signer.Fingerprint, released, now)
-		if !sj.OK {
+		switch {
+		case sj.Compromised:
 			return sj
-		}
-		for _, n := range sj.Notes {
-			if !slices.Contains(j.Notes, n) {
-				j.Notes = append(j.Notes, n)
+		case !sj.OK:
+			if failed == nil {
+				failed = &sj
+			}
+		default:
+			for _, n := range sj.Notes {
+				if !slices.Contains(j.Notes, n) {
+					j.Notes = append(j.Notes, n)
+				}
 			}
 		}
+	}
+	if failed != nil {
+		return *failed
 	}
 	return j
 }

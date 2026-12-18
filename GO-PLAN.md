@@ -722,10 +722,12 @@ Every xhigh review, one row each, added as its report arrives (`/fresh-review` d
 | S3.4 | 2 (fixes) | fresh | 6 bugs, 4 gaps | 4 | `bd18317` (the four important; bug 6 was in S3.3), `66908a2` (the two smaller), `4d230d1` (three gaps built) |
 | S3.4 | 3 (fixes) | fresh | 7 bugs (one dropped: no test), 5 gaps | 4 | `d6be2f5` (every bug, and the gaps the plan had already decided) |
 | S3.4 | 4 (fixes) | fresh | 8 bugs, 4 gaps | 5 | the commit adding this row (every bug; gap 1 fixed, gap 2 decided, gaps 3 and 4 given to S3.6 and S3.5); no 5th round (the user's choice): S3.4 is closed |
-| S3.5a | 1 | fresh | 3 bugs, 9 gaps | 1 | `473e4ea` (the important one, in S3.3's code: the signer), `2f11f3b`, and the commit building the gaps |
-| S3.5b | 1 | fresh | 1 bug, 6 gaps | 1 | `2613b8e`, and the commit building the gaps |
+| S3.5a | 1 | fresh | 3 bugs, 9 gaps | 1 | `473e4ea` (the important one, in S3.3's code: the signer), `2f11f3b`, `3c91762` (the gaps) |
+| S3.5b | 1 | fresh | 1 bug, 6 gaps | 1 | `2613b8e`, `3c91762` (the gaps) |
+| S3.5a, S3.5b | 2 (fixes) | fresh | 1 bug, 4 gaps | 0 | the commit adding this row (a compromise named first) |
+| S3.5c, S3.5d | 1 | fresh | 0 bugs, 7 gaps | 0 | — |
 
-Still to run: once S3.5's code is written (the user's choice, 2026-12-17): one fixes-only review of S3.5a's and S3.5b's round-1 fixes, and S3.5c's and S3.5d's first reviews; then phase 3's whole-phase review once S3.6 is done. Never reviewed: S1.1–S2.2, S2.4–S2.6 (undecided; phase 9 reviews the whole codebase).
+Still to run: phase 3's whole-phase review once S3.6 is done. S3.5's 11 gaps from these rounds are to be decided with the user. Never reviewed: S1.1–S2.2, S2.4–S2.6 (undecided; phase 9 reviews the whole codebase).
 
 ## 10. Risks
 
