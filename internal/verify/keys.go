@@ -86,7 +86,7 @@ func ReadKeys(data []byte) (keys openpgp.EntityList, skipped []string, err error
 				return nil, skipped, err
 			}
 			for _, r := range rejected {
-				skipped = append(skipped, refusedNote+r)
+				skipped = append(skipped, refusal(k.PrimaryKey.Fingerprint, r))
 			}
 		}
 	}
@@ -336,7 +336,7 @@ func KeyThatSigned(keys openpgp.EntityList, sigs []Signature) (key *openpgp.Enti
 				return nil, nil, err
 			}
 			for _, r := range rejected {
-				notes = append(notes, refusedNote+r)
+				notes = append(notes, refusal(k.PrimaryKey.Fingerprint, r))
 			}
 		}
 		if key != nil {
@@ -911,8 +911,9 @@ type Refreshed struct {
 	// Refreshed: the source the key first came from (key_from) gave it;
 	// false means "key not refreshed" in the summary.
 	Refreshed bool
-	// Notes say, for the verification details, what each source gave,
-	// what was rejected and why a source failed.
+	// Notes say, for the verification details, what each source gave
+	// (one line each: the key, with something new or nothing new; not
+	// there; or why it failed), and what was refused.
 	Notes []string
 }
 
@@ -939,26 +940,27 @@ func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources 
 		}
 	}
 	fpr := key.PrimaryKey.Fingerprint
-	// refuse notes what Merge refused once, whichever source or path it
+	// refuse notes a refusal (refusal) once, whichever source or path it
 	// came by: the same key file often holds it twice (ReadKeys, then the
 	// merge), and several sources may serve it.
 	refused := map[string]bool{}
-	refuse := func(src, what string) {
-		if !refused[what] {
-			refused[what] = true
-			note("%s: %s%s", src, refusedNote, what)
+	refuse := func(src, n string) {
+		if !refused[n] {
+			refused[n] = true
+			note("%s: %s", src, n)
 		}
 	}
-	merge := func(src string, fresh *openpgp.Entity) {
+	merge := func(src string, fresh *openpgp.Entity) bool {
 		changed, rejected, err := Merge(key, fresh)
 		if err != nil {
 			note("%s: %v", src, err)
-			return
+			return false
 		}
 		r.Changed = r.Changed || changed
 		for _, x := range rejected {
-			refuse(src, x)
+			refuse(src, refusal(fpr, x))
 		}
+		return changed
 	}
 	var cands []loneRevocation
 	seen := map[string]bool{}
@@ -972,8 +974,8 @@ func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources 
 		if !complete {
 			note("%s", tooMany())
 		}
-		if fresh := m.of(key); fresh != nil {
-			merge("revocations published apart from the key", fresh)
+		if fresh := m.of(key); fresh != nil && merge("revocations published apart from the key", fresh) {
+			note("revocations published apart from the key: something new")
 		}
 	}
 	// read merges what one source's file has; failed prefixes the note
@@ -992,21 +994,26 @@ func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources 
 			return
 		}
 		for _, s := range skipped {
-			if what, ok := strings.CutPrefix(s, refusedNote); ok {
-				refuse(src.String(), what)
+			if strings.HasPrefix(s, refusedNote) {
+				refuse(src.String(), s)
 				continue
 			}
 			note("%v: skipped %s", src, s)
 		}
-		found := false
+		found, changed := false, false
 		for _, k := range keys {
 			if bytes.Equal(k.PrimaryKey.Fingerprint, fpr) {
 				found = true
-				merge(src.String(), k)
+				changed = merge(src.String(), k) || changed
 			}
 		}
-		if !found {
+		switch {
+		case !found:
 			note("%v: the trusted key isn't there", src)
+		case changed:
+			note("%v: the key, with something new", src)
+		default:
+			note("%v: the key, nothing new", src)
 		}
 		r.Refreshed = r.Refreshed || found && src.Kind == from
 	}
@@ -1043,9 +1050,16 @@ const (
 	maxRevocationChecks = 1024 // signature checks in one matchRevocations
 )
 
-// refusedNote starts the note on what Merge refused: "not kept: a
-// binding of subkey …: 8195 bytes of unsigned data".
-const refusedNote = "not kept: "
+// refusedNote starts the note on what Merge refused (refusal).
+const refusedNote = "not kept, key "
+
+// refusal is the note on what Merge refused of the key with primary
+// fingerprint fpr: "not kept, key <FPR>: a binding of subkey …: 8195
+// bytes of unsigned data". A key file may hold several keys, so the note
+// names which.
+func refusal(fpr []byte, what string) string {
+	return refusedNote + Fingerprint(fpr) + ": " + what
+}
 
 // leftOut and tooMany are the notes when a limit is reached.
 func leftOut() string {

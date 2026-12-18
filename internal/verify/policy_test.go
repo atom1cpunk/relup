@@ -23,6 +23,13 @@ func sigBy(key []byte, r SigResult) Signature {
 	return Signature{File: "app.sig", Primary: key, Result: r, Created: policyT0.Add(time.Hour)}
 }
 
+// revokedBy is a signature by key, bad because the key was revoked.
+func revokedBy(key []byte) Signature {
+	s := sigBy(key, SigBad)
+	s.Reason, s.Revoked = revokedReason, true
+	return s
+}
+
 // TestDecide checks each outcome of the policy and the order of its rules
 // (6c).
 func TestDecide(t *testing.T) {
@@ -108,6 +115,7 @@ func TestDecideAlways(t *testing.T) {
 		sigBy(foundKey, SigGood), sigBy(foundKey, SigBad),
 		sigBy(declinedKey, SigGood), sigBy(declinedKey, SigBad),
 		sigBy(nil, SigNoKey), sigBy(nil, SigUnusable),
+		revokedBy(foundKey),
 	}
 	var sets [][]Signature
 	for mask := range 1 << len(catalog) {
@@ -138,47 +146,55 @@ func TestDecideAlways(t *testing.T) {
 			for _, sigs := range sets {
 				for _, trusted := range [][]byte{nil, trustedKey} {
 					for _, declined := range [][]byte{nil, declinedKey} {
-						for _, keyOK := range []bool{true, false} {
-							for _, floor := range floors {
-								for _, older := range []bool{false, true} {
-									for _, person := range []bool{false, true} {
-										e := Evidence{
-											Digest: Check{Outcome: digest}, Lists: Check{Outcome: list},
-											Signatures: sigs, Trusted: trusted, Declined: declined,
-											Key: KeyJudgement{OK: keyOK}, Floor: floor, Older: older,
-											Refreshed: true, Person: person,
-										}
-										v := Decide(e)
-										n++
-										fail := func(rule string) {
-											t.Fatalf("Decide(%+v) = %+v: %s", e, v, rule)
-										}
-										passed := digest == Passed || list == Passed
-										goodT, badT := count(sigs, trusted, SigGood), count(sigs, trusted, SigBad)
-										badFound := slices.ContainsFunc(sigs, func(s Signature) bool { return s.Primary != nil && s.Result == SigBad })
-										switch {
-										case v.Label == "" || v.Action < Install || v.Action > Skip:
-											fail("every verdict has an action and a label")
-										case (digest == Failed || list == Failed) && v.Action != Block:
-											fail("a mismatch always blocks")
-										case trusted != nil && goodT == 0 && v.Action != Block:
-											fail("a trusted key with no good signature always blocks")
-										case trusted != nil && badT > 0 && v.Action != Block:
-											fail("a bad signature by the trusted key always blocks")
-										case trusted != nil && v.Action == Install && (!keyOK || !floor.IsZero() && !older && !signedAt.After(floor)):
-											fail("a trusted key installs only valid at the release's date and signed after the floor")
-										case trusted == nil && badFound && v.Action != Block:
-											fail("with no key trusted, a bad signature by a found key blocks")
-										case trusted == nil && v.Action == Install && !passed:
-											fail("with no key trusted, only a checksum that passed installs")
-										case (v.Action == AskKey || v.Action == AskUnverified) && !person:
-											fail("nobody there is never asked")
-										case v.Action == Skip && person:
-											fail("someone there is asked, not skipped")
-										case v.Action == AskKey && trusted != nil:
-											fail("the first-use question only with no key trusted")
-										case v.Action == AskKey && (len(v.Offer) == 0 || bytes.Equal(v.Offer, declined)):
-											fail("the first-use question offers a key, never the declined one")
+						for _, refusedKeys := range [][][]byte{nil, {foundKey}} {
+							for _, keyOK := range []bool{true, false} {
+								for _, floor := range floors {
+									for _, older := range []bool{false, true} {
+										for _, person := range []bool{false, true} {
+											e := Evidence{
+												Digest: Check{Outcome: digest}, Lists: Check{Outcome: list},
+												Signatures: sigs, Trusted: trusted, Declined: declined, Refused: refusedKeys,
+												Key: KeyJudgement{OK: keyOK}, Floor: floor, Older: older,
+												Refreshed: true, Person: person,
+											}
+											v := Decide(e)
+											n++
+											fail := func(rule string) {
+												t.Fatalf("Decide(%+v) = %+v: %s", e, v, rule)
+											}
+											passed := digest == Passed || list == Passed
+											goodT, badT := count(sigs, trusted, SigGood), count(sigs, trusted, SigBad)
+											badFound := slices.ContainsFunc(sigs, func(s Signature) bool { return s.Primary != nil && s.Result == SigBad && !s.Revoked })
+											switch {
+											case v.Label == "" || v.Action < Install || v.Action > Skip:
+												fail("every verdict has an action and a label")
+											case (digest == Failed || list == Failed) && v.Action != Block:
+												fail("a mismatch always blocks")
+											case trusted != nil && goodT == 0 && v.Action != Block:
+												fail("a trusted key with no good signature always blocks")
+											case trusted != nil && badT > 0 && v.Action != Block:
+												fail("a bad signature by the trusted key always blocks")
+											case trusted != nil && v.Action == Install && (!keyOK || !floor.IsZero() && !older && !signedAt.After(floor)):
+												fail("a trusted key installs only valid at the release's date and signed after the floor")
+											case trusted == nil && badFound && v.Action != Block:
+												fail("with no key trusted, a bad signature by a found key blocks")
+											case trusted == nil && v.Action == Install && !passed:
+												fail("with no key trusted, only a checksum that passed installs")
+											case (v.Action == AskKey || v.Action == AskUnverified) && !person:
+												fail("nobody there is never asked")
+											case v.Action == Skip && person:
+												fail("someone there is asked, not skipped")
+											case v.Action == AskKey && trusted != nil:
+												fail("the first-use question only with no key trusted")
+											case v.Action == AskKey && (len(v.Offer) == 0 || bytes.Equal(v.Offer, declined)):
+												fail("the first-use question offers a key, never the declined one")
+											case v.Action == AskKey && slices.ContainsFunc(refusedKeys, func(k []byte) bool { return bytes.Equal(k, v.Offer) }):
+												fail("a refused key is never offered")
+											case v.Action == AskKey && slices.ContainsFunc(sigs, func(s Signature) bool { return s.Revoked && bytes.Equal(s.Primary, v.Offer) }) && !slices.ContainsFunc(sigs, func(s Signature) bool { return s.Result == SigGood && bytes.Equal(s.Primary, v.Offer) }):
+												fail("a key known only by a revoked signature is never offered")
+											case trusted != nil && slices.ContainsFunc(sigs, func(s Signature) bool { return !bytes.Equal(s.Primary, trusted) }) && !slices.ContainsFunc(v.Reasons, func(r string) bool { return strings.HasSuffix(r, "(not counted: not the trusted key)") }):
+												fail("with a trusted key, other signatures are marked not counted")
+											}
 										}
 									}
 								}
@@ -279,6 +295,15 @@ func TestDecideCompromisedSigner(t *testing.T) {
 			Key:        JudgeSignatures(keys[0], sigs, released, day(60)),
 			Refreshed:  true,
 			Person:     true,
+		}
+		if len(sigs) != 1 || !sigs[0].Revoked {
+			t.Errorf("v6 %v: CheckDetached(by a subkey revoked as compromised) = %+v; want one signature, Revoked", v6, sigs)
+		}
+		// At first use the same key is never offered, and the program
+		// goes on without a trusted key (6b.11).
+		first := Decide(Evidence{Digest: Check{Outcome: Passed}, Signatures: sigs, Person: true})
+		if first.Action != Install || first.Label != "signature not trusted (checksum ✓)" || first.Offer != nil {
+			t.Errorf("v6 %v: Decide(first use, signed by a compromised subkey, digest passed) = %v %q, offer %x; want install, \"signature not trusted (checksum ✓)\", no offer", v6, first.Action, first.Label, first.Offer)
 		}
 		v := Decide(e)
 		if v.Action != Block || !strings.Contains(v.Label, "reports its key compromised") {

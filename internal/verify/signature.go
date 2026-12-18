@@ -66,9 +66,10 @@ type Signature struct {
 	Issuer []byte
 	KeyID  uint64
 	// Signer is the fingerprint of the key go-crypto checked it with,
-	// the primary key or a subkey: the one its key ID names, since
-	// go-crypto picks the key by that and never compares the
-	// fingerprint. nil when none was found.
+	// the primary key or a subkey. go-crypto picks it by the key ID
+	// alone (taken from the issuer fingerprint when the signature names
+	// only that) and never compares the fingerprint; for key ID 0 it
+	// takes the first key it has. nil when none was found.
 	Signer []byte
 	// Primary is the primary key's fingerprint, among the keys given,
 	// whose key (primary or subkey) made it; nil when none did.
@@ -78,6 +79,11 @@ type Signature struct {
 	Hash    crypto.Hash
 	Result  SigResult
 	Reason  string // why, for the verification details (6c.9)
+	// Revoked: bad because the key that made it, or its primary key,
+	// was revoked by the signature's date or as compromised. At first
+	// use such a key is never offered and its signature doesn't block
+	// (6b.11; Decide).
+	Revoked bool
 }
 
 // ErrNotOpenPGP reports a signature file that isn't an OpenPGP signature
@@ -398,9 +404,13 @@ func signature(c *openpgp.SignatureCandidate, now time.Time) Signature {
 		s.Result, s.Reason = SigBad, "dated after this computer's clock ("+s.Created.UTC().Format(time.DateOnly)+")"
 	default:
 		s.Result, s.Reason = SigBad, badReason(e, s, err)
+		s.Revoked = s.Reason == revokedReason
 	}
 	return s
 }
+
+// revokedReason is badReason's reason for a signature by a revoked key.
+const revokedReason = "made by a revoked key"
 
 // weak returns why go-crypto refused a signature by e as too weak to
 // trust, or "": a hash it rejects for messages (SHA-1, MD5, RIPEMD-160),
@@ -480,7 +490,7 @@ func badReason(e *openpgp.Entity, s Signature, err error) string {
 	keyErr := keyStateAt(e, s)
 	switch {
 	case errors.Is(keyErr, pgperrors.ErrKeyRevoked) || errors.Is(err, pgperrors.ErrKeyRevoked):
-		return "made by a revoked key"
+		return revokedReason
 	case errors.Is(keyErr, pgperrors.ErrKeyExpired) || errors.Is(err, pgperrors.ErrKeyExpired):
 		return "made by a key that had expired by the signature's date"
 	case keyErr != nil:
@@ -490,9 +500,8 @@ func badReason(e *openpgp.Entity, s Signature, err error) string {
 }
 
 // signerOf returns e's key that made s: the one go-crypto checked it
-// with (Signer) or, when it found none, the one go-crypto picks by: the
-// key ID, then for a signature naming only a fingerprint, that; nil if e
-// has none.
+// with (Signer) or, when it found none, the one s's key ID names, or
+// with no key ID the one its fingerprint names; nil if e has none.
 func signerOf(e *openpgp.Entity, s Signature) *packet.PublicKey {
 	switch {
 	case len(s.Signer) > 0:

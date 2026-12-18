@@ -64,6 +64,11 @@ type Evidence struct {
 	// Declined is the primary fingerprint of the key the user declined
 	// to trust (6b.3); empty if none.
 	Declined []byte
+	// Refused are the primary fingerprints of keys found for the
+	// signatures that are never offered (6b.11): revoked, or not valid
+	// at the release's date (JudgeSignatures). Like a declined key, the
+	// program goes on without one.
+	Refused [][]byte
 	// Floor is the date of the installed version's signature (6b.9);
 	// zero when there is nothing to compare.
 	Floor time.Time
@@ -100,12 +105,15 @@ type Verdict struct {
 //   - with a trusted key: a bad signature by it blocks, and so does no
 //     good signature by it, the key not valid at the release's date (Key),
 //     or its newest good signature not newer than Floor, unless an older
-//     version was asked for (6b.5, 6b.6, 6b.9, 6b.11); other keys'
-//     signatures are ignored (6b.6); otherwise install, signed;
+//     version was asked for (6b.5, 6b.6, 6b.9, 6b.11); a compromise of
+//     the key is named first; other keys' signatures are ignored and
+//     marked so in the reasons (6b.6); otherwise install, signed;
 //   - with none: a bad signature by a key relup found for it blocks (the
-//     user's choice, 2026-12-17); a good one by a key not declined asks
-//     the first-use question, or with nobody there carries on as before
-//     (6b.3); a digest or list that passed installs (6c.2, 6c.3);
+//     user's choice, 2026-12-17), unless the key was revoked (Revoked);
+//     a good one by a key neither declined nor refused asks the first-use
+//     question, or with nobody there carries on as before (6b.3); a
+//     revoked or refused key is never offered and goes on like a declined
+//     one (6b.11); a digest or list that passed installs (6c.2, 6c.3);
 //     otherwise the unverified question (6c.4), skipped with nobody
 //     there (6c.7).
 func Decide(f Evidence) Verdict {
@@ -118,6 +126,10 @@ func Decide(f Evidence) Verdict {
 	add(f.Digest.Reason)
 	add(f.Lists.Reason)
 	for _, s := range f.Signatures {
+		if len(f.Trusted) > 0 && !bytes.Equal(s.Primary, f.Trusted) {
+			add(sigLine(s) + " (not counted: not the trusted key)")
+			continue
+		}
 		add(sigLine(s))
 	}
 	if f.Immutable {
@@ -184,20 +196,30 @@ func Decide(f Evidence) Verdict {
 	}
 
 	var offer []byte
-	declined := false
+	declined, refused := false, false
+	isRefused := func(k []byte) bool {
+		return slices.ContainsFunc(f.Refused, func(r []byte) bool { return len(r) > 0 && bytes.Equal(r, k) })
+	}
 	for _, s := range f.Signatures {
 		if len(s.Primary) == 0 {
 			continue
 		}
 		switch {
+		case s.Result == SigBad && s.Revoked:
+			refused = true
 		case s.Result == SigBad:
 			return decide(Block, "blocked: bad signature by the project's key")
 		case s.Result != SigGood:
 		case len(f.Declined) > 0 && bytes.Equal(s.Primary, f.Declined):
 			declined = true
+		case isRefused(s.Primary):
+			refused = true
 		case offer == nil:
 			offer = s.Primary
 		}
+	}
+	if refused {
+		add("signed by a key relup won't offer: revoked, or not valid at the release's date")
 	}
 	if offer != nil {
 		if f.Person {
@@ -210,7 +232,7 @@ func Decide(f Evidence) Verdict {
 		add("signed by a key not yet trusted: the question waits for a run with someone there")
 	}
 	label := "not signed"
-	if declined {
+	if declined || refused {
 		label = "signature not trusted"
 	}
 	switch {

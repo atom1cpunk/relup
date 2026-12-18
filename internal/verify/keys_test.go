@@ -513,8 +513,9 @@ func TestLoadTrusted(t *testing.T) {
 }
 
 // TestRefreshNotes checks what a refresh says about each source: a key
-// file without the trusted key, one that can't be read, and a forged
-// addition, with the key itself left unchanged.
+// file without the trusted key, one that can't be read, and one with the
+// key and a forged addition, each refusal naming the key, with the key
+// itself left unchanged.
 func TestRefreshNotes(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	key := verifytest.NewKey(t, "App", false, t0)
@@ -527,8 +528,13 @@ func TestRefreshNotes(t *testing.T) {
 	r, err := Refresh(t.Context(), nil, stored, nil, map[string][]byte{
 		"a.asc": otherData, "b.asc": []byte("junk"), "c.asc": forgedData,
 	}, FromRelease)
-	if err != nil || r.Changed || !r.Refreshed || len(r.Notes) != 2+len(other.Subkeys) {
+	if err != nil || r.Changed || !r.Refreshed || len(r.Notes) != 3+len(other.Subkeys) {
 		t.Errorf("Refresh() = %+v, %v; want refreshed, unchanged, a note for each file and rejection", r, err)
+	}
+	for _, want := range []string{"(a.asc): proves nothing on its own: the trusted key isn't there", "(c.asc): proves nothing on its own: the key, nothing new", "(c.asc): proves nothing on its own: " + refusedNote + Fingerprint(key.PrimaryKey.Fingerprint) + ": "} {
+		if !slices.ContainsFunc(r.Notes, func(n string) bool { return strings.Contains(n, want) }) {
+			t.Errorf("Refresh() notes = %q; want one with %q", r.Notes, want)
+		}
 	}
 }
 
@@ -1106,7 +1112,7 @@ func TestKeyThatSignedLimits(t *testing.T) {
 	if n := keySize(trusted); n > 8<<10 || len(trusted.Identities[name].OtherCertifications) != 0 {
 		t.Errorf("KeyThatSigned(a key padded to %d bytes) = %d bytes, %d other certifications; want the bare key", len(file), n, len(trusted.Identities[name].OtherCertifications))
 	}
-	if len(notes) != 1 || !strings.Contains(notes[0], refusedNote+"a direct-key signature") {
+	if len(notes) != 1 || !strings.Contains(notes[0], refusal(key.PrimaryKey.Fingerprint, "a direct-key signature")) {
 		t.Errorf("KeyThatSigned(a key with a padded direct-key signature) notes = %q; want it rejected", notes)
 	}
 	if _, err := LoadTrusted(Fingerprint(key.PrimaryKey.Fingerprint), mustSerialize(t, trusted)); err != nil {

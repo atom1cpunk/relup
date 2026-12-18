@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -70,8 +71,10 @@ type Findings struct {
 //
 // A file that can't be used counts as none, with a note: not OpenPGP (a
 // minisign or cosign ".sig"), too many signatures, a clearsigned list that
-// can't be decoded, a signature of a list that wasn't downloaded. Only a
-// stop (ctx) is an error. now is this computer's clock.
+// can't be decoded or was clearsigned twice, a signature of a list that
+// wasn't downloaded. Only a stop (ctx) or a program file that can't be
+// read is an error: either would leave a check out. now is this
+// computer's clock.
 func Gather(ctx context.Context, keys openpgp.EntityList, f Files, now time.Time) (Findings, error) {
 	var out Findings
 	var lists []List
@@ -91,6 +94,10 @@ func Gather(ctx context.Context, keys openpgp.EntityList, f Files, now time.Time
 				return true, nil
 			}
 			return false, nil
+		}
+		if hasClearsignedMarker(text) {
+			note("%s: a list clearsigned twice, which relup can't read", d.Name)
+			return true, nil
 		}
 		if err != nil {
 			note("%s: its signatures can't be used: %v", d.Name, err)
@@ -126,9 +133,12 @@ func Gather(ctx context.Context, keys openpgp.EntityList, f Files, now time.Time
 			continue
 		}
 		ss, err := checkSignatureFile(ctx, keys, f, d, now)
+		var readErr programReadError
 		switch {
 		case ctx.Err() != nil:
 			return Findings{}, context.Cause(ctx)
+		case errors.As(err, &readErr):
+			return Findings{}, err
 		case errors.Is(err, ErrClearsigned):
 			if _, err := clearsigned(d); err != nil {
 				return Findings{}, err
@@ -158,12 +168,17 @@ func Gather(ctx context.Context, keys openpgp.EntityList, f Files, now time.Time
 // it signs: the program file at f.Path, or one of f's lists as downloaded.
 func checkSignatureFile(ctx context.Context, keys openpgp.EntityList, f Files, d Download, now time.Time) ([]Signature, error) {
 	if d.Signed == f.File {
-		r, err := os.Open(f.Path)
+		file, err := os.Open(f.Path)
 		if err != nil {
-			return nil, fmt.Errorf("reading the program file: %v", err)
+			return nil, programReadError{err}
 		}
-		defer func() { _ = r.Close() }()
-		return CheckDetached(ctx, keys, r, d.Data, now)
+		defer func() { _ = file.Close() }()
+		r := &readRecorder{r: file}
+		ss, err := CheckDetached(ctx, keys, r, d.Data, now)
+		if r.err != nil {
+			return nil, programReadError{r.err}
+		}
+		return ss, err
 	}
 	for _, l := range f.Lists {
 		if l.Name == d.Signed {
@@ -171,4 +186,26 @@ func checkSignatureFile(ctx context.Context, keys openpgp.EntityList, f Files, d
 		}
 	}
 	return nil, fmt.Errorf("signs %s, which wasn't downloaded", d.Signed)
+}
+
+// programReadError reports the program file failing to read for its
+// signature check.
+type programReadError struct{ err error }
+
+func (e programReadError) Error() string { return "reading the program file: " + e.err.Error() }
+func (e programReadError) Unwrap() error { return e.err }
+
+// readRecorder passes r on and keeps its first error other than io.EOF,
+// which CheckDetached reports only in its own words.
+type readRecorder struct {
+	r   io.Reader
+	err error
+}
+
+func (rr *readRecorder) Read(p []byte) (int, error) {
+	n, err := rr.r.Read(p)
+	if err != nil && err != io.EOF && rr.err == nil {
+		rr.err = err
+	}
+	return n, err
 }

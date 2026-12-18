@@ -81,10 +81,7 @@ func JudgeKey(key *openpgp.Entity, signer []byte, released, now time.Time) KeyJu
 		if !bytes.Equal(r.Key, key.PrimaryKey.Fingerprint) && !bytes.Equal(r.Key, signer) {
 			continue
 		}
-		what := "the key"
-		if !bytes.Equal(r.Key, key.PrimaryKey.Fingerprint) {
-			what = "the signing subkey"
-		}
+		what := keyName(key, r.Key)
 		switch {
 		case r.Compromised():
 		case !r.Created.After(released):
@@ -95,12 +92,12 @@ func JudgeKey(key *openpgp.Entity, signer []byte, released, now time.Time) KeyJu
 	}
 	if err := ValidAt(key, signer, released); err != nil {
 		if errors.Is(err, pgperrors.ErrKeyExpired) {
-			return KeyJudgement{Reason: "the key or its signing subkey had expired by the release's date (" + day(released) + ")"}
+			return KeyJudgement{Reason: expiredName(key, signer) + " had expired by the release's date (" + day(released) + ")"}
 		}
 		return KeyJudgement{Reason: "the key wasn't valid at the release's date (" + day(released) + "): " + err.Error()}
 	}
 	if expiredAt(key, signer, now) {
-		j.Notes = append(j.Notes, "the key or its signing subkey has expired since")
+		j.Notes = append(j.Notes, expiredName(key, signer)+" has expired since")
 	}
 	j.OK = true
 	return j
@@ -130,17 +127,32 @@ func compromise(key *openpgp.Entity, signer []byte) (KeyJudgement, bool) {
 	revs := Revocations(key)
 	slices.SortFunc(revs, func(a, b Revocation) int { return a.Created.Compare(b.Created) })
 	for _, r := range revs {
-		primary := bytes.Equal(r.Key, key.PrimaryKey.Fingerprint)
-		if !r.Compromised() || !primary && !bytes.Equal(r.Key, signer) {
+		if !r.Compromised() || !bytes.Equal(r.Key, key.PrimaryKey.Fingerprint) && !bytes.Equal(r.Key, signer) {
 			continue
 		}
-		what := "the key"
-		if !primary {
-			what = "the signing subkey"
-		}
-		return KeyJudgement{Reason: what + " was " + revokedAs(r) + " on " + day(r.Created), Compromised: true}, true
+		return KeyJudgement{Reason: keyName(key, r.Key) + " was " + revokedAs(r) + " on " + day(r.Created), Compromised: true}, true
 	}
 	return KeyJudgement{}, false
+}
+
+// keyName names key's key with fingerprint fpr for the verification
+// details: "the key" for the primary key, "the signing subkey <FPR>"
+// otherwise, so the details say which of several failed.
+func keyName(key *openpgp.Entity, fpr []byte) string {
+	if bytes.Equal(fpr, key.PrimaryKey.Fingerprint) {
+		return "the key"
+	}
+	return "the signing subkey " + Fingerprint(fpr)
+}
+
+// expiredName names what may have expired when signer made a signature:
+// the key alone, or the key or its signing subkey (either one's expiry
+// makes go-crypto refuse the subkey).
+func expiredName(key *openpgp.Entity, signer []byte) string {
+	if bytes.Equal(signer, key.PrimaryKey.Fingerprint) {
+		return "the key"
+	}
+	return "the key or its signing subkey " + Fingerprint(signer)
 }
 
 // revokedAs says how r revoked its key: "revoked as compromised".

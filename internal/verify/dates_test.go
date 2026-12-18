@@ -103,7 +103,7 @@ func TestJudgeKey(t *testing.T) {
 			{"superseded after the release", revoked(packet.KeySuperseded, 20), nil, day(10), true, "", 1},
 			{"superseded before the release", revoked(packet.KeySuperseded, 20), nil, day(25), false, "before the release's date", 0},
 			{"retired on the release's date", revoked(packet.KeyRetired, 20), nil, day(20), false, "retired", 0},
-			{"signing subkey compromised", subRevoked(packet.KeyCompromised, 20), nil, day(10), false, "signing subkey was revoked as compromised", 0},
+			{"signing subkey compromised", subRevoked(packet.KeyCompromised, 20), nil, day(10), false, "was revoked as compromised", 0},
 			{"signing subkey superseded after the release", subRevoked(packet.KeySuperseded, 20), nil, day(10), true, "", 1},
 			{"signing subkey superseded before the release", subRevoked(packet.KeySuperseded, 20), nil, day(25), false, "superseded", 0},
 			{"another subkey compromised", otherRevoked, nil, day(10), true, "", 0},
@@ -117,6 +117,11 @@ func TestJudgeKey(t *testing.T) {
 			if j.OK != tt.ok || !strings.Contains(j.Reason, tt.reason) || tt.ok && j.Reason != "" || len(j.Notes) != tt.wantNotes {
 				t.Errorf("v6 %v: JudgeKey(%s) = %+v; want OK %v, a reason with %q, %d notes", v6, tt.name, j, tt.ok, tt.reason, tt.wantNotes)
 			}
+		}
+		// The details say which subkey failed: a key may have several.
+		k := subRevoked(packet.KeySuperseded, 20)
+		if j := JudgeKey(k, signer(k), day(25), day(60)); !strings.Contains(j.Reason, Fingerprint(signer(k))) {
+			t.Errorf("v6 %v: JudgeKey(signing subkey superseded before the release) = %q; want it to name the subkey %s", v6, j.Reason, Fingerprint(signer(k)))
 		}
 	}
 }

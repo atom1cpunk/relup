@@ -104,6 +104,11 @@ func TestGather(t *testing.T) {
 			f.Signatures = []Download{{Name: "sha256sum.txt.asc", Signed: "sha256sum.txt", Data: broken}}
 			return f
 		}, want{Passed, nil, nil, "clearsigned list relup can't read"}},
+		{"a list clearsigned twice", func() Files {
+			f := base()
+			f.Lists = []Download{{Name: "SHA256SUMS", Data: verifytest.Clearsign(t, key, clear, t0)}}
+			return f
+		}, want{Absent, nil, nil, "clearsigned twice"}},
 		{"a minisign signature", func() Files {
 			f := base()
 			f.Signatures = []Download{{Name: file + ".sig", Signed: file, Data: []byte("untrusted comment: signature from minisign secret key\nRWQf6LRCGA9i5\n")}}
@@ -172,4 +177,27 @@ func TestGatherStops(t *testing.T) {
 	if _, err := Gather(ctx, openpgp.EntityList{key}, f, t0.Add(time.Hour)); err == nil {
 		t.Errorf("Gather(stopped) = nil error, want the stop")
 	}
+}
+
+// TestGatherUnreadable checks that a program file that can't be read for
+// its signature check is an error, never a result without that check.
+func TestGatherUnreadable(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := verifytest.NewKey(t, "App", false, t0)
+	data := []byte("app 1.0")
+	dir := t.TempDir()
+	for _, path := range []string{filepath.Join(dir, "gone"), dir} { // missing; a folder, which opens but can't be read
+		f := Files{File: "app", Path: path, Hashes: HashBytes(data), Published: t0, Uploaded: t0, Digest: digestOf(data),
+			Signatures: []Download{{Name: "app.asc", Signed: "app", Data: verifytest.Sign(t, key, data, verifytest.SignOptions{At: t0})}},
+		}
+		if got, err := Gather(t.Context(), openpgp.EntityList{key}, f, t0.Add(time.Hour)); err == nil {
+			t.Errorf("Gather(program file %s) = %+v, nil error; want an error", path, got)
+		}
+	}
+}
+
+// digestOf is GitHub's digest of data.
+func digestOf(data []byte) string {
+	h := HashBytes(data).SHA256
+	return "sha256:" + hex.EncodeToString(h[:])
 }
