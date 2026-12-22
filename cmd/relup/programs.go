@@ -194,6 +194,9 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 	}
 	a.problems(problems) // exit already counts them
 	a.tokenNotes(s, hasToken)
+	if exit != exitFailure { // GitHub answered
+		a.selfNote(ctx)
+	}
 	return exit
 }
 

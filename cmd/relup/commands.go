@@ -19,8 +19,8 @@ type command struct {
 	actions []string
 }
 
-// allCommands returns relup's commands, in the order help lists them,
-// those still to be built among them (GO-PLAN.md §3.7, §6).
+// allCommands returns relup's commands, in the order help lists them
+// (GO-PLAN.md §3.7).
 func allCommands() []command {
 	return []command{
 		{name: "add", args: "<link | owner/repo | name>", summary: "add a program and offer to install it", minArgs: 1, maxArgs: 1},

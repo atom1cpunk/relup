@@ -40,6 +40,7 @@ func main() {
 		stderr:       os.Stderr,
 		stdin:        os.Stdin,
 		version:      readBuildVersion(),
+		executable:   os.Executable,
 		root:         os.Geteuid() == 0 || os.Getuid() == 0,
 		getenv:       os.Getenv,
 		home:         home,
@@ -98,7 +99,8 @@ type env struct {
 	stdin          io.Reader
 	in             *bufio.Reader // stdin, read line by line once a question is asked
 	version        buildVersion
-	root           bool // running as root (either user ID 0)
+	executable     func() (string, error) // relup's own file
+	root           bool                   // running as root (either user ID 0)
 	getenv         func(string) string
 	home           string
 	inTerminal     bool      // stdin is a terminal: a secret typed there is never shown
@@ -150,20 +152,15 @@ func run(ctx context.Context, args []string, e env) int {
 		message(e.stderr, name+": run "+name+" as your user; it asks for root itself when needed\n")
 		return exitFailure
 	}
-	handler, ok := handlers()[cmd.name]
-	if !ok {
-		message(e.stderr, fmt.Sprintf("%s: %s isn't built yet\n", name, cmd.name))
-		return exitFailure
-	}
 	a, err := newApp(e, flags)
 	if err != nil {
 		message(e.stderr, fmt.Sprintf("%s: %v\n", name, err))
 		return exitFailure
 	}
-	return handler(ctx, a, operands[1:])
+	return handlers()[cmd.name](ctx, a, operands[1:])
 }
 
-// handlers returns the commands that are built, by name.
+// handlers returns what runs each of allCommands, by name.
 func handlers() map[string]func(context.Context, *app, []string) int {
 	return map[string]func(context.Context, *app, []string) int{
 		"list":   cmdList,
@@ -176,7 +173,9 @@ func handlers() map[string]func(context.Context, *app, []string) int {
 		"unpin":  cmdUnpin,
 		"skip":   cmdSkip,
 		"change": cmdChange,
-		"token":  cmdToken,
+
+		"self-update": cmdSelfUpdate,
+		"token":       cmdToken,
 	}
 }
 

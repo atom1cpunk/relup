@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -37,6 +38,7 @@ type world struct {
 	tty        *bytes.Buffer // that terminal's screen, when set
 	stdin      string
 	tools      *system.Tools // the package tools, when a test needs them
+	version    buildVersion  // relup's own; testRelease when not set
 }
 
 func newWorld(t *testing.T) *world {
@@ -77,7 +79,8 @@ func (w *world) runCtx(ctx context.Context, stdin io.Reader, args ...string) (in
 		stdout:     &stdout,
 		stderr:     &stderr,
 		stdin:      stdin,
-		version:    testRelease,
+		version:    cmp.Or(w.version, testRelease),
+		executable: func() (string, error) { return filepath.Join(w.home, "relup-itself"), nil },
 		getenv:     func(k string) string { return w.vars[k] },
 		home:       w.home,
 		person:     w.person,

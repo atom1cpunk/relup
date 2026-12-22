@@ -35,6 +35,9 @@ type app struct {
 	env
 	flags globalFlags
 	dirs  store.Dirs
+	// readToken is token's answer, once it was asked: what's wrong with the
+	// token file is said only once.
+	readToken *string
 }
 
 func newApp(e env, flags globalFlags) (*app, error) {
@@ -66,6 +69,14 @@ func (a *app) tokenFromEnv() bool { return strings.TrimSpace(a.getenv("GITHUB_TO
 // token returns the GitHub token for this run: GITHUB_TOKEN wins over the
 // token file. A token file relup won't use is said and ignored.
 func (a *app) token() string {
+	if a.readToken == nil {
+		t := a.findToken()
+		a.readToken = &t
+	}
+	return *a.readToken
+}
+
+func (a *app) findToken() string {
 	if a.tokenFromEnv() {
 		return strings.TrimSpace(a.getenv("GITHUB_TOKEN"))
 	}

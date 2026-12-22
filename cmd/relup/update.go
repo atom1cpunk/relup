@@ -77,7 +77,11 @@ func cmdUpdate(ctx context.Context, a *app, args []string) int {
 		if ctx.Err() != nil {
 			return exitFailure
 		}
-		return combineExit(r.exit, a.updateSummary(us))
+		code := combineExit(r.exit, a.updateSummary(us))
+		if code != exitFailure {
+			a.selfNote(ctx)
+		}
+		return code
 	})
 }
 

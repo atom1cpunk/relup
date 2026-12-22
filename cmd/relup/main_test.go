@@ -165,12 +165,6 @@ func TestRun(t *testing.T) {
 			wantStderr: "relup: wrong number of arguments for list\n",
 			stderrPart: true,
 		},
-		{
-			name:       "a command not built yet",
-			args:       []string{"self-update", "--yes"},
-			wantCode:   1,
-			wantStderr: "relup: self-update isn't built yet\n",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -238,5 +232,19 @@ func TestRunOutputFails(t *testing.T) {
 		if got, want := stderr.String(), "relup: writing the output: no space left on device\n"; got != want {
 			t.Errorf("run(%q) with a failing stdout: stderr = %q, want %q", args, got, want)
 		}
+	}
+}
+
+// TestHandlers checks that every command is built, and nothing else.
+func TestHandlers(t *testing.T) {
+	built := handlers()
+	for _, c := range allCommands() {
+		if built[c.name] == nil {
+			t.Errorf("%s has no handler", c.name)
+		}
+		delete(built, c.name)
+	}
+	if len(built) > 0 {
+		t.Errorf("handlers for unknown commands: %v", built)
 	}
 }
