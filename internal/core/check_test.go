@@ -66,14 +66,14 @@ func TestProgramName(t *testing.T) {
 		{"", "ente", "auth-", false, "ente", ""},
 		{"", "relup", "", false, "relup-2", "relup"}, // relup's own name
 		{"zen-x86_64.AppImage", "desktop", "", false, "zen", ""},
-		{"rg", "ripgrep", "", false, "rg", ""},
+		{"cargo-release-x86_64-linux", "cargo-release", "", false, "cargo-release", ""},
 		{"linux-x86_64.tar.gz", "tool", "", false, "tool", ""},
 		{"ente-auth-v4.4.27-x86_64.AppImage", "ente", "auth-", true, "ente-auth", ""},
 		{"ente-v1.0-x86_64.AppImage", "ente", "auth-", true, "ente-auth", ""},
 		{"LocalSend-1.19.1-linux-x86-64.rpm", "app", "", false, "localsend-2", "localsend"},
 	}
 	for _, tt := range tests {
-		got, taken := ProgramName(c, tt.file, github.Repo{Name: tt.repo}, tt.product, tt.several, "relup")
+		got, taken := ProgramName(c, NameInFile(tt.file, tt.repo), github.Repo{Name: tt.repo}, tt.product, tt.several, "relup")
 		if got != tt.want || taken != tt.wantTaken {
 			t.Errorf("ProgramName(%q, %q, %v) = %q, %q; want %q, %q", tt.repo, tt.product, tt.several, got, taken, tt.want, tt.wantTaken)
 		}
@@ -92,14 +92,38 @@ func TestNameInFile(t *testing.T) {
 		"bat-v0.25.0-x86_64-unknown-linux-gnu.tar.gz":     "bat",
 		"nvim-linux-x86_64.appimage":                      "nvim",
 		"rg":                                              "rg",
-		"run.sh":                                          "run",
 		"7zip-24.09-linux":                                "7zip",
 		"linux-amd64":                                     "",
 		"v1.0.tar.gz":                                     "",
 		"":                                                "",
 	} {
-		if got := NameInFile(file); got != want {
+		if got := NameInFile(file, "repo"); got != want {
 			t.Errorf("NameInFile(%q) = %q, want %q", file, got, want)
+		}
+	}
+}
+
+func TestNameInArchive(t *testing.T) {
+	for file, want := range map[string]string{
+		"rg": "rg", "cargo-release": "cargo-release", "wasm-opt": "wasm-opt", "Run.sh": "run", "linuxdeploy": "linuxdeploy",
+		"tool-linux-amd64": "tool", "gh_2.60.0": "gh", "7z": "7z", "": "",
+	} {
+		if got := NameInArchive(file); got != want {
+			t.Errorf("NameInArchive(%q) = %q, want %q", file, got, want)
+		}
+	}
+}
+
+// TestNameInFileRepo checks that a build's word stays when it's in the
+// repository's name.
+func TestNameInFileRepo(t *testing.T) {
+	for _, tt := range []struct{ file, repo, want string }{
+		{"cargo-release-v1.0-x86_64-linux.tar.gz", "Cargo-Release", "cargo-release"},
+		{"tool-static-linux-amd64", "tool", "tool"},
+		{"release.tar.gz", "tool", ""},
+	} {
+		if got := NameInFile(tt.file, tt.repo); got != tt.want {
+			t.Errorf("NameInFile(%q, %q) = %q, want %q", tt.file, tt.repo, got, tt.want)
 		}
 	}
 }

@@ -109,10 +109,10 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 		}
 	}()
 	var ready core.Ready
-	file, install := n.asset.Name, false
-	archive := core.KindOfFile(file) == core.Archive
+	own, install := core.NameInFile(n.asset.Name, n.repo.Name), false
+	archive := core.KindOfFile(n.asset.Name) == core.Archive
 	if archive {
-		p.Name, _ = core.ProgramName(cfg, file, n.repo, p.Product, n.several, name)
+		p.Name, _ = core.ProgramName(cfg, own, n.repo, p.Product, n.several, name)
 		if install, code = a.wantInstall(ctx, p.Name, n.best.Version); code != exitOK {
 			return code
 		}
@@ -120,11 +120,11 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 			if ready, code = a.prepare(ctx, in, s, p, n.best, n.asset); code != exitOK || ready.Program == "" {
 				return code
 			}
-			file, p.Inside = ready.Program, ready.Chosen
+			own, p.Inside = core.NameInArchive(ready.Program), ready.Chosen
 		}
 	}
 
-	p.Name, err = a.programName(ctx, cfg, n, file, p.Product)
+	p.Name, err = a.programName(ctx, cfg, n, own, p.Product)
 	if code, done := a.answered(err); done {
 		return code
 	}
@@ -151,7 +151,10 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 			return a.fail("%v", err)
 		}
 		a.say("%s %s is already installed; %s updates it from now on.\n", p.Name, there.From.Version, name)
-		if there.From.Release.ID == n.best.Release.ID {
+		if !there.From.OlderThan(n.best) {
+			if there.From.Release.ID != n.best.Release.ID {
+				a.say("It's newer than %s, so it stays.\n", n.best.Version)
+			}
 			return exitOK
 		}
 	}
@@ -251,7 +254,7 @@ func (a *app) place(ctx context.Context, l *store.Lock, in *core.Installer, p st
 		digest = " (no digest)"
 	}
 	a.say("Installed %s %s as %s%s.\n", p.Name, n.best.Version, command, digest)
-	if !slices.Contains(filepath.SplitList(a.getenv("PATH")), a.dirs.Bin) {
+	if !slices.ContainsFunc(filepath.SplitList(a.getenv("PATH")), func(dir string) bool { return filepath.Clean(dir) == a.dirs.Bin }) {
 		a.say("%s isn't in your PATH, so your shell won't find it by name.\n", a.dirs.Bin)
 	}
 	return exitOK

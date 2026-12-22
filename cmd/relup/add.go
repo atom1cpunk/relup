@@ -164,7 +164,7 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 
 	n := newProgram{repo: repo, several: len(choosable) > 1 || tracked != "", summary: summary, best: ch.Best, asset: asset, recent: search.FirstPage}
 	if asset.Name == "" || core.KindOfFile(asset.Name) == core.Package {
-		p.Name, err = a.programName(ctx, cfg, n, asset.Name, p.Product)
+		p.Name, err = a.programName(ctx, cfg, n, core.NameInFile(asset.Name, repo.Name), p.Product)
 		if code, done := a.answered(err); done {
 			return code
 		}
@@ -205,13 +205,13 @@ func (a *app) track(l *store.Lock, p store.Program, n newProgram) int {
 	return exitOK
 }
 
-// programName returns the new program's name (core.ProgramName), file being
-// what its file is called. When the
+// programName returns the new program's name (core.ProgramName), own being
+// the program's own, if known. When the
 // usual one is taken, or is relup's own, a person is asked for
 // another, offered one with a number, which Enter takes; --yes and a run
 // with nobody to answer take it too (an ordinary question).
-func (a *app) programName(ctx context.Context, cfg store.Config, n newProgram, file, product string) (string, error) {
-	offered, taken := core.ProgramName(cfg, file, n.repo, product, n.several, name)
+func (a *app) programName(ctx context.Context, cfg store.Config, n newProgram, own, product string) (string, error) {
+	offered, taken := core.ProgramName(cfg, own, n.repo, product, n.several, name)
 	if taken == "" || a.flags.yes || !a.person {
 		return offered, nil
 	}
@@ -332,9 +332,16 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 		return exitOK
 	}
 	a.say("Stopped tracking %s.\n", p.Name)
-	if in, ok := st.Program(p.Name); ok && in.Package != "" {
+	in, _ := st.Program(p.Name)
+	if in.Package != "" {
+		if _, sys, err := a.target(); err == nil {
+			in, _ = core.InstalledNow(ctx, sys, st, p.Name) // gone, or can't be asked: nothing is said
+		}
+	}
+	switch {
+	case in.Package != "":
 		a.say("The package %s is still installed.\n", in.Package)
-	} else if ok {
+	case in.Command != "":
 		a.say("The program is still at %s.\n", in.Command)
 	}
 	return exitOK

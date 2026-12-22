@@ -138,7 +138,7 @@ func untar(r io.Reader, root *os.Root) error {
 			continue
 		case tar.TypeDir:
 			err = makeDir(root, h.Name)
-		case tar.TypeReg:
+		case tar.TypeReg, tar.TypeGNUSparse:
 			err = writeFile(root, h.Name, tr, h.FileInfo().Mode())
 		case tar.TypeSymlink:
 			err = makeLink(root, h.Name, func(name string) error { return root.Symlink(h.Linkname, name) })

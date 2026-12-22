@@ -211,6 +211,9 @@ func (p Places) RemoveFolder(f store.Folder) (left bool, err error) {
 // folder. proc is /proc; processes of other users can't be read and don't
 // count.
 func Running(proc, folder string) bool {
+	if real, err := filepath.EvalSymlinks(folder); err == nil {
+		folder = real // /proc shows no links
+	}
 	exes, _ := filepath.Glob(filepath.Join(proc, "[0-9]*", "exe")) // the pattern is well formed
 	return slices.ContainsFunc(exes, func(exe string) bool {
 		target, err := os.Readlink(exe)

@@ -46,52 +46,90 @@ func FindProgram(c store.Config, arg string) (int, error) {
 	return -1, fmt.Errorf("%s has %d programs: name one of %s", arg, len(names), strings.Join(names, ", "))
 }
 
-// NameInFile returns the program's name that a file's name starts with,
-// lowercased: "zen" for "zen-x86_64.AppImage", "ripgrep" for
+// NameInFile returns the program's name that a release file's name starts
+// with, lowercased: "zen" for "zen-x86_64.AppImage", "ripgrep" for
 // "ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz". "" when it starts with
-// something else, such as a version or a system.
-func NameInFile(file string) string {
+// something else, such as a version or a system. repo is the repository's
+// name: "cargo-release" is a name when the repository is called that.
+func NameInFile(file, repo string) string {
 	lower := strings.ToLower(file)
 	if kind, _, ending := kindOf(lower); kind != NoKind {
 		lower = strings.TrimSuffix(lower, strings.ToLower(ending))
 	}
-	end := 0
-	for start := 0; start < len(lower); {
-		length := strings.IndexAny(lower[start:], "-_. ")
-		if length < 0 {
-			length = len(lower) - start
-		}
-		word := lower[start : start+length]
-		if notInName(word) {
-			break
-		}
-		end = start + length
-		start = end + 1
+	words := nameWords(lower)
+	n := 0
+	for n < len(words) && !aboutFile(words[n].text) && !notLinux(words[n].text) {
+		n++
 	}
-	return strings.Trim(lower[:end], "-_. ")
+	for n > 0 && aboutBuild(words[n-1].text) && lower[:words[n-1].end] != strings.ToLower(repo) {
+		n--
+	}
+	if n == 0 {
+		return ""
+	}
+	return lower[:words[n-1].end]
+}
+
+// NameInArchive returns the name of a program from its file's name in an
+// archive, lowercased: the whole of it ("cargo-release", "wasm-opt"), but
+// for a version, system or processor after it, and ".sh".
+func NameInArchive(file string) string {
+	lower := strings.TrimSuffix(strings.ToLower(file), ".sh")
+	words := nameWords(lower)
+	for i, w := range words {
+		if i > 0 && aboutFile(w.text) {
+			return lower[:words[i-1].end]
+		}
+	}
+	return lower
+}
+
+// A nameWord is a word of a file's name, and where it ends.
+type nameWord struct {
+	text string
+	end  int
+}
+
+// nameWords splits a file's name into its words. One that starts with a
+// separator has an empty first word.
+func nameWords(lower string) []nameWord {
+	var words []nameWord
+	start := 0
+	for i := range len(lower) + 1 {
+		if i == len(lower) || strings.IndexByte("-_. ", lower[i]) >= 0 {
+			words = append(words, nameWord{lower[start:i], i})
+			start = i + 1
+		}
+	}
+	return words
 }
 
 // versionWord matches a word of a file name that is part of a version.
 var versionWord = regexp.MustCompile(`^v?[0-9]+[a-z]?[0-9]*$`)
 
-// notInName reports whether a word of a file name says something about the
-// file rather than naming the program.
-func notInName(word string) bool {
-	switch word {
-	case "gnu", "musl", "glibc", "static", "unknown", "release", "latest", "stable", "portable", "bin", "appimage", "sh":
-		return true
-	}
-	return strings.HasPrefix(word, "linux") || versionWord.MatchString(word) || archOf(word) != "" || notLinux(word)
+// aboutFile reports whether a word is a version, Linux or a processor.
+func aboutFile(word string) bool {
+	return word == "" || strings.HasPrefix(word, "linux") || versionWord.MatchString(word) || archOf(word) != ""
 }
 
-// ProgramName returns a short name for a new program: the program's own, as
-// its file is called (NameInFile), or else the repository's, lowercased,
+// aboutBuild reports whether a word at the end of a name says how the file
+// was built.
+func aboutBuild(word string) bool {
+	switch word {
+	case "gnu", "musl", "glibc", "static", "unknown", "release", "latest", "stable", "portable", "bin", "appimage":
+		return true
+	}
+	return false
+}
+
+// ProgramName returns a short name for a new program: the program's own, if
+// known (NameInFile, NameInArchive), or else the repository's, lowercased,
 // with the product's prefix for a repository with several products
 // ("ente-auth"). When that name is taken, or is reserved (relup's
 // own command name), taken is that name and name is the first free
 // one with a number ("localsend-2"): add asks for another name, offering
 // it. Names keep to CheckName's characters.
-func ProgramName(c store.Config, file string, repo github.Repo, product string, several bool, reserved string) (name, taken string) {
+func ProgramName(c store.Config, own string, repo github.Repo, product string, several bool, reserved string) (name, taken string) {
 	base := strings.ToLower(repo.Name)
 	if p := strings.ToLower(strings.Trim(product, " -_./@")); several && p != "" {
 		if strings.HasPrefix(p, base) {
@@ -102,7 +140,7 @@ func ProgramName(c store.Config, file string, repo github.Repo, product string, 
 	}
 	// With several products, a file called as the repository doesn't tell
 	// which one it is.
-	if own := NameInFile(file); own != "" && (!several || own != strings.ToLower(repo.Name)) {
+	if own != "" && (!several || own != strings.ToLower(repo.Name)) {
 		base = own
 	}
 	base = strings.Map(func(r rune) rune {

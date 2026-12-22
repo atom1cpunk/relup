@@ -84,6 +84,9 @@ func runs(e *elf.File) bool {
 			return true
 		}
 	}
+	if len(e.Sections) == 0 { // a packed program (UPX): nothing else is left to go by
+		return e.Entry != 0
+	}
 	flags, err := e.DynValue(elf.DT_FLAGS_1)
 	return err == nil && len(flags) == 1 && flags[0]&uint64(elf.DF_1_PIE) != 0
 }
@@ -114,7 +117,7 @@ func Look(folder fs.FS, names []string, goarch string) (Contents, error) {
 	var programs, binaries []string // binaries: the programs that aren't scripts
 	var other error
 	for _, name := range files {
-		if base := path.Base(name); strings.HasSuffix(base, ".so") || strings.Contains(base, ".so.") {
+		if isLibrary(name) {
 			continue // some libraries can be run too, to print their version
 		}
 		kind, err := kindIn(folder, name, goarch)
@@ -206,7 +209,8 @@ func topFolder(files []string) string {
 func named(programs, names []string) string {
 	for _, n := range names {
 		for _, p := range programs {
-			if n != "" && strings.EqualFold(strings.TrimSuffix(path.Base(p), ".sh"), n) {
+			base := path.Base(p)
+			if n != "" && (strings.EqualFold(base, n) || strings.EqualFold(strings.TrimSuffix(base, ".sh"), n)) {
 				return p
 			}
 		}
@@ -223,18 +227,32 @@ func Alone(folder fs.FS, program string) (bool, error) {
 }
 
 func alone(files []string, program string) bool {
+	depth := 0 // of the archive's top: inside its top folder, if it has one
+	if topFolder(files) != "" {
+		depth = 1
+	}
 	for _, name := range files {
-		if name != program && !isExtra(name) {
+		if name != program && !isExtra(name, depth) {
 			return false
 		}
 	}
 	return true
 }
 
+// isLibrary reports whether a file is a shared library, by its name.
+func isLibrary(name string) bool {
+	base := path.Base(name)
+	return strings.HasSuffix(base, ".so") || strings.Contains(base, ".so.")
+}
+
 // isExtra reports whether a file is documentation, a licence, a shell
 // completion, a menu entry or its icon. Pictures, pages and texts count only
-// near the top: deeper down they may be the program's own data.
-func isExtra(name string) bool {
+// at the archive's top, depth folders down: elsewhere they may be the
+// program's own data.
+func isExtra(name string, depth int) bool {
+	if isLibrary(name) { // "libssl.so.1.1" isn't a manual page
+		return false
+	}
 	lower := strings.ToLower(name)
 	dirs := strings.Split(path.Dir(lower), "/")
 	for _, d := range dirs {
@@ -255,7 +273,7 @@ func isExtra(name string) bool {
 		".desktop", ".sha256", ".sig", ".asc":
 		return true
 	case ".txt", ".html", ".pdf", ".png", ".svg", ".ico":
-		return strings.Count(name, "/") <= 1
+		return strings.Count(name, "/") <= depth
 	}
 	return false
 }

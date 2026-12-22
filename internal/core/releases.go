@@ -223,6 +223,16 @@ type Candidate struct {
 	File    FileChoice
 }
 
+// OlderThan reports whether d is an update for c: a higher version or, when
+// the two can't be compared, a later release.
+func (c Candidate) OlderThan(d Candidate) bool {
+	cmp, ok := version.Compare(d.Version, c.Version)
+	if !ok {
+		return d.Release.Published.After(c.Release.Published)
+	}
+	return cmp > 0
+}
+
 // A ReleaseChoice is ChooseRelease's answer.
 type ReleaseChoice struct {
 	// Best is the release to offer: the highest version with a file. Its

@@ -112,3 +112,16 @@ func TestPlaceMenuTaken(t *testing.T) {
 		t.Errorf("the user's entry = %q, %v", got, err)
 	}
 }
+
+// TestLookMenuHelper checks that a hidden helper's entry isn't taken for the
+// program's.
+func TestLookMenuHelper(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "foo"), program, 0o755)
+	write(t, filepath.Join(dir, "share", "applications", "foo-url-handler.desktop"), "[Desktop Entry]\nType=Application\nName=Foo URL\nExec=foo --open-url %U\nNoDisplay=true\n", 0o644)
+	write(t, filepath.Join(dir, "share", "applications", "foo.desktop"), "[Desktop Entry]\nType=Application\nName=Foo\nExec=foo %F\n", 0o644)
+	m, ok, err := LookMenu(os.DirFS(dir), "foo", false)
+	if err != nil || !ok || m.Name != "Foo" {
+		t.Errorf("LookMenu() = %+v, %v, %v; want Foo's own entry", m, ok, err)
+	}
+}

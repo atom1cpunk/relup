@@ -16,7 +16,7 @@ type Dirs struct {
 	Data   string // $XDG_DATA_HOME/<name>: programs that need their folder
 	Bin    string // ~/.local/bin, which has no variable: the commands
 	// DataHome is $XDG_DATA_HOME itself, not a folder of relup's own: menu
-	// entries and icons go where desktops look for them.
+	// entries go where desktops look for them.
 	DataHome string
 }
 

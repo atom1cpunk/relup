@@ -378,3 +378,33 @@ func TestFindExisting(t *testing.T) {
 		t.Errorf("Adopt() recorded %+v", st)
 	}
 }
+
+// TestInstallScriptRemembered checks that a chosen program ending in .sh is
+// found again.
+func TestInstallScriptRemembered(t *testing.T) {
+	w := newInstallWorld(t, map[string][]byte{
+		"app-1.0.tar": tarball(t, "setup.sh", "#!/bin/sh\necho s1\n", "start.sh", "#!/bin/sh\necho 1\n"),
+		"app-2.0.tar": tarball(t, "setup.sh", "#!/bin/sh\necho s2\n", "start.sh", "#!/bin/sh\necho 2\n"),
+	})
+	w.ui.pick = 1
+	if _, err := w.install(t.Context(), "1.0"); err != nil {
+		t.Fatal(err)
+	}
+	w.ui.asked = nil
+	if _, err := w.install(t.Context(), "2.0"); err != nil || len(w.ui.asked) != 0 {
+		t.Errorf("the update = %v, asked %q (remembered %q); want no question", err, w.ui.asked, w.p.Inside)
+	}
+}
+
+// TestInstallKeepsLibrary checks that a program keeps the libraries it came with.
+func TestInstallKeepsLibrary(t *testing.T) {
+	w := newInstallWorld(t, map[string][]byte{
+		"app-1.0.tar": tarball(t, "app-1.0/bin/app", elfProgram("one"), "app-1.0/lib/libssl.so.1.1", "library", "app-1.0/README.md", "x"),
+	})
+	if _, err := w.install(t.Context(), "1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if st := w.state(); st.Folder.Path == "" {
+		t.Errorf("installed %s alone, folders %v; lib/libssl.so.1.1 was thrown away, want the folder kept", st.Command, w.apps())
+	}
+}

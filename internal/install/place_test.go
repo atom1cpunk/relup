@@ -170,3 +170,26 @@ func TestRunning(t *testing.T) {
 		}
 	}
 }
+
+// TestRunningThroughLink checks a folder that is reached through a link.
+func TestRunningThroughLink(t *testing.T) {
+	disk, home, proc := t.TempDir(), t.TempDir(), t.TempDir()
+	share := filepath.Join(home, "share")
+	if err := os.Symlink(disk, share); err != nil {
+		t.Fatal(err)
+	}
+	exe := write(t, filepath.Join(share, "relup", "apps", "zen-1", "zen"), "x", 0o755)
+	real, err := filepath.EvalSymlinks(exe) // what the kernel shows
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(proc, "7"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(proc, "7", "exe")); err != nil {
+		t.Fatal(err)
+	}
+	if !Running(proc, filepath.Join(share, "relup", "apps", "zen-1")) {
+		t.Error("Running() = false for a running program whose folder is reached through a link, want true")
+	}
+}

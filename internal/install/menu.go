@@ -82,9 +82,10 @@ func matching(list string, re *regexp.Regexp) []string {
 
 // desktopEntry returns the keys of the archive's menu entry for program:
 // the one that starts it, or else the only one there is; nil for none. With
-// no program ("", an AppImage), it's the one nearest the top.
+// no program ("", an AppImage), it's the one nearest the top. A hidden one,
+// often a helper's, counts only when there's no other.
 func desktopEntry(folder fs.FS, files []string, program string) (map[string]string, error) {
-	var entries []map[string]string
+	var entries, hidden []map[string]string
 	for _, name := range files {
 		if path.Ext(name) != ".desktop" {
 			continue
@@ -97,6 +98,10 @@ func desktopEntry(folder fs.FS, files []string, program string) (map[string]stri
 		if entry["Type"] != "Application" {
 			continue
 		}
+		if entry["NoDisplay"] == "true" {
+			hidden = append(hidden, entry)
+			continue
+		}
 		if fields := strings.Fields(entry["Exec"]); len(fields) > 0 && path.Base(strings.Trim(fields[0], `"`)) == path.Base(program) {
 			return entry, nil
 		}
@@ -107,6 +112,9 @@ func desktopEntry(folder fs.FS, files []string, program string) (map[string]stri
 	}
 	if len(entries) == 1 {
 		return entries[0], nil
+	}
+	if len(entries) == 0 && len(hidden) > 0 {
+		return hidden[0], nil
 	}
 	return nil, nil
 }

@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -280,4 +281,29 @@ func FuzzUnpack(f *testing.F) {
 			t.Errorf("outside the folder: %v, %v", left, err)
 		}
 	})
+}
+
+// TestUnpackSparse checks a tar whose file has holes, as tar -S writes it.
+func TestUnpackSparse(t *testing.T) {
+	src := t.TempDir()
+	f, err := os.Create(filepath.Join(src, "app"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(program); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(4 << 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "download.tar.gz")
+	if out, err := exec.CommandContext(t.Context(), "tar", "-cSzf", path, "-C", src, "app").CombinedOutput(); err != nil {
+		t.Skipf("no tar that writes sparse files: %v %s", err, out)
+	}
+	if err := Unpack(t.Context(), path, t.TempDir()); err != nil {
+		t.Errorf("Unpack() = %v", err)
+	}
 }

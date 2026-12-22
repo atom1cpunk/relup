@@ -77,8 +77,8 @@ type ProgramState struct {
 	// link to it when it needs its Folder. "" for a package.
 	Command string `json:"command"`
 	Folder  Folder `json:"folder"`
-	// Old are the folders of earlier versions that were still running when
-	// they were replaced.
+	// Old are the folders of earlier versions that couldn't be removed when
+	// they were replaced, mostly because they were still running.
 	Old  []Folder  `json:"old"`
 	Menu MenuEntry `json:"menu"`
 }

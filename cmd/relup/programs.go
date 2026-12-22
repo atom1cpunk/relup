@@ -306,7 +306,10 @@ func cmdInfo(ctx context.Context, a *app, args []string) int {
 	}
 	rows = append(rows,
 		[]string{"Installed", in.Version + ", " + a.when(in.Installed)},
-		[]string{"Download", digest})
+	)
+	if in.SHA256 != "" {
+		rows = append(rows, []string{"Download", digest})
+	}
 	if in.Package != "" {
 		rows = append(rows, []string{"Package", in.Package + " " + in.PackageVersion})
 	} else {

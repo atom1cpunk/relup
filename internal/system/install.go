@@ -101,7 +101,8 @@ func (s *System) asRoot(t Terminal, tool string, args []string) error {
 			continue
 		}
 		cmd := exec.Command(root, append([]string{"--", path}, args...)...) //nolint:gosec,noctx // G204: system tools by absolute path; a stop must not end them (see InstallPackages)
-		cmd.Env = append(s.Tools.Env(), t.Env...)
+		// Without the fixed LC_ALL, which would win over the user's language.
+		cmd.Env = append([]string{"PATH=" + fixedPath, "HOME=" + s.Tools.home}, t.Env...)
 		cmd.Dir = "/"
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = t.In, t.Out, t.Out
 		err = cmd.Run()

@@ -283,3 +283,56 @@ func TestAddMenu(t *testing.T) {
 		}
 	})
 }
+
+// TestAddNoDowngrade checks that a newer copy that's there stays.
+func TestAddNoDowngrade(t *testing.T) {
+	w := newWorld(t)
+	beta := "#!/bin/sh\necho 3 beta\n"
+	w.gh.AddRepo(githubtest.Repo{ID: 9, Owner: "o", Name: "tool", Releases: []githubtest.Release{
+		{ID: 93, TagName: "v3.0-beta.1", Prerelease: true, PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 930, Name: "tool-linux-amd64", Data: []byte(beta)}}},
+		{ID: 92, TagName: "v2.0", PublishedAt: testNow.Add(-24 * time.Hour), Assets: []githubtest.Asset{{ID: 920, Name: "tool-linux-amd64", Data: []byte(script2)}}},
+	}})
+	w.vars["PATH"] = w.dirs().Bin
+	w.put(filepath.Join(w.dirs().Bin, "tool"), beta)
+	code, _, stderr := w.run("add", "o/tool", "--yes")
+	if body, st := w.installed("tool"); body != beta || st.Version != "3.0-beta.1" {
+		t.Errorf("add --yes = %d, %q; the program is %q, recorded %q; want 3.0-beta.1 left alone", code, stderr, body, st.Version)
+	}
+}
+
+// TestAddPathSlash checks a PATH that has ~/.local/bin/ with a slash.
+func TestAddPathSlash(t *testing.T) {
+	w := installWorld(t)
+	w.vars["PATH"] = w.dirs().Bin + "/"
+	if _, _, stderr := w.run("add", "o/tool", "--yes"); strings.Contains(stderr, "isn't in your PATH") {
+		t.Errorf("add with ~/.local/bin/ in PATH says %q", stderr)
+	}
+}
+
+// TestAddOwnName checks that a program in an archive keeps its whole name.
+func TestAddOwnName(t *testing.T) {
+	for _, tt := range []struct{ repo, file, inside, want string }{
+		{"cargo-release", "cargo-release-v1.0-x86_64-unknown-linux-gnu.tar", "cargo-release", "cargo-release"},
+		{"binaryen", "binaryen-1.0-x86_64-linux.tar", "binaryen-1.0/wasm-opt", "wasm-opt"},
+	} {
+		w := installWorld(t)
+		w.addRelease(40, tt.repo, tt.file, tarOf(t, tt.inside, elfHeader(false)))
+		code, _, stderr := w.run("add", "o/"+tt.repo, "--yes")
+		if ps := w.config().Programs; code != exitOK || len(ps) != 1 || ps[0].Name != tt.want {
+			t.Errorf("add %s = %d, %q; want it called %s", tt.repo, code, stderr, tt.want)
+		}
+	}
+}
+
+// TestAddOwnNameHidden checks that cargo-release isn't taken for cargo.
+func TestAddOwnNameHidden(t *testing.T) {
+	w := installWorld(t)
+	usr := filepath.Join(t.TempDir(), "usr")
+	w.put(filepath.Join(usr, "cargo"), "the distribution's")
+	w.vars["PATH"] = w.dirs().Bin + ":" + usr
+	w.addRelease(40, "cargo-release", "cargo-release-v1.0-x86_64-unknown-linux-gnu.tar", tarOf(t, "cargo-release", elfHeader(false)))
+	code, _, stderr := w.run("add", "o/cargo-release", "--yes")
+	if body, _ := w.installed("cargo-release"); body == "" {
+		t.Errorf("add = %d, %q; want cargo-release installed", code, stderr)
+	}
+}

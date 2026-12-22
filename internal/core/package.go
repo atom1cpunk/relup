@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/atom1cpunk/relup/internal/store"
 	"github.com/atom1cpunk/relup/internal/system"
@@ -25,11 +24,16 @@ func InstalledNow(ctx context.Context, sys *system.System, s store.State, name s
 		return store.ProgramState{}, err
 	}
 	if p.Version != st.PackageVersion {
-		st.PackageVersion = p.Version
-		st.Version = version.FromRPM(p.Version)
-		st.Released = time.Time{} // of a release relup doesn't know
+		return otherPackage(st, p), nil // of a release relup doesn't know
 	}
 	return st, nil
+}
+
+// otherPackage returns the record st for the installed package p, which isn't
+// from a release relup downloaded: nothing about a release or a file is
+// known.
+func otherPackage(st store.ProgramState, p system.Package) store.ProgramState {
+	return store.ProgramState{Name: st.Name, Installed: st.Installed, Package: p.Name, PackageVersion: p.Version, Version: version.FromRPM(p.Version)}
 }
 
 // installedPackage returns the installed package called name, for this
@@ -84,7 +88,7 @@ func (in *Installer) RecordPackage(p store.Program, r Ready, have system.Package
 	st := r.state
 	st.Name, st.Package, st.PackageVersion = p.Name, have.Name, have.Version
 	if have.Version != r.Package.Version {
-		st = store.ProgramState{Name: p.Name, Installed: st.Installed, Package: have.Name, PackageVersion: have.Version, Version: version.FromRPM(have.Version)}
+		st = otherPackage(st, have)
 	}
 	return in.lock.UpdateState(in.dirs, func(s *store.State) error {
 		s.SetProgram(st)

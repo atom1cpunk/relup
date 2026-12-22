@@ -175,3 +175,29 @@ func TestPackageStopped(t *testing.T) {
 		t.Errorf("after a stop recorded %+v, %q; want the package dnf installed", st, stderr)
 	}
 }
+
+// TestInfoOtherPackage checks that info claims nothing about the digest of a
+// package relup didn't download.
+func TestInfoOtherPackage(t *testing.T) {
+	w := packageWorld(t, newerPackage, "refuse")
+	w.person, w.stdin = true, "y\n"
+	if code, _, stderr := w.run("add", "o/send"); code != exitOK {
+		t.Fatalf("add = %d, %q", code, stderr)
+	}
+	if _, out, _ := w.run("info", "send"); strings.Contains(out, "matches GitHub's digest") {
+		t.Errorf("info for a package relup didn't download = %q; want no claim about its digest", out)
+	}
+}
+
+// TestRemoveGonePackage checks that remove doesn't say a package that is gone is
+// still installed.
+func TestRemoveGonePackage(t *testing.T) {
+	w := packageWorld(t, thisPackage, "refuse")
+	if code, _, stderr := w.run("add", "o/send", "--yes"); code != exitOK {
+		t.Fatalf("add = %d, %q", code, stderr)
+	}
+	w.setPackages("")
+	if _, _, stderr := w.run("remove", "send", "--yes"); strings.Contains(stderr, "still installed") {
+		t.Errorf("remove after dnf removed the package says %q", stderr)
+	}
+}

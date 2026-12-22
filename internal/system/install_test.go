@@ -105,3 +105,17 @@ func TestInstallPackages(t *testing.T) {
 		t.Errorf("InstallPackages(an option) = %v, want it refused", err)
 	}
 }
+
+// TestInstallPackagesLanguage checks that the package tool speaks the user's
+// language.
+func TestInstallPackagesLanguage(t *testing.T) {
+	s := &System{Format: RPM, Arch: "x86_64", Tools: fakeTools(t, map[string]string{
+		"sudo": `shift; exec "$@"`, "dnf5": `echo "speaks ${LC_ALL:-${LC_MESSAGES:-$LANG}}"`})}
+	var screen bytes.Buffer
+	if err := s.InstallPackages(Terminal{In: strings.NewReader(""), Out: &screen, Env: []string{"LANG=de_DE.UTF-8"}}, "/tmp/download.rpm"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := screen.String(), "speaks de_DE.UTF-8\n"; got != want {
+		t.Errorf("the package tool %q, want %q", got, want)
+	}
+}

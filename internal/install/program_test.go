@@ -61,6 +61,16 @@ func TestKindOf(t *testing.T) {
 	}
 }
 
+// TestKindOfPacked checks a position-independent program without section
+// headers, as a packer leaves it.
+func TestKindOfPacked(t *testing.T) {
+	packed := []byte(library)
+	packed[24] = 1 // it starts somewhere
+	if got, err := KindOf(bytes.NewReader(packed), "amd64"); got != Binary || err != nil {
+		t.Errorf("KindOf(a packed program) = %v, %v; want %v", got, err, Binary)
+	}
+}
+
 func TestLook(t *testing.T) {
 	const script = "#!/bin/sh\n"
 	tests := []struct {
@@ -109,5 +119,32 @@ func TestLook(t *testing.T) {
 				t.Errorf("Look() error %v, want %v; result (-want +got):\n%s", err, tt.wantErr, diff)
 			}
 		})
+	}
+}
+
+// TestLookVersionedLibrary checks that a library with a version isn't
+// taken for a manual page.
+func TestLookVersionedLibrary(t *testing.T) {
+	for _, lib := range []string{"libssl.so.1.1", "libfoo.so.1", "libQt5Core.so.5"} {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "app-1.0", "bin", "app"), program, 0o755)
+		write(t, filepath.Join(dir, "app-1.0", "lib", lib), library, 0o755)
+		got, err := Look(os.DirFS(dir), []string{"app"}, "amd64")
+		if err != nil || got.Program != "app-1.0/bin/app" || got.Alone {
+			t.Errorf("Look() with lib/%s = %+v, %v; want bin/app with its folder (Alone false)", lib, got, err)
+		}
+	}
+}
+
+// TestLookFlatArchive checks that an archive without a top folder keeps the
+// program's data.
+func TestLookFlatArchive(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "game"), program, 0o755)
+	write(t, filepath.Join(dir, "assets", "hero.png"), "picture", 0o644)
+	write(t, filepath.Join(dir, "data", "levels.txt"), "levels", 0o644)
+	got, err := Look(os.DirFS(dir), []string{"game"}, "amd64")
+	if err != nil || got.Alone {
+		t.Errorf("Look() = %+v, %v; want the folder kept (Alone false)", got, err)
 	}
 }
