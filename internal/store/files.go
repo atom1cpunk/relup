@@ -11,10 +11,11 @@ import (
 )
 
 // Format versions of relup's files (GO-PLAN.md, 2a). Each goes up whenever
-// a field is added or changes meaning, during development too: Go's JSON
-// reader would otherwise let an older build drop fields it doesn't know.
+// a field is added, renamed or changes meaning, during development too:
+// Go's JSON reader would otherwise let an older build drop fields it
+// doesn't know.
 const (
-	ConfigFormat = 3
+	ConfigFormat = 4
 	StateFormat  = 2
 )
 

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/atom1cpunk/relup/internal/core"
 	"github.com/atom1cpunk/relup/internal/safetext"
@@ -15,28 +16,31 @@ import (
 // The plain front end asks core's questions.
 var _ core.UI = (*app)(nil)
 
-// TrustKey asks the first-use question (6b.3): the key's owners as
-// claims, "email confirmed" only by those keys.openpgp.org published, its fingerprint, source and creation date, with no default; "d"
-// shows the verification details (6c.9). --yes never answers it, and with
-// nobody to answer it fails.
+// TrustKey asks the first-use question (6b.3): the key's owners, those
+// keys.openpgp.org confirmed under "Email confirmed" and the others under
+// "Claims to be", its fingerprint, source and creation date, with no
+// default; "d" shows the verification details (6c.9). --yes never answers
+// it, and with nobody to answer it fails.
 func (a *app) TrustKey(ctx context.Context, program string, f verify.KeyFacts, details []string) (bool, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s is signed by a key relup doesn't trust yet.\n", program)
-	owner := "claims no owner"
-	if len(f.Owners) > 0 {
-		var claims []string
-		for _, o := range f.Owners {
-			if slices.Contains(f.Confirmed, o) {
-				o += " (email confirmed)"
-			}
-			claims = append(claims, o)
+	var claimed []string
+	for _, o := range f.Owners {
+		if slices.Contains(f.Confirmed, o) {
+			b.WriteString(factLine("Email confirmed", o))
+		} else {
+			claimed = append(claimed, o)
 		}
-		owner = "claims to be " + strings.Join(claims, "; ")
 	}
-	fmt.Fprintf(&b, "  Key:         %s\n", safetext.Line(owner))
-	fmt.Fprintf(&b, "  Fingerprint: %s\n", groupedFingerprint(f.Fingerprint))
-	fmt.Fprintf(&b, "  From:        %s\n", safetext.Line(f.Source.String()))
-	fmt.Fprintf(&b, "  Created:     %s\n", f.Created.UTC().Format(time.DateOnly))
+	for _, o := range claimed {
+		b.WriteString(factLine("Claims to be", o))
+	}
+	if len(f.Owners) == 0 {
+		b.WriteString(factLine("Claims to be", "(no owner)"))
+	}
+	b.WriteString(factLine("Fingerprint", groupedFingerprint(f.Fingerprint)))
+	b.WriteString(factLine("From", f.Source.String()))
+	b.WriteString(factLine("Created", f.Created.UTC().Format(time.DateOnly)))
 	b.WriteString("Compare the fingerprint with the one on the project's website.\n")
 	question := fmt.Sprintf("Trust this key for %s? [y/n, d: details] ", program)
 	prompt := b.String() + question
@@ -59,6 +63,34 @@ func (a *app) TrustKey(ctx context.Context, program string, f verify.KeyFacts, d
 		}
 		prompt = question
 	}
+}
+
+// factColumns is how many columns of a key's fact go on one line: with the
+// label in front, a line fits in 80.
+const factColumns = 60
+
+// factLine writes one fact about a key: the label, then text, broken into
+// lines that start under it. A key's owner can be any text, so it never
+// reaches the column of the labels, by wrapping on the screen either, and
+// can't imitate one.
+func factLine(label, text string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "  %-17s", label+":")
+	used := 0
+	for _, r := range safetext.Line(text) {
+		w := 1
+		if r > unicode.MaxASCII {
+			w = 2 // the widest a character shows
+		}
+		if used+w > factColumns {
+			fmt.Fprintf(&b, "\n  %-17s", "")
+			used = 0
+		}
+		b.WriteRune(r)
+		used += w
+	}
+	b.WriteByte('\n')
+	return b.String()
 }
 
 // InstallUnverified asks the unverified question (6c.4), default no;

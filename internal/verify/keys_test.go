@@ -143,7 +143,7 @@ func keyServer(t *testing.T, files map[string][]byte) (*fetch.Client, string) {
 	return f, srv.URL
 }
 
-func TestFetchKeys(t *testing.T) {
+func TestFetchKeyFile(t *testing.T) {
 	keepassxc := readSig(t, "keepassxc-key.asc")
 	f, base := keyServer(t, map[string][]byte{
 		"/vks/v1/by-fingerprint/BF5A669F2272CF4324C1FDA8CFB4C2166397D0D2": keepassxc,
@@ -170,9 +170,13 @@ func TestFetchKeys(t *testing.T) {
 	}
 	for _, tt := range tests {
 		issuer, _ := hexBytes(tt.issuer)
-		keys, _, err := FetchKeys(t.Context(), f, tt.src, issuer, tt.keyID)
+		var keys openpgp.EntityList
+		data, err := FetchKeyFile(t.Context(), f, tt.src, issuer, tt.keyID)
+		if err == nil {
+			keys, _, err = ReadKeys(data)
+		}
 		if len(keys) != tt.keys || errors.Is(err, ErrNoKey) != tt.noKey || (err != nil) != tt.noKey {
-			t.Errorf("FetchKeys(%s) = %d keys, %v; want %d keys, no key %v", tt.name, len(keys), err, tt.keys, tt.noKey)
+			t.Errorf("FetchKeyFile(%s), read = %d keys, %v; want %d keys, no key %v", tt.name, len(keys), err, tt.keys, tt.noKey)
 		}
 	}
 }

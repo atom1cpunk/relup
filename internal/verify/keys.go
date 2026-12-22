@@ -52,48 +52,105 @@ func ReadKeys(data []byte) (keys openpgp.EntityList, skipped []string, err error
 	if len(cands) == 0 {
 		return keys, skipped, nil
 	}
-	var order []string
-	groups := map[string][]*openpgp.Entity{}
-	for _, k := range keys {
-		f := string(k.PrimaryKey.Fingerprint)
-		if groups[f] == nil {
-			order = append(order, f)
-		}
-		groups[f] = append(groups[f], k)
-	}
 	budget, all := maxRevocationChecks, true
-	for _, f := range order {
-		group := groups[f]
-		var subs []*packet.PublicKey
-		have := map[string]bool{}
-		for _, k := range group {
-			for _, sk := range k.Subkeys {
-				if !have[string(sk.PublicKey.Fingerprint)] {
-					have[string(sk.PublicKey.Fingerprint)] = true
-					subs = append(subs, sk.PublicKey)
-				}
-			}
+	for _, group := range byPrimary(keys) {
+		notes, complete, err := mergeLone(group, cands, &budget)
+		if err != nil {
+			return nil, skipped, err
 		}
-		m, complete := matchRevocations(group[0].PrimaryKey, subs, cands, &budget)
 		all = all && complete
-		for _, k := range group {
-			fresh := m.of(k)
-			if fresh == nil {
-				continue
-			}
-			_, rejected, err := Merge(k, fresh)
-			if err != nil {
-				return nil, skipped, err
-			}
-			for _, r := range rejected {
-				skipped = append(skipped, refusal(k.PrimaryKey.Fingerprint, r))
-			}
-		}
+		skipped = append(skipped, notes...)
 	}
 	if !all {
 		skipped = append(skipped, tooMany())
 	}
 	return keys, skipped, nil
+}
+
+// MergeRevocations merges into every copy of each key in keys the
+// revocations of it, or of its subkeys, that files, the key files its
+// sources gave, hold anywhere (fileRevocations): apart from a key, or in a
+// copy go-crypto can't read (a v4 key without a name from
+// keys.openpgp.org) or first use drops (FirstUse). Each key has its own
+// limit of maxRevocationChecks, spent in files' order. notes say what was
+// refused or left out, for the verification details.
+func MergeRevocations(keys openpgp.EntityList, files [][]byte) (notes []string, err error) {
+	var cands []loneRevocation
+	seen := map[string]bool{}
+	for _, data := range files {
+		revs, more := fileRevocations(data)
+		if more {
+			notes = append(notes, leftOut())
+		}
+		for _, r := range revs {
+			if !seen[r.raw] {
+				seen[r.raw] = true
+				cands = append(cands, r)
+			}
+		}
+	}
+	for _, group := range byPrimary(keys) {
+		budget := maxRevocationChecks
+		refused, complete, err := mergeLone(group, cands, &budget)
+		if err != nil {
+			return notes, err
+		}
+		notes = append(notes, refused...)
+		if !complete {
+			notes = append(notes, tooMany())
+		}
+	}
+	return notes, nil
+}
+
+// byPrimary groups the copies of each key in keys by primary fingerprint,
+// in the order each key first comes.
+func byPrimary(keys openpgp.EntityList) []openpgp.EntityList {
+	var groups []openpgp.EntityList
+	at := map[string]int{}
+	for _, k := range keys {
+		f := string(k.PrimaryKey.Fingerprint)
+		i, ok := at[f]
+		if !ok {
+			i = len(groups)
+			at[f] = i
+			groups = append(groups, nil)
+		}
+		groups[i] = append(groups[i], k)
+	}
+	return groups
+}
+
+// mergeLone merges into every copy of one key, group, the revocations
+// among cands that its primary key signed (matchRevocations), of the key
+// or of a subkey any copy has. notes say what Merge refused; complete is
+// false when budget ran out.
+func mergeLone(group openpgp.EntityList, cands []loneRevocation, budget *int) (notes []string, complete bool, err error) {
+	var subs []*packet.PublicKey
+	have := map[string]bool{}
+	for _, k := range group {
+		for _, sk := range k.Subkeys {
+			if !have[string(sk.PublicKey.Fingerprint)] {
+				have[string(sk.PublicKey.Fingerprint)] = true
+				subs = append(subs, sk.PublicKey)
+			}
+		}
+	}
+	m, complete := matchRevocations(group[0].PrimaryKey, subs, cands, budget)
+	for _, k := range group {
+		fresh := m.of(k)
+		if fresh == nil {
+			continue
+		}
+		_, rejected, err := Merge(k, fresh)
+		if err != nil {
+			return notes, complete, err
+		}
+		for _, r := range rejected {
+			notes = append(notes, refusal(k.PrimaryKey.Fingerprint, r))
+		}
+	}
+	return notes, complete, nil
 }
 
 // keyBlocks returns the blocks of binary packets in a key file: each
@@ -423,21 +480,10 @@ func KeyServerPath(issuer []byte, keyID uint64) (string, bool) {
 	return "", false
 }
 
-// FetchKeys gets keys from a source: keys.openpgp.org by a signature's
-// issuer, or the user's link (6b.2). A key the keyserver doesn't have
-// fails with ErrNoKey, and so does one it serves without a name, which
-// go-crypto can't read: skipped says so.
-func FetchKeys(ctx context.Context, f *fetch.Client, src KeySource, issuer []byte, keyID uint64) (keys openpgp.EntityList, skipped []string, err error) {
-	data, err := fetchKeyFile(ctx, f, src, issuer, keyID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return ReadKeys(data)
-}
-
-// fetchKeyFile gets the key file a source has for a signature's issuer;
-// none there fails with ErrNoKey.
-func fetchKeyFile(ctx context.Context, f *fetch.Client, src KeySource, issuer []byte, keyID uint64) ([]byte, error) {
+// FetchKeyFile gets the key file a source has: keys.openpgp.org's for a
+// signature's issuer, or the user's link (6b.2). None there fails with
+// ErrNoKey.
+func FetchKeyFile(ctx context.Context, f *fetch.Client, src KeySource, issuer []byte, keyID uint64) ([]byte, error) {
 	var data []byte
 	var err error
 	switch src.Kind {
@@ -1031,7 +1077,7 @@ func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources 
 		r.Refreshed = r.Refreshed || found && src.Kind == from
 	}
 	for _, src := range sources {
-		data, err := fetchKeyFile(ctx, f, src, fpr, 0)
+		data, err := FetchKeyFile(ctx, f, src, fpr, 0)
 		if ctx.Err() != nil {
 			revocations()
 			return r, ctx.Err()

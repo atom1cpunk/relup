@@ -40,6 +40,9 @@ type candidates struct {
 	// keys.openpgp.org served: the only ones whose email it confirmed.
 	confirmed map[string][]string
 	notes     []string // what each source gave, for the details
+	// files are the key files the sources gave, strongest first, for the
+	// revocations in copies that aren't in keys (compromise).
+	files [][]byte
 }
 
 func (c *candidates) add(keys openpgp.EntityList, src verify.KeySource, now time.Time) {
@@ -72,11 +75,9 @@ func lookUpKeys(ctx context.Context, f *fetch.Client, link string, sigs []verify
 	note := func(src verify.KeySource, format string, args ...any) {
 		c.notes = append(c.notes, fmt.Sprintf("%v: ", src)+fmt.Sprintf(format, args...))
 	}
-	fetchFrom := func(src verify.KeySource, issuer []byte, keyID uint64) error {
-		keys, skipped, err := verify.FetchKeys(ctx, f, src, issuer, keyID)
-		if ctx.Err() != nil {
-			return context.Cause(ctx)
-		}
+	read := func(src verify.KeySource, data []byte) {
+		c.files = append(c.files, data)
+		keys, skipped, err := verify.ReadKeys(data)
 		for _, s := range skipped {
 			note(src, "skipped %s", s)
 		}
@@ -87,6 +88,19 @@ func lookUpKeys(ctx context.Context, f *fetch.Client, link string, sigs []verify
 			note(src, "%v", err)
 		default:
 			c.add(keys, src, now)
+		}
+	}
+	fetchFrom := func(src verify.KeySource, issuer []byte, keyID uint64) error {
+		data, err := verify.FetchKeyFile(ctx, f, src, issuer, keyID)
+		switch {
+		case ctx.Err() != nil:
+			return context.Cause(ctx)
+		case errors.Is(err, verify.ErrNoKey):
+			note(src, "none")
+		case err != nil:
+			note(src, "%v", err)
+		default:
+			read(src, data)
 		}
 		return nil
 	}
@@ -114,16 +128,7 @@ func lookUpKeys(ctx context.Context, f *fetch.Client, link string, sigs []verify
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(releaseKeys)) {
-		src := verify.KeySource{Kind: verify.FromRelease, Link: name}
-		keys, skipped, err := verify.ReadKeys(releaseKeys[name])
-		for _, s := range skipped {
-			note(src, "skipped %s", s)
-		}
-		if err != nil {
-			note(src, "%v", err)
-			continue
-		}
-		c.add(keys, src, now)
+		read(verify.KeySource{Kind: verify.FromRelease, Link: name}, releaseKeys[name])
 	}
 	return c, nil
 }
@@ -138,24 +143,33 @@ type firstUse struct {
 	now         time.Time
 }
 
-// compromise returns the judgement naming a compromise when any copy of a
-// key found for a signature covering the file is revoked as compromised
-// (6b.11): it blocks before anything is offered, with or without someone
-// there, whichever source the revocation came from and whether or not
-// go-crypto checked the signature with that copy.
-func (u *firstUse) compromise() (verify.KeyJudgement, bool) {
+// compromise returns the judgement naming a compromise when a key found
+// for a signature covering the file is revoked as compromised by any
+// source (6b.11): it blocks before anything is offered, with or without
+// someone there, and whether or not go-crypto checked the signature with a
+// copy that says so. The revocations every source's file holds are merged
+// into every copy first (MergeRevocations), so one in a copy relup can't
+// use, or published on its own, counts too.
+func (u *firstUse) compromise() (verify.KeyJudgement, bool, error) {
+	var signed openpgp.EntityList
 	for _, k := range u.c.keys {
-		signed := slices.ContainsFunc(u.found.Covering, func(s verify.Signature) bool {
+		if slices.ContainsFunc(u.found.Covering, func(s verify.Signature) bool {
 			return (s.Result == verify.SigGood || s.Result == verify.SigBad) && bytes.Equal(s.Primary, k.PrimaryKey.Fingerprint)
-		})
-		if !signed {
-			continue
-		}
-		if j := verify.JudgeSignatures(k, u.found.Covering, u.found.Released, u.now); j.Compromised {
-			return j, true
+		}) {
+			signed = append(signed, k)
 		}
 	}
-	return verify.KeyJudgement{}, false
+	notes, err := verify.MergeRevocations(signed, u.c.files)
+	u.c.notes = append(u.c.notes, notes...)
+	if err != nil {
+		return verify.KeyJudgement{}, false, err
+	}
+	for _, k := range signed {
+		if j := verify.JudgeSignatures(k, u.found.Covering, u.found.Released, u.now); j.Compromised {
+			return j, true, nil
+		}
+	}
+	return verify.KeyJudgement{}, false, nil
 }
 
 // choose runs the first-use decision (S3.6): Decide; when it would ask

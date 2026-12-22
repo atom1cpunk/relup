@@ -193,7 +193,11 @@ func Verify(ctx context.Context, s *github.Session, f *fetch.Client, l *store.Lo
 		v.Verdict = verify.Decide(ev)
 	} else {
 		first.found = found
-		if j, ok := first.compromise(); ok {
+		j, compromised, err := first.compromise()
+		if err != nil {
+			return Verification{}, err
+		}
+		if compromised {
 			ev.Key = j
 		}
 		v.Verdict, v.Offer, ev, keyNotes, err = first.choose(ctx, f, ev)

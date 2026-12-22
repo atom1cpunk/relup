@@ -370,6 +370,64 @@ func TestVerifyCompromiseInAnotherCopy(t *testing.T) {
 	}
 }
 
+// TestVerifyCompromiseApartFromKey checks that a compromise blocks at first
+// use when the source that publishes it has no copy of the key relup can
+// use (6b.2, 6b.11): keys.openpgp.org's without a name, or a revocation
+// certificate alone at the user's link. The key itself comes from the
+// release's KEYS.
+func TestVerifyCompromiseApartFromKey(t *testing.T) {
+	program := []byte("app 1.0")
+	file := githubtest.Asset{ID: 100, Name: "app-1.0-x86_64.AppImage", Data: program}
+	for _, tt := range []struct {
+		name             string
+		v6, certificate  bool
+		person, declined bool
+	}{
+		{"v4 without a name, someone there", false, false, true, false},
+		{"v4 without a name, nobody there", false, false, false, false},
+		{"v4 without a name, declined before", false, false, true, true},
+		{"v6 without a name, nobody there", true, false, false, false},
+		{"a certificate at the link, nobody there", false, true, false, false},
+		{"a certificate at the link, declined before", false, true, true, true},
+	} {
+		k := verifytest.NewKey(t, "App", tt.v6, verifyT0)
+		clean := verifytest.Public(t, k)
+		sig := verifytest.Sign(t, k, program, verifytest.SignOptions{At: verifyT0.Add(time.Hour), Armor: true})
+		if err := k.Revoke(packet.KeyCompromised, "", verifytest.Config(verifyT0.Add(3*time.Hour), tt.v6)); err != nil {
+			t.Fatal(err)
+		}
+		vr := verifyRun{assets: []githubtest.Asset{file,
+			{ID: 101, Name: file.Name + ".asc", Data: sig},
+			{ID: 102, Name: "KEYS", Data: clean},
+		}, keyServer: map[string][]byte{}, person: tt.person}
+		var buf bytes.Buffer
+		if tt.certificate {
+			for _, r := range k.Revocations {
+				if err := r.Packet.Serialize(&buf); err != nil {
+					t.Fatal(err)
+				}
+			}
+			vr.link = "/revoked.gpg"
+			vr.keyServer[vr.link] = buf.Bytes()
+		} else {
+			nameless := *k
+			nameless.Identities = nil
+			if err := nameless.Serialize(&buf); err != nil {
+				t.Fatal(err)
+			}
+			vr.keyServer["/vks/v1/by-fingerprint/"+verify.Fingerprint(k.PrimaryKey.Fingerprint)] = buf.Bytes()
+			vr.keyServer["/vks/v1/by-fingerprint/"+verify.Fingerprint(verifytest.SigningSubkey(t, k).PublicKey.Fingerprint)] = buf.Bytes()
+		}
+		if tt.declined {
+			vr.declined = k.PrimaryKey.Fingerprint
+		}
+		v, err := vr.run(t)
+		if err != nil || v.Verdict.Action != verify.Block || !strings.Contains(v.Verdict.Label, "compromised") {
+			t.Errorf("Verify(%s) = %v %q, %v; want blocked, compromised\ndetails %q", tt.name, v.Verdict.Action, v.Verdict.Label, err, v.Details)
+		}
+	}
+}
+
 // TestVerifyLargerThanListed checks that a small file that downloads
 // larger than GitHub listed it fails the check: a failed download, never
 // a file over the limit that counts as none.

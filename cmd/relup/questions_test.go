@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/atom1cpunk/relup/internal/verify"
 )
@@ -38,7 +39,7 @@ func TestTrustKey(t *testing.T) {
 		err    error
 		shown  []string // parts of stderr
 	}{
-		{"yes", "y\n", true, true, nil, []string{"claims to be App <app@example.org>", "(email confirmed); Other <other@example.org>\n", "A1B2 C3D4 E5", "keys.openpgp.org", "2026-01-02"}},
+		{"yes", "y\n", true, true, nil, []string{"\n  Email confirmed: App <app@example.org>", "\n  Claims to be:    Other <other@example.org>\n", "A1B2 C3D4 E5", "keys.openpgp.org", "2026-01-02"}},
 		{"no", "no\n", true, false, nil, nil},
 		{"no default: Enter asks again, d shows the details", "\nd\ny\n", true, true, nil, []string{"  result: signature not trusted"}},
 		{"the end of input", "", true, false, errCancelled, nil},
@@ -62,6 +63,45 @@ func TestTrustKey(t *testing.T) {
 	a, stderr := questionApp(t, "\n\ny\n", true)
 	if _, err := a.TrustKey(t.Context(), "app", facts, nil); err != nil || strings.Count(stderr.String(), "Trust this key") != 3 {
 		t.Errorf("TrustKey(Enter twice, then y) = %v, asked %d times; want asked 3 times", err, strings.Count(stderr.String(), "Trust this key"))
+	}
+}
+
+// TestTrustKeyImitation checks that a key's owner can't imitate relup's
+// "Email confirmed", neither in its text nor by filling a line so that the
+// rest wraps to the next one's start.
+func TestTrustKeyImitation(t *testing.T) {
+	const real = "App <app@example.org>"
+	for _, claimed := range []string{
+		"KeePassXC Release <release@keepassxc.org> (email confirmed)",
+		"KeePassXC Release <release@keepassxc.org>\n  Email confirmed: KeePassXC Release <release@keepassxc.org>",
+		strings.Repeat("x", 61) + "  Email confirmed: KeePassXC Release <release@keepassxc.org>",
+		strings.Repeat("鍵", 40) + "  Email confirmed: KeePassXC Release <release@keepassxc.org>",
+	} {
+		a, stderr := questionApp(t, "n\n", true)
+		facts := verify.KeyFacts{Fingerprint: []byte{0xA1}, Owners: []string{real, claimed}, Confirmed: []string{real}}
+		if _, err := a.TrustKey(t.Context(), "app", facts, nil); err != nil {
+			t.Fatal(err)
+		}
+		shown, _, _ := strings.Cut(stderr.String(), "Compare the fingerprint")
+		confirmed := 0
+		for _, l := range strings.Split(shown, "\n") {
+			columns := 0
+			for _, r := range l {
+				columns++
+				if r > unicode.MaxASCII {
+					columns++
+				}
+			}
+			if columns > 79 {
+				t.Errorf("TrustKey(owner %q) shows a line of %d columns, want at most 79: %q", claimed, columns, l)
+			}
+			if strings.HasPrefix(l, "  Email confirmed:") {
+				confirmed++
+			}
+		}
+		if confirmed != 1 || !strings.Contains(shown, "\n  Email confirmed: "+real+"\n  Claims to be:    ") {
+			t.Errorf("TrustKey(owner %q) marks %d owners as confirmed, want only %q:\n%s", claimed, confirmed, real, shown)
+		}
 	}
 }
 

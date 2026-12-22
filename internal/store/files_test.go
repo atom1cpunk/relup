@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -88,6 +89,28 @@ func TestUpdateConfig(t *testing.T) {
 	}
 	if got, want := mode(t, d.Config), os.FileMode(0o700); got != want {
 		t.Errorf("relup's config folder has mode %v, want %v", got, want)
+	}
+}
+
+// TestFormats pins the fields each format number stands for (2a): a change
+// to the fields here needs a new number, or files written before it count
+// as damaged.
+func TestFormats(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"config.json", Config{Format: ConfigFormat, Programs: []Program{{}}},
+			`{"format":4,"programs":[{"name":"","repo_id":0,"owner":"","repo":"","product":"","prefixes":[],"prereleases":false,` +
+				`"single_file":false,"file_pattern":"","trusted_key":"","key_from":"","key_link":"","declined_keys":[]}]}`},
+		{"state.json", State{Format: StateFormat, Programs: []ProgramState{{}}},
+			`{"format":2,"programs":[{"name":"","key":""}]}`},
+	} {
+		got, err := json.Marshal(tt.value)
+		if err != nil || string(got) != tt.want {
+			t.Errorf("%s = %s, %v; want %s", tt.name, got, err, tt.want)
+		}
 	}
 }
 
