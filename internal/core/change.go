@@ -1,13 +1,13 @@
 // Package core holds relup's operations, built on the other packages; the
-// front ends (the plain commands, the TUI) call it. GO-PLAN.md §5.
+// front ends (the plain commands, the TUI) call it (GO-PLAN.md §5).
 package core
 
 import "context"
 
-// ChangeStep runs step, one change on disk that must never be left half-done
-// (GO-PLAN.md, 9a.3): from the first change on disk until relup's record of
-// it is written. A stop (ctx canceled: Ctrl-C, SIGTERM, SIGHUP) is put off
-// until step returns, since step gets a context that is never canceled; the
+// ChangeStep runs step, one change on disk that must never be left
+// half-done: from the first change on disk until relup's record of it is
+// written. A stop (ctx canceled: Ctrl-C, SIGTERM, SIGHUP) is put off until
+// step returns, since step gets a context that is never canceled; the
 // caller then sees ctx's stop before its next step.
 //
 // A stop that comes before the step means the step never starts: ChangeStep

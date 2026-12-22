@@ -313,8 +313,8 @@ func download(t *testing.T, s *Session, repoID int64, a Asset) (string, error) {
 
 // TestDownloadSwapped checks that a file deleted and uploaded again under
 // the same name, after GitHub listed it, is never downloaded in its place:
-// it isn't the file GitHub listed. The listing here comes from a saved answer, as when the rate limit
-// is reached.
+// it isn't the file GitHub listed. The listing here comes from a saved
+// answer, as when the rate limit is reached.
 func TestDownloadSwapped(t *testing.T) {
 	fk := newFake(t)
 	releases, _, _, err := fk.session(day1, 0).Releases(t.Context(), 52733423, 1)
@@ -357,7 +357,7 @@ func TestDownloadOtherRepository(t *testing.T) {
 }
 
 // TestDownloadLimits checks that a download, an API request, meets the
-// rate limits and a rejected token as every other one does (3b).
+// rate limits and a rejected token as every other one does.
 func TestDownloadLimits(t *testing.T) {
 	a := Asset{ID: 20, Name: "KeePassXC-2.8.0-x86_64.AppImage", Size: 1}
 	t.Run("the rate limit", func(t *testing.T) {

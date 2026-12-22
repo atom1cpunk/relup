@@ -1,8 +1,8 @@
-// Package system is relup's boundary with the system (GO-PLAN.md, §1
-// "Supported systems", 7c, 15.1): which system this is, its package
+// Package system is relup's boundary with the system (GO-PLAN.md
+// §3.8): which system this is, its package
 // format and architecture, the versions of installed packages, and running
-// system tools by absolute path in a fixed environment. Phase 2 only
-// reads; installing and removing come in phase 4.
+// system tools by absolute path in a fixed environment. It only
+// reads so far: installing and removing come later.
 package system
 
 import (
@@ -37,7 +37,7 @@ func (f Format) String() string {
 	return "none"
 }
 
-// Arch returns the processor's name in the format's own spelling (§1:
+// Arch returns the processor's name in the format's own spelling (
 // amd64 and arm64 for deb; x86_64 and aarch64 for rpm and Arch), from
 // goarch (runtime.GOARCH); "" for a processor relup doesn't build for.
 func (f Format) Arch(goarch string) string {
@@ -56,9 +56,9 @@ func (f Format) Arch(goarch string) string {
 	return ""
 }
 
-// tools returns the tools the format needs, all of them present (§1: the
-// package tool must really be there). rpm needs dnf 5, whose behaviour 7c.2
-// relies on.
+// tools returns the tools the format needs, all of them present (the
+// package tool must really be there). rpm needs dnf 5: systems with dnf 4
+// (RHEL) aren't supported.
 func (f Format) tools() []string {
 	switch f {
 	case RPM:
@@ -123,7 +123,7 @@ func FormatOf(osr OSRelease) Format {
 	return None
 }
 
-// systemDirs returns where system tools are run from, never PATH (15.1).
+// systemDirs returns where system tools are run from, never PATH.
 func systemDirs() []string { return []string{"/usr/bin", "/usr/sbin"} }
 
 // toolPath returns name's absolute path in dirs.

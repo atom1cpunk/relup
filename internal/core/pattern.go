@@ -6,13 +6,13 @@ import (
 	"unicode/utf8"
 )
 
-// FilePattern returns the pattern relup remembers from a chosen file name
-// (4d.6): the version left variable ("{version}"), with a build number after
-// it optional, and a distribution tag for this system filled from the
-// system at each check ("{release}", "{codename}", "{ubuntu-codename}",
+// FilePattern returns the pattern relup remembers from a chosen file name:
+// the version left variable ("{version}"), with a build number after it
+// optional, and a distribution tag for this system filled from the system
+// at each check ("{release}", "{codename}", "{ubuntu-codename}",
 // "{debian-codename}"), so the fc46 file is chosen after an upgrade to
-// Fedora 46. "" for a name with braces or that isn't UTF-8, which can't
-// be a pattern.
+// Fedora 46. "" for a name with braces or that isn't UTF-8, which can't be
+// a pattern.
 func FilePattern(name, ver string, t Target) string {
 	if strings.ContainsAny(name, "{}") || !utf8.ValidString(name) {
 		return ""
@@ -111,7 +111,7 @@ func MatchPattern(pattern, name, ver string, t Target) bool {
 // ChooseByPattern returns the release file a remembered pattern describes:
 // the one that matches, or of several (with and without a build number)
 // the highest build; nothing if none matches (the release is skipped
-// quietly, 4d.6).
+// quietly).
 func ChooseByPattern(names []string, pattern, ver string, t Target) FileChoice {
 	var cands []fileFacts
 	for _, name := range names {

@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 )
 
-// Format versions of relup's files (GO-PLAN.md, 2a). Each goes up whenever
+// Format versions of relup's files. Each goes up whenever
 // a field is added, renamed or changes meaning, during development too:
 // Go's JSON reader would otherwise let an older build drop fields it
 // doesn't know.
@@ -19,7 +19,7 @@ const (
 	StateFormat  = 1
 )
 
-// Config is config.json: the user's choices (2b).
+// Config is config.json: the user's choices.
 type Config struct {
 	Format   int       `json:"format"`
 	Programs []Program `json:"programs"`
@@ -28,24 +28,24 @@ type Config struct {
 // A Program is one program relup follows, with the user's choices.
 type Program struct {
 	Name   string `json:"name"`    // the short name commands use: "localsend"
-	RepoID int64  `json:"repo_id"` // GitHub's ID: renames and transfers keep it (4a)
+	RepoID int64  `json:"repo_id"` // GitHub's ID: renames and transfers keep it
 	Owner  string `json:"owner"`   // the repository's last known owner and name
 	Repo   string `json:"repo"`
 	// Product is the chosen product's tag prefix, "" for plain version
-	// tags (4c); Prefixes are the repository's prefixes when it was chosen,
-	// so a renamed one is noticed (4c.6).
+	// tags; Prefixes are the repository's prefixes when it was chosen,
+	// so a renamed one is noticed.
 	Product  string   `json:"product"`
 	Prefixes []string `json:"prefixes"`
-	// Prereleases: follow pre-releases (5a.2).
+	// Prereleases: follow pre-releases.
 	Prereleases bool `json:"prereleases"`
-	// SingleFile: a single file even when releases have a package (4d.5).
+	// SingleFile: a single file even when releases have a package.
 	SingleFile bool `json:"single_file"`
 	// FilePattern is the chosen file's name with the version left
-	// variable (4d.6).
+	// variable.
 	FilePattern string `json:"file_pattern"`
 }
 
-// State is state.json: what relup did (2b).
+// State is state.json: what relup did.
 type State struct {
 	Format   int            `json:"format"`
 	Programs []ProgramState `json:"programs"`
@@ -65,11 +65,11 @@ const (
 	// Missing: no file yet; the value is empty.
 	Missing
 	// Newer: written by a newer build, read as well as this build can: only
-	// read-only commands may use it, and nothing may save it (2a).
+	// read-only commands may use it, and nothing may save it.
 	Newer
 	// Damaged: unreadable, or with fields this build doesn't know. The value
 	// is empty; a changing run offers the previous good copy, otherwise a
-	// reset (2a).
+	// reset.
 	Damaged
 )
 
@@ -100,7 +100,7 @@ const maxFileSize = 64 << 20
 // LoadConfig reads config.json. err explains a Damaged file (a
 // *DamagedError) or a Newer one (a *NewerError, with the value read as well
 // as this build can: a run that only reads may use it, a changing run must
-// stop before it asks anything; 2a).
+// stop before it asks anything).
 func LoadConfig(d Dirs) (Config, Status, error) {
 	return loadFile[Config](d.ConfigFile(), ConfigFormat)
 }
@@ -120,7 +120,7 @@ func loadFile[T any](path string, known int) (T, Status, error) {
 
 // UpdateConfig changes config.json under the lock: it reads the file again,
 // applies change and saves the result, so a change never writes back what
-// the run read earlier (2b). A file written by a newer build (*NewerError)
+// the run read earlier. A file written by a newer build (*NewerError)
 // or a damaged one (*DamagedError) isn't changed; an older format is
 // upgraded. change returning an error saves nothing.
 func (l *Lock) UpdateConfig(d Dirs, change func(*Config) error) error {

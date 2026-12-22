@@ -21,8 +21,8 @@ const fixedPath = "/usr/bin:/usr/sbin"
 const stopWait = 10 * time.Second
 
 // Tools runs system tools: by absolute path from the system folders, in a
-// fixed environment built from an allow-list, never from relup's own
-// (15.1): PATH, LC_ALL=C.UTF-8 and HOME, plus what a call adds by name.
+// fixed environment built from an allow-list, never from relup's own: PATH,
+// LC_ALL=C.UTF-8 and HOME, plus what a call adds by name.
 type Tools struct {
 	dirs []string
 	home string
@@ -73,12 +73,12 @@ func (t *Tools) Output(ctx context.Context, name string, args []string, okCodes 
 	if err != nil {
 		return nil, -1, err
 	}
-	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // G204: a system tool by absolute path; names in args are checked by the callers (15.1)
+	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // G204: a system tool by absolute path; names in args are checked by the callers
 	cmd.Env = t.Env()
 	cmd.Dir = "/"
 	// Its own process group, so stopping reaches the tool's children too:
 	// one left running would hold the output open. (Tools that need the
-	// terminal, sudo's password prompt, come in phase 4 and run in the
+	// terminal, sudo's password prompt among them, will run in the
 	// foreground group instead.)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }

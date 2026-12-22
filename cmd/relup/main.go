@@ -101,10 +101,10 @@ type env struct {
 	root           bool // running as root (either user ID 0)
 	getenv         func(string) string
 	home           string
-	inTerminal     bool      // stdin is a terminal: a secret typed there is never shown (3a)
+	inTerminal     bool      // stdin is a terminal: a secret typed there is never shown
 	tty            io.Writer // that terminal, when stderr isn't one: where the token prompt goes; else nil
-	person         bool      // stdin and stderr are terminals: someone sees questions and can answer (9b.1)
-	terminal       bool      // stdout is a terminal: tables rather than tab-separated lines (10b)
+	person         bool      // stdin and stderr are terminals: someone sees questions and can answer
+	terminal       bool      // stdout is a terminal: tables rather than tab-separated lines
 	now            func() time.Time
 	goarch         string
 	fetchOptions   fetch.Options // the hosts (and in tests the fake's certificate); the token is added per run
@@ -122,15 +122,15 @@ func run(ctx context.Context, args []string, e env) int {
 	}
 	if flags.version {
 		// Before anything else is read or locked: a self-update runs the new
-		// binary with --version to check it (GO-PLAN.md, 13e.6).
+		// binary with --version to check it.
 		return output(e.stdout, e.stderr, fmt.Sprintf("%s %s\n", name, e.version))
 	}
 	if len(operands) == 0 {
 		if flags.help {
 			return output(e.stdout, e.stderr, help())
 		}
-		// No command: the TUI will open here in a terminal (phase 7); until
-		// then, and without a terminal, short help and a usage error (10b).
+		// No command: the TUI will open here in a terminal; until
+		// then, and without a terminal, short help and a usage error.
 		message(e.stderr, help())
 		return exitUsage
 	}
@@ -146,7 +146,7 @@ func run(ctx context.Context, args []string, e env) int {
 	}
 	if e.root {
 		// So relup never reads downloads as root or installs into root's
-		// home (15.14). Help and the version above read nothing.
+		// home. Help and the version above read nothing.
 		message(e.stderr, name+": run "+name+" as your user; it asks for root itself when needed\n")
 		return exitFailure
 	}

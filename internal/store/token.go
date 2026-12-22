@@ -13,9 +13,9 @@ import (
 // maxTokenSize is the largest token file relup reads.
 const maxTokenSize = 4096
 
-// A TokenFileError reports a token file relup won't use for this run
-// (GO-PLAN.md, 3a). Problem says what's wrong and Fix how to put it right;
-// neither includes the token.
+// A TokenFileError reports a token file relup won't use for this run.
+// Problem says what's wrong and Fix how to put it right; neither includes
+// the token.
 type TokenFileError struct {
 	Path, Problem, Fix string
 }
@@ -29,7 +29,7 @@ func (e *TokenFileError) Error() string {
 
 // ReadToken returns the GitHub token saved at path. The file is opened
 // without following links and checked on the opened file: a regular file,
-// the user's, readable by no one else (3a); otherwise a *TokenFileError. An
+// the user's, readable by no one else; otherwise a *TokenFileError. An
 // error wrapping os.ErrNotExist means there is no token file.
 func ReadToken(path string) (string, error) {
 	// O_NONBLOCK: a pipe put in its place can't make open wait.

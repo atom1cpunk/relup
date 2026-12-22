@@ -12,9 +12,8 @@ import (
 	"time"
 )
 
-// An Answer is a GitHub answer saved for conditional requests (GO-PLAN.md,
-// 3b): asked again with its ETag, an unchanged answer costs nothing with a
-// token.
+// An Answer is a GitHub answer saved for conditional requests: asked again
+// with its ETag, an unchanged answer costs nothing with a token.
 type Answer struct {
 	ETag  string    `json:"etag"`
 	Saved time.Time `json:"saved"` // when GitHub last confirmed it
@@ -79,7 +78,7 @@ func (c *Cache) Delete(key string) error {
 	return nil
 }
 
-// Clean removes answers not saved for maxAge (3b.5: 30 days), and any file
+// Clean removes answers not saved for maxAge (30 days), and any file
 // that isn't an answer.
 func (c *Cache) Clean(now time.Time, maxAge time.Duration) error {
 	const staleTemp = time.Hour

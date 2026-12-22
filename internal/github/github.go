@@ -1,11 +1,11 @@
-// Package github asks GitHub's API about repositories and their releases
-// (GO-PLAN.md, 3b and 4a), and downloads release files, by repository ID,
-// through relup's network rules (package fetch), with conditional requests
-// against saved answers, and with GitHub's rate limits, a rejected token
-// and being offline handled the same way everywhere: the saved answer,
-// marked with its age and the reason, when there is one. Release files are
-// downloaded by their ID, never by name, so the bytes are always those of
-// the file whose details relup read (6b.6).
+// Package github asks GitHub's API about repositories and their releases,
+// and downloads release files, by repository ID, through relup's network
+// rules (package fetch), with conditional requests against saved answers,
+// and with GitHub's rate limits, a rejected token and being offline handled
+// the same way everywhere: the saved answer, marked with its age and the
+// reason, when there is one. Release files are downloaded by their ID,
+// never by name, so the bytes are always those of the file whose details
+// relup read.
 package github
 
 import (
@@ -22,11 +22,11 @@ import (
 	"github.com/atom1cpunk/relup/internal/store"
 )
 
-// PerPage is how many releases a page holds (5a.5).
+// PerPage is how many releases a page holds.
 const PerPage = 100
 
 // secondaryWait is how long relup waits after GitHub's secondary limit when
-// GitHub doesn't say (3b.2).
+// GitHub doesn't say.
 const secondaryWait = time.Minute
 
 // A Repo is a repository.
@@ -46,7 +46,7 @@ type Release struct {
 	// say (only drafts, which are left out).
 	Published time.Time
 	// Owner and Repo are the repository's current names, read from the
-	// release's address (4a); empty if it couldn't be read.
+	// release's address; empty if it couldn't be read.
 	Owner, Repo string
 	Assets      []Asset
 }
@@ -81,7 +81,7 @@ func (e *NotFoundError) Error() string { return e.What + " doesn't exist on GitH
 // A RateLimitError reports that GitHub's rate limit was reached.
 type RateLimitError struct {
 	// Reset is when GitHub's limit resets; zero for its secondary limit,
-	// which says no time (3b.2).
+	// which says no time.
 	Reset time.Time
 }
 
@@ -109,7 +109,7 @@ func (e *UnavailableError) Error() string {
 func (e *UnavailableError) Unwrap() error { return e.Err }
 
 // A Session asks GitHub for one action, such as a check or an install: each
-// request is made once in it (3b.1), and once GitHub's rate limit is
+// request is made once in it, and once GitHub's rate limit is
 // reached, no new request starts.
 type Session struct {
 	fetch *fetch.Client
@@ -136,7 +136,7 @@ var ErrNotChecked = errors.New("not checked yet")
 
 // NewSession returns a session asking through f, saving answers in cache.
 // now is the action's time. With f nil the session only reads saved
-// answers, whatever their age (list never asks GitHub, 10a).
+// answers, whatever their age (list never asks GitHub).
 func NewSession(f *fetch.Client, cache *store.Cache, now time.Time, maxAge time.Duration) *Session {
 	return &Session{
 		fetch: f, cache: cache, now: now, maxAge: maxAge,
@@ -146,10 +146,10 @@ func NewSession(f *fetch.Client, cache *store.Cache, now time.Time, maxAge time.
 }
 
 // TokenRejected reports whether GitHub rejected the token (401) in this
-// session; the session went on without it (3b.3).
+// session; the session went on without it.
 func (s *Session) TokenRejected() bool { return s.tokenRejected }
 
-// Limited reports whether a rate limit was reached in this session (3b.2).
+// Limited reports whether a rate limit was reached in this session.
 func (s *Session) Limited() bool { return s.limited != nil }
 
 // get returns the answer for the API path.
@@ -242,7 +242,7 @@ func (s *Session) ask(ctx context.Context, path, etag string) (*fetch.APIRespons
 // answer's status and headers, or an error that ends it. A rejected token
 // is dropped for the rest of the run and the request sent again without
 // it; a rate limit is returned as a *RateLimitError, after one more try
-// for the secondary limit (3b.2). Any other status is the caller's.
+// for the secondary limit. Any other status is the caller's.
 func (s *Session) send(ctx context.Context, do func(*fetch.Client) (int, http.Header, error)) error {
 	status, header, err := do(s.fetch)
 	if err != nil {
@@ -262,7 +262,7 @@ func (s *Session) send(ctx context.Context, do func(*fetch.Client) (int, http.He
 		return s.limited
 	}
 	// Any other 403 or 429 is the secondary limit: wait as GitHub says,
-	// or a minute, then try once more (3b.2).
+	// or a minute, then try once more.
 	wait := s.secondaryWait
 	if secs, err := strconv.Atoi(header.Get("Retry-After")); err == nil && secs >= 0 {
 		wait = time.Duration(secs) * time.Second
@@ -302,7 +302,7 @@ func assetPath(repoID, assetID int64) string {
 // DownloadFile downloads a, a file of a release of the repository with ID
 // repoID, into a new file called name in dir, by fetch.Client.DownloadFile's
 // rules. Each download is a request to GitHub's API and counts against its
-// rate limit (3b.2). A file the API no longer has under a's ID is
+// rate limit. A file the API no longer has under a's ID is
 // ErrAssetGone. An asset host's refusal fails the download alone: it is no
 // rate limit or rejected token.
 func (s *Session) DownloadFile(ctx context.Context, repoID int64, a Asset, dir, name string) error {
@@ -361,7 +361,7 @@ func (s *Session) unavailable(ctx context.Context, err error) error {
 // name doesn't resolve, or no connection can be made. A timeout waiting
 // for an answer, a certificate that doesn't verify (which may mean the
 // connection is intercepted) or a stalled answer is GitHub not answering
-// properly (13e.8).
+// properly.
 func offline(err error) bool {
 	var dns *net.DNSError
 	if errors.As(err, &dns) {
@@ -428,7 +428,7 @@ func (s *Session) forget(path string) {
 	// A file left behind is asked about again with its ETag: no worse than
 	// before. list takes no lock, so it may delete a good answer a check
 	// saved meanwhile: that costs one request later, nothing more (the
-	// cache can be deleted at any time, 2b).
+	// cache can be deleted at any time).
 	_ = s.cache.Delete(path)
 }
 

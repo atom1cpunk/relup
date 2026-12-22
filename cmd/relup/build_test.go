@@ -10,9 +10,9 @@ import (
 )
 
 // TestBuildStampsVersion builds relup the way a release is built (GO-PLAN.md
-// §8), from a copy of this module in a new git repository, and checks what
+// §5), from a copy of this module in a new git repository, and checks what
 // --version says: the version at an exact tag, a development build at a later
-// commit and with changed files (13e.9).
+// commit and with changed files.
 func TestBuildStampsVersion(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds relup three times")

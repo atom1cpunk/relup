@@ -63,7 +63,7 @@ func TestProgramName(t *testing.T) {
 		{"desktop", "", false, "desktop", ""},
 		{".hidden", "", false, "hidden", ""},
 		{"ente", "auth-", false, "ente", ""},
-		{"relup", "", false, "relup-2", "relup"}, // relup's own name (15.8)
+		{"relup", "", false, "relup-2", "relup"}, // relup's own name
 	}
 	for _, tt := range tests {
 		got, taken := ProgramName(c, github.Repo{Name: tt.repo}, tt.product, tt.several, "relup")

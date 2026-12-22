@@ -489,8 +489,9 @@ func TestFreeBytes(t *testing.T) {
 	}
 }
 
-// TestGitHubHosts pins 15.9's table: release files start at the API and may
-// be redirected only to the two asset hosts, never to github.com.
+// TestGitHubHosts pins the hosts relup may use: release files start at the
+// API and may be redirected only to the two asset hosts, never to
+// github.com.
 func TestGitHubHosts(t *testing.T) {
 	want := Hosts{
 		API:       "api.github.com",

@@ -6,7 +6,7 @@ import (
 )
 
 // buildVersion is the version relup was built as, read from Go's build
-// information (GO-PLAN.md §8, 13e.9).
+// information (GO-PLAN.md §5).
 type buildVersion struct {
 	// Version is the release's version without the leading "v"
 	// ("0.5.0-alpha.1") for a release build, and the build information's

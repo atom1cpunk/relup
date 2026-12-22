@@ -10,22 +10,22 @@ import (
 )
 
 // MaxPages is how many pages of releases relup reads before it gives up
-// (5a.5: 300 releases).
+// (300 releases).
 const MaxPages = 3
 
 // resetGap is how much later than the highest version another release must
-// be published for the numbering to look reset (5b.7).
+// be published for the numbering to look reset.
 const resetGap = 180 * 24 * time.Hour
 
 // MissRun is how many releases in a row without a matching file are worth
-// a line in check (4d.6).
+// a line in check.
 const MissRun = 3
 
-// SplitTag splits a release tag into its product prefix and its version
-// (5a.4): "auth-v4.4.27" is "auth-" and "4.4.27", "v1.2" is "" and "1.2".
-// A tag with no digit is a rolling build ("twilight", "nightly"; 4c.5):
-// rolling is true. ok is false when the version after the prefix isn't
-// one relup reads (15.1); the release's title may still give one.
+// SplitTag splits a release tag into its product prefix and its version:
+// "auth-v4.4.27" is "auth-" and "4.4.27", "v1.2" is "" and "1.2". A tag
+// with no digit is a rolling build ("twilight", "nightly"): rolling is
+// true. ok is false when the version after the prefix isn't one relup
+// reads; the release's title may still give one.
 func SplitTag(tag string) (prefix, ver string, rolling, ok bool) {
 	i := strings.IndexFunc(tag, func(r rune) bool { return '0' <= r && r <= '9' })
 	if i < 0 {
@@ -44,7 +44,7 @@ func isAlnumByte(c byte) bool {
 }
 
 // ReleaseVersion returns a release's version within the product prefix:
-// from its tag, or else its title (5a.4). ok is false for another
+// from its tag, or else its title. ok is false for another
 // product's release, a rolling build, or a release with no version.
 func ReleaseVersion(r github.Release, prefix string) (string, bool) {
 	p, ver, rolling, ok := SplitTag(r.Tag)
@@ -72,14 +72,14 @@ func versionInTitle(title string) (string, bool) {
 }
 
 // A Product is one of the programs a repository publishes, told apart by
-// tag prefix (4c).
+// tag prefix.
 type Product struct {
 	Prefix  string
-	Name    string // readable, for the question (4c.4)
-	Rolling bool   // not supported in 0.5.0 (4c.5)
-	// HasFile: a release of it has a file for this system (4c.2).
+	Name    string // readable, for the question
+	Rolling bool   // not supported in 0.5.0
+	// HasFile: a release of it has a file for this system.
 	HasFile bool
-	// OnlyPrereleases: every release of it seen is a pre-release (4c.5).
+	// OnlyPrereleases: every release of it seen is a pre-release.
 	OnlyPrereleases bool
 	// First and Last are its oldest and newest releases' dates among
 	// those seen.
@@ -135,7 +135,7 @@ func Products(releases []github.Release, t Target) []Product {
 }
 
 // Choosable returns the products that can be chosen: not rolling, with a
-// file for this system. One is taken silently; more mean asking (4c.3).
+// file for this system. One is taken silently; more mean asking.
 func Choosable(products []Product) []Product {
 	return slices.DeleteFunc(slices.Clone(products), func(p Product) bool { return p.Rolling || !p.HasFile })
 }
@@ -188,7 +188,7 @@ func assetNames(r github.Release) []string {
 }
 
 // RenamedProduct returns a product that may be the chosen one under a new
-// tag prefix (4c.6): unknown when the product was chosen, with a file for
+// tag prefix: unknown when the product was chosen, with a file for
 // this system, and first seen after the chosen product's last release (or
 // the chosen one has none among these releases).
 func RenamedProduct(products []Product, chosen string, known []string) (Product, bool) {
@@ -212,8 +212,8 @@ func RenamedProduct(products []Product, chosen string, known []string) (Product,
 // ReleaseOptions are a program's choices for its releases.
 type ReleaseOptions struct {
 	Prefix      string
-	Prereleases bool     // follow pre-releases (5a.2)
-	Skipped     []string // versions skipped (5c.2)
+	Prereleases bool     // follow pre-releases
+	Skipped     []string // versions skipped
 }
 
 // A Candidate is a release with its version and file.
@@ -228,8 +228,8 @@ type ReleaseChoice struct {
 	// Best is the release to offer: the highest version with a file. Its
 	// Release is zero when nothing on the page matched.
 	Best Candidate
-	// Reset is a release published long after Best with a lower version:
-	// the numbering may have been reset (5b.7): ask, unless the user
+	// Reset is a release published long after Best with a lower version,
+	// so the numbering may have been reset: ask, unless the user
 	// confirmed it before.
 	Reset *Candidate
 }
@@ -237,7 +237,7 @@ type ReleaseChoice struct {
 // Found reports whether a release was found.
 func (c ReleaseChoice) Found() bool { return c.Best.Version != "" }
 
-// ChooseRelease chooses from one page of releases (5a.5): the highest
+// ChooseRelease chooses from one page of releases: the highest
 // version among the product's releases that match (a file for this system,
 // by match), pre-releases only when followed, skipped versions left out;
 // the same version twice, or versions that can't be compared ("1.27b"
@@ -293,9 +293,9 @@ func skipped(ver string, skip []string) bool {
 }
 
 // MissesSinceMatch returns how many of the product's releases, newest
-// first by date, have no matching file before the newest one that has
-// (4d.6): MissRun or more means relup shows one line. Releases relup
-// wouldn't offer (pre-releases not followed) don't count.
+// first by date, have no matching file before the newest one that has:
+// MissRun or more means relup shows one line. Releases relup wouldn't offer
+// (pre-releases not followed) don't count.
 func MissesSinceMatch(page []github.Release, o ReleaseOptions, match func(r github.Release, ver string) FileChoice) int {
 	rels := slices.Clone(page)
 	slices.SortStableFunc(rels, func(a, b github.Release) int { return b.Published.Compare(a.Published) })

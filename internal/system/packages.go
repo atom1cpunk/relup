@@ -38,7 +38,7 @@ type Package struct {
 
 // Installed returns the installed packages named name: none when it isn't
 // installed, more than one for several architectures (rpm and dpkg allow
-// it). Names are checked first (15.1).
+// it). Names are checked first.
 func (s *System) Installed(ctx context.Context, name string) ([]Package, error) {
 	if !validPackageName(name) {
 		return nil, fmt.Errorf("%q isn't a package name", name)

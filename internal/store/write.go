@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-// Modes of the files and folders relup creates (GO-PLAN.md, 2b).
+// Modes of the files and folders relup creates.
 const (
 	dirMode  = 0o700
 	fileMode = 0o600
@@ -24,10 +24,10 @@ func MkdirPrivate(dir string) error {
 }
 
 // WriteFile writes data to the file at path so that a crash or power cut at
-// any moment leaves either the old file or the new one, whole (GO-PLAN.md,
-// 2a): a temporary file in the same folder, synced, renamed over path, then
-// the folder synced so the rename itself is on disk. The file is readable
-// only by the user (0600). The folder must exist.
+// any moment leaves either the old file or the new one, whole: a temporary
+// file in the same folder, synced, renamed over path, then the folder
+// synced so the rename itself is on disk. The file is readable only by the
+// user (0600). The folder must exist.
 func WriteFile(path string, data []byte) (err error) {
 	dir, base := filepath.Split(path)
 	if dir == "" {

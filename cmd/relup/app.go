@@ -19,15 +19,15 @@ import (
 	"github.com/atom1cpunk/relup/internal/system"
 )
 
-// selfRepoID is GitHub's ID for relup's own repository, which add refuses
-// (4a): relup updates itself (13e.10).
+// selfRepoID is GitHub's ID for relup's own repository, which add refuses:
+// relup updates itself.
 const selfRepoID = 1471179544
 
 // scriptLockWait is how long a run without a person waits for another
-// relup to finish (2b).
+// relup to finish.
 const scriptLockWait = 60 * time.Second
 
-// cacheMaxAge is how long a saved GitHub answer is kept unused (3b.5).
+// cacheMaxAge is how long a saved GitHub answer is kept unused.
 const cacheMaxAge = 30 * 24 * time.Hour
 
 // An app is one run of a command: its environment, flags and folders.
@@ -53,18 +53,18 @@ func (a *app) say(format string, args ...any) {
 }
 
 // fail reports an error on stderr and returns exitFailure. The message is
-// cleaned (15.6): errors carry text from GitHub and servers.
+// cleaned: errors carry text from GitHub and servers.
 func (a *app) fail(format string, args ...any) int {
 	message(a.stderr, name+": "+safetext.Line(fmt.Sprintf(format, args...))+"\n")
 	return exitFailure
 }
 
 // tokenFromEnv reports whether GITHUB_TOKEN is set: it wins over the token
-// file (3a).
+// file.
 func (a *app) tokenFromEnv() bool { return strings.TrimSpace(a.getenv("GITHUB_TOKEN")) != "" }
 
 // token returns the GitHub token for this run: GITHUB_TOKEN wins over the
-// token file (3a). A token file relup won't use is said and ignored.
+// token file. A token file relup won't use is said and ignored.
 func (a *app) token() string {
 	if a.tokenFromEnv() {
 		return strings.TrimSpace(a.getenv("GITHUB_TOKEN"))
@@ -97,7 +97,7 @@ func (a *app) session(ask bool, maxAge time.Duration) (*github.Session, bool) {
 }
 
 // tokenNotes says what a session learned about the token: GitHub rejected
-// it (3b.3), or the rate limit was reached without one (3b.2).
+// it, or the rate limit was reached without one.
 func (a *app) tokenNotes(s *github.Session, hasToken bool) {
 	switch {
 	case s.TokenRejected() && a.tokenFromEnv():
@@ -120,7 +120,7 @@ func (a *app) target() (core.Target, *system.System, error) {
 }
 
 // lock takes relup's lock for a changing command: a person waits, told
-// once, until it's free or Ctrl-C; a script waits up to a minute (2b).
+// once, until it's free or Ctrl-C; a script waits up to a minute.
 func (a *app) lock(ctx context.Context) (*store.Lock, error) {
 	if err := store.MkdirPrivate(a.dirs.State); err != nil {
 		return nil, err
@@ -157,22 +157,22 @@ func pidText(pid int) string {
 }
 
 // loadConfig reads config.json for a read-only command, which only names
-// a damaged file (2a).
+// a damaged file.
 func (a *app) loadConfig() (store.Config, error) {
 	c, status, err := store.LoadConfig(a.dirs)
 	if status == store.Damaged {
 		return c, fmt.Errorf("%v; the next '%s add' or '%s remove' in a terminal offers to restore or reset it", err, name, name)
 	}
 	if status == store.Newer {
-		err = nil // read as well as this build can (2a)
+		err = nil // read as well as this build can
 	}
 	return c, err
 }
 
 // changingConfig reads config.json for a changing command, holding the
 // lock. A file written by a newer relup stops the command here, before it
-// asks anything (a *store.NewerError; 2a). A damaged file needs a person,
-// even under --yes (2a): the previous good copy is offered first, then
+// asks anything (a *store.NewerError). A damaged file needs a person,
+// even under --yes: the previous good copy is offered first, then
 // starting again with no programs; either way the damaged file is kept as
 // config.json.damaged.
 func (a *app) changingConfig(ctx context.Context, l *store.Lock) (store.Config, error) {
@@ -195,7 +195,7 @@ func (a *app) changingConfig(ctx context.Context, l *store.Lock) (store.Config, 
 // holding the lock, as changingConfig reads config.json: a newer file stops
 // the command before it asks anything, and a damaged one is offered its
 // previous good copy, then starting again, which means relup no longer
-// knows what it installed (2a).
+// knows what it installed.
 func (a *app) changingState(ctx context.Context, l *store.Lock) (store.State, error) {
 	s, status, err := store.LoadState(a.dirs)
 	if status != store.Damaged {
@@ -213,7 +213,7 @@ func (a *app) changingState(ctx context.Context, l *store.Lock) (store.State, er
 }
 
 // repair offers a damaged file's previous good copy (restore), then
-// starting again (reset), with startAgain as that question (2a). Both
+// starting again (reset), with startAgain as that question. Both
 // questions need a person, even under --yes. nil means one was done.
 func (a *app) repair(ctx context.Context, damaged error, hasPrevious bool, restore, reset func() error, startAgain string) error {
 	a.say("%s: %v\n", name, damaged)
@@ -354,7 +354,7 @@ func (a *app) choose(ctx context.Context, question string, options []string) (in
 }
 
 // confirm asks an ordinary yes-or-no question whose default is no: --yes
-// answers yes, and with nobody to answer the default is taken (9a.5, 9b).
+// answers yes, and with nobody to answer the default is taken.
 func (a *app) confirm(ctx context.Context, question string) (bool, error) {
 	if a.flags.yes {
 		return true, nil

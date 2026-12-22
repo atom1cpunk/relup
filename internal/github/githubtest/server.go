@@ -1,8 +1,8 @@
-// Package githubtest is a fake GitHub for tests (GO-PLAN.md §7): an HTTPS
+// Package githubtest is a fake GitHub for tests (GO-PLAN.md §5): an HTTPS
 // server with the parts of the REST API relup uses, release downloads by
-// ID through the API, and
-// GitHub's behaviour around them: conditional requests, rate limits, a
-// rejected token, and faults (slow, failing, dropped and stalled answers).
+// ID through the API, and GitHub's behaviour around them: conditional
+// requests, rate limits, a rejected token, and faults (slow, failing,
+// dropped and stalled answers).
 //
 // A test fills it with repositories, points relup's client at URL with
 // Client's trust settings, and reads back what was asked with Requests.
@@ -23,8 +23,7 @@ import (
 	"time"
 )
 
-// AcceptJSON is the Accept header GitHub documents, which relup always sends
-// (GO-PLAN.md, 3b.1).
+// AcceptJSON is the Accept header GitHub documents, which relup always sends.
 const AcceptJSON = "application/vnd.github+json"
 
 // Rate limits GitHub gives an hour, without and with a token.
@@ -66,7 +65,7 @@ type Asset struct {
 	ContentType string // "application/octet-stream" if empty
 	Data        []byte
 	// NoDigest leaves out the "digest" field, as for files uploaded before
-	// GitHub added digests (GO-PLAN.md, 6c.4).
+	// GitHub added digests.
 	NoDigest bool
 }
 
@@ -179,9 +178,8 @@ func (s *Server) SetToken(token string) {
 
 // SetRateLimit sets the API requests left until reset. Every API request
 // counts, a release file's redirect to the asset server too, except an
-// unchanged answer (304) with a token: without one it costs a request too
-// (GO-PLAN.md, 3b.1). /rate_limit costs nothing, and neither does the asset
-// server.
+// unchanged answer (304) with a token: without one it costs a request too.
+// /rate_limit costs nothing, and neither does the asset server.
 func (s *Server) SetRateLimit(remaining int, reset time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -372,7 +370,7 @@ func (s *Server) setRateHeaders(w http.ResponseWriter, limit int) {
 }
 
 // etagOf returns the answer's ETag. GitHub's vary by the Accept header: a
-// request with another one gets a full answer (GO-PLAN.md, 3b.1).
+// request with another one gets a full answer.
 func etagOf(accept string, v any) string {
 	body, _ := json.Marshal(v)
 	sum := sha256.Sum256(append([]byte(accept+"\n"), body...))
@@ -536,8 +534,7 @@ type withLink struct {
 func (v withLink) MarshalJSON() ([]byte, error) { return json.Marshal(v.body) }
 
 // releaseJSON is a release as GitHub's API shows it. Its html_url carries
-// the repository's current name, which relup reads the owner from
-// (GO-PLAN.md, 4a).
+// the repository's current name, which relup reads the owner from.
 func (s *Server) releaseJSON(repo Repo, rel Release) map[string]any {
 	assets := []map[string]any{}
 	for _, a := range rel.Assets {

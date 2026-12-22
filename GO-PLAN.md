@@ -171,3 +171,4 @@ The first attempt spent phase 3 on signatures and keys. About 170 review finding
 ## 8. Open
 
 - The TUI's design, at the start of phase 7.
+- Zen's rolling build is now tagged `twilight-1`, which looks like a version, so `add` offers it as a second program (seen 2026-12-22).

@@ -14,10 +14,9 @@ import (
 	"github.com/atom1cpunk/relup/internal/store"
 )
 
-// cmdAdd adds a program from a github.com link or owner/repo (4a; the
-// minimal add of phase 2: no search yet, no install). The product and the
-// file are chosen by 4c and 4d; a question only when it's unclear, and
-// without a person that's exit 3.
+// cmdAdd adds a program from a github.com link or owner/repo (no
+// search yet, no install). It asks about the product or the file only when
+// it's unclear, and without a person that's exit 3.
 func cmdAdd(ctx context.Context, a *app, args []string) int {
 	owner, repoName, ok := github.ParseRef(args[0])
 	if !ok {
@@ -54,7 +53,7 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	case errors.As(err, &nf):
 		a.fail("%s/%s doesn't exist on GitHub", owner, repoName)
 		if !a.person || a.flags.yes {
-			return exitSkipped // with a person it would be a search (4a.4)
+			return exitSkipped // with a person it would be a search
 		}
 		return exitFailure
 	case err != nil:
@@ -94,7 +93,7 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	switch len(choosable) {
 	case 0:
 		if tracked != "" {
-			return a.fail("%s is already tracked as %s", full, tracked) // refused (15.8)
+			return a.fail("%s is already tracked as %s", full, tracked) // refused
 		}
 		return a.fail("no recent release of %s has a file for this system", full)
 	case 1:
@@ -175,9 +174,9 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 }
 
 // programName returns the new program's name (core.ProgramName). When the
-// usual one is taken, or is relup's own (15.8), a person is asked for
+// usual one is taken, or is relup's own, a person is asked for
 // another, offered one with a number, which Enter takes; --yes and a run
-// with nobody to answer take it too (an ordinary question, 9a.5).
+// with nobody to answer take it too (an ordinary question).
 func (a *app) programName(ctx context.Context, cfg store.Config, repo github.Repo, product string, several bool) (string, error) {
 	offered, taken := core.ProgramName(cfg, repo, product, several, name)
 	if taken == "" || a.flags.yes || !a.person {
@@ -210,7 +209,7 @@ func trackedAs(c store.Config, repoID int64, product string) string {
 }
 
 // offline returns why GitHub couldn't be asked, when an answer is a saved
-// one: add needs GitHub's answer now (3b.4), never an old one.
+// one: add needs GitHub's answer now, never an old one.
 func offline(from github.From) error {
 	if from.Problem != nil {
 		return fmt.Errorf("adding needs GitHub: %v", from.Problem)
@@ -236,7 +235,7 @@ func (a *app) answered(err error) (code int, done bool) {
 	return a.fail("%v", err), true
 }
 
-// cmdRemove stops tracking a program (12a). Nothing relup installed exists
+// cmdRemove stops tracking a program. Nothing relup installed exists
 // yet, so only its config entry and its record in state.json go: a later
 // program given the same name inherits nothing. A confirmation first, whose
 // default is no: a script needs --yes, or it stops with exit 3 rather than
@@ -318,7 +317,7 @@ func removeProgram(ps []store.Program, p store.Program) []store.Program {
 	return out
 }
 
-// cmdToken sets or removes the GitHub token (3a): never from the command
+// cmdToken sets or removes the GitHub token: never from the command
 // line; typed at a terminal without being shown (whatever stderr is), or
 // from standard input for scripts. The token is read before the lock is
 // taken, so waiting for it never holds up another run, and Ctrl-C stops

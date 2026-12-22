@@ -14,11 +14,11 @@ import (
 	"github.com/atom1cpunk/relup/internal/github"
 )
 
-// LocalName is the name a release file is saved under (GO-PLAN.md, 15.1):
+// LocalName is the name a release file is saved under:
 // "download" with the ending that says what it is (".rpm", ".pkg.tar.zst",
 // ".AppImage", ".tar.gz" …), so the package tools and the unpacker read
 // it, and nothing else from GitHub's name. A plain program is "download".
-// ok is false for an ending that is no program here (4d.1); which file is
+// ok is false for an ending that is no program here; which file is
 // a program at all is ChooseFile's decision. The endings are kindOf's, so
 // any file ChooseFile can choose has a local name.
 func LocalName(assetName string) (name string, ok bool) {

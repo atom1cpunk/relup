@@ -137,7 +137,7 @@ func TestAdd(t *testing.T) {
 		t.Errorf("the program = %+v", p)
 	}
 
-	// Again: refused, already tracked (15.8); nothing changes.
+	// Again: refused, already tracked; nothing changes.
 	code, _, stderr = w.run("add", "keepassxreboot/keepassxc")
 	if code != exitFailure || !strings.Contains(stderr, "already tracked as keepassxc") {
 		t.Errorf("add again = %d, %q; want refused, already tracked", code, stderr)
@@ -158,7 +158,7 @@ func TestAddRefused(t *testing.T) {
 	}{
 		{"relup itself", "atom1cpunk/relup", false, false, exitFailure, "relup updates itself: run 'relup self-update'"},
 		{"a missing repository, nobody to search", "nosuch/repo", false, false, exitSkipped, "nosuch/repo doesn't exist on GitHub"},
-		{"a missing repository, --yes: never a search (4a.4)", "nosuch/repo", true, true, exitSkipped, "nosuch/repo doesn't exist on GitHub"},
+		{"a missing repository, --yes: never a search", "nosuch/repo", true, true, exitSkipped, "nosuch/repo doesn't exist on GitHub"},
 		{"a missing repository", "nosuch/repo", true, false, exitFailure, "nosuch/repo doesn't exist on GitHub"},
 		{"a name: searching comes later", "keepassxc", false, false, exitFailure, "searching by name comes in a later version"},
 		{"another site", "https://gitlab.com/o/r", false, false, exitFailure, "isn't a github.com link"},
@@ -230,7 +230,7 @@ func TestListAndCheck(t *testing.T) {
 		t.Errorf("check = %d, %q; want %q", code, stdout, want)
 	}
 
-	// Offline: the saved answer, marked, and exit 1 (3b.4).
+	// Offline: the saved answer, marked, and exit 1.
 	w.gh.FailNext(1, http.StatusBadGateway)
 	code, stdout, _ = w.run("check")
 	if code != exitFailure || !strings.Contains(stdout, "keepassxc\t-\t2.8.0\t") {
@@ -363,7 +363,7 @@ func TestInfo(t *testing.T) {
 }
 
 // TestLockBusy checks a changing command while another run holds the
-// lock: a script waits a while, then fails saying why (2b).
+// lock: a script waits a while, then fails saying why.
 func TestLockBusy(t *testing.T) {
 	w := newWorld(t)
 	d := w.dirs()
@@ -402,7 +402,7 @@ func TestConfigNewer(t *testing.T) {
 	if code, _, stderr := w.run("remove", "--yes", "zen"); code != exitFailure || !strings.Contains(stderr, "newer version") {
 		t.Errorf("remove with a newer config = %d, %q; want refused", code, stderr)
 	}
-	// Refused before anything is asked: no question, no request (2a).
+	// Refused before anything is asked: no question, no request.
 	w.person, w.stdin = true, "y\n"
 	if code, _, stderr := w.run("remove", "zen"); code != exitFailure || strings.Contains(stderr, "Stop tracking") || !strings.Contains(stderr, "newer version") {
 		t.Errorf("remove with a newer config, a person present = %d, %q; want refused before the question", code, stderr)
@@ -438,7 +438,7 @@ func TestCtrlCAtQuestion(t *testing.T) {
 }
 
 // TestOutputCleaned checks that text from outside never reaches the
-// terminal raw (15.6): a right-to-left override in a saved program's
+// terminal raw: a right-to-left override in a saved program's
 // fields and in an argument echoed in an error.
 func TestOutputCleaned(t *testing.T) {
 	w := newWorld(t)
@@ -460,7 +460,7 @@ func TestOutputCleaned(t *testing.T) {
 
 // TestAddOffline checks that add never works from saved answers: after a
 // cancelled add saved GitHub's answers, a retry while GitHub fails is
-// refused, saying why (3b.4).
+// refused, saying why.
 func TestAddOffline(t *testing.T) {
 	w := newWorld(t)
 	w.person, w.stdin = true, "\n"
@@ -478,8 +478,8 @@ func TestAddOffline(t *testing.T) {
 	}
 }
 
-// TestDamagedConfig checks 2a: read-only commands name a damaged
-// config.json; a changing one needs a person, even with --yes, and offers
+// TestDamagedConfig checks that read-only commands name a damaged
+// config.json, and a changing one needs a person, even with --yes, and offers
 // the previous good copy, then starting again.
 func TestDamagedConfig(t *testing.T) {
 	w := newWorld(t)
@@ -533,7 +533,7 @@ func TestDamagedConfig(t *testing.T) {
 
 // TestTokenHiddenWhenStdinIsATerminal checks that a token typed at a
 // terminal is never shown, even when stderr isn't a terminal
-// ('relup token set 2>log'): hidden input depends on stdin alone (3a).
+// ('relup token set 2>log'): hidden input depends on stdin alone.
 func TestTokenHiddenWhenStdinIsATerminal(t *testing.T) {
 	w := newWorld(t)
 	w.inTerminal, w.stdin = true, "github_pat_abc"
@@ -551,7 +551,7 @@ func TestTokenHiddenWhenStdinIsATerminal(t *testing.T) {
 
 // TestTokenStopWhileReading checks that a script's token set waiting for
 // its input stops at once on Ctrl-C, saving nothing, and that it doesn't
-// hold the lock meanwhile (9a.3, 2b).
+// hold the lock meanwhile.
 func TestTokenStopWhileReading(t *testing.T) {
 	w := newWorld(t)
 	in, typed := io.Pipe()
@@ -627,8 +627,7 @@ func TestTokenRemoveMessages(t *testing.T) {
 }
 
 // TestCheckPipedProblems checks that a script's check names what kept a
-// program from being checked, with the saved answer's age (3b.2, 3b.4,
-// 10b), even under --quiet.
+// program from being checked, with the saved answer's age, even under --quiet.
 func TestCheckPipedProblems(t *testing.T) {
 	w := newWorld(t)
 	w.run("add", "keepassxreboot/keepassxc")
@@ -643,7 +642,7 @@ func TestCheckPipedProblems(t *testing.T) {
 }
 
 // TestTokenNotes checks what add and check say about the token: rejected
-// (where it came from, 3b.3) and, at the rate limit, suggested (3b.2).
+// (where it came from) and, at the rate limit, suggested.
 func TestTokenNotes(t *testing.T) {
 	w := newWorld(t)
 	w.gh.SetToken("github_pat_good")
@@ -730,7 +729,7 @@ func TestInfoTokenUnreadable(t *testing.T) {
 
 // TestQuestions checks the ways a question ends: Ctrl-D cancels, a number
 // out of range is asked again, and with nobody to answer an ordinary
-// question with a default takes it (9a.5).
+// question with a default takes it.
 func TestQuestions(t *testing.T) {
 	w := newWorld(t)
 	w.run("add", "keepassxreboot/keepassxc")
@@ -760,7 +759,7 @@ func TestQuestions(t *testing.T) {
 	}
 }
 
-// TestAddNameTaken checks 15.8: relup's own name and a name already taken
+// TestAddNameTaken checks that relup's own name and a name already taken
 // are never given; a person is asked for another, offered one with a
 // number.
 func TestAddNameTaken(t *testing.T) {
@@ -842,8 +841,8 @@ func TestAddStoppedQuietly(t *testing.T) {
 	}
 }
 
-// TestRemoveStateFile checks state.json at remove, as 2a asks of a
-// changing command: a newer file stops it before any question, and a
+// TestRemoveStateFile checks state.json at remove, a changing
+// command: a newer file stops it before any question, and a
 // damaged one needs a person, who is offered starting again.
 func TestRemoveStateFile(t *testing.T) {
 	w := newWorld(t)

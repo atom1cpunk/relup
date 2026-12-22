@@ -1,5 +1,5 @@
 # Runs on every push and pull request: the Go checks in CLAUDE.md ("Checks"), govulncheck, and
-# the static release build (GO-PLAN.md §7, §8). Actions are pinned to a commit, not a tag, since a
+# the static release build (GO-PLAN.md §5). Actions are pinned to a commit, not a tag, since a
 # tag can be moved; the comment names the release. CI builds are for tests only, never published.
 name: go
 

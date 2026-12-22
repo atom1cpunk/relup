@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-// NewTempDir creates the run's private temp folder (GO-PLAN.md, 15.10) in
+// NewTempDir creates the run's private temp folder in
 // root, which it creates if needed, after removing everything earlier runs
 // left there. Only a run holding the lock creates temp folders (only changing
 // runs download, and they hold the lock from their first download), so

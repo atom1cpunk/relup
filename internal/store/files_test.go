@@ -91,7 +91,7 @@ func TestUpdateConfig(t *testing.T) {
 	}
 }
 
-// TestFormats pins the fields each format number stands for (2a): a change
+// TestFormats pins the fields each format number stands for: a change
 // to the fields here needs a new number, so that an older build opens the
 // file read-only instead of dropping fields it doesn't know. The number
 // alone doesn't make this build read an older file's removed fields: that
@@ -131,7 +131,7 @@ func TestUpdateConfigChangeFails(t *testing.T) {
 }
 
 // TestUpdateConfigInterleaved runs two changing runs at once, each adding
-// programs under the lock: nothing from either is lost (2b).
+// programs under the lock: nothing from either is lost.
 func TestUpdateConfigInterleaved(t *testing.T) {
 	d, l := testDirs(t)
 	_ = l.Release() // the runs take it themselves

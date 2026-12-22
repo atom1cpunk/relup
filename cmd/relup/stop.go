@@ -29,12 +29,12 @@ func (e stopError) exitCode() int {
 }
 
 // stopOnSignal returns a copy of parent that is canceled, with a stopError
-// as its cause, by the first stop signal (GO-PLAN.md, 9a.3): Ctrl-C, SIGTERM
-// (a script or systemd) or SIGHUP (the terminal closed). Every later one is caught
-// and ignored: a second Ctrl-C must not kill relup during a change step,
-// which finishes first (core.ChangeStep). Release stops the catching, and
-// with it the default action of the signals (exit) returns; main never calls
-// it, since relup catches them until it exits.
+// as its cause, by the first stop signal: Ctrl-C, SIGTERM
+// (a script or systemd) or SIGHUP (the terminal closed). Every later one is
+// caught and ignored: a second Ctrl-C must not kill relup during a change
+// step, which finishes first (core.ChangeStep). Release stops the catching,
+// and with it the default action of the signals (exit) returns; main never
+// calls it, since relup catches them until it exits.
 func stopOnSignal(parent context.Context) (ctx context.Context, release func()) {
 	ctx, cancel := context.WithCancelCause(parent)
 	signals := make(chan os.Signal, 1)
@@ -56,7 +56,7 @@ func stopOnSignal(parent context.Context) (ctx context.Context, release func()) 
 }
 
 // stopExitCode returns code, the run's own exit code, combined with the stop
-// signal's if a signal canceled ctx (10b).
+// signal's if a signal canceled ctx.
 func stopExitCode(ctx context.Context, code int) int {
 	var stop stopError
 	if errors.As(context.Cause(ctx), &stop) {

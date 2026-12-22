@@ -17,7 +17,7 @@ var ErrNoProgram = errors.New("no such program")
 
 // FindProgram returns the index in c.Programs of the program arg names:
 // its short name, or owner/repo when one program comes from that
-// repository (10a).
+// repository.
 func FindProgram(c store.Config, arg string) (int, error) {
 	for i, p := range c.Programs {
 		if p.Name == arg {
@@ -48,9 +48,9 @@ func FindProgram(c store.Config, arg string) (int, error) {
 // ProgramName returns a short name for a new program: the repository's
 // name, lowercased, with the product's prefix for a repository with several
 // products ("ente-auth"). When that name is taken, or is reserved (relup's
-// own command name, 15.8), taken is that name and name is the first free
+// own command name), taken is that name and name is the first free
 // one with a number ("localsend-2"): add asks for another name, offering
-// it. Names keep to 15.1's characters.
+// it. Names keep to CheckName's characters.
 func ProgramName(c store.Config, repo github.Repo, product string, several bool, reserved string) (name, taken string) {
 	base := strings.ToLower(repo.Name)
 	if p := strings.ToLower(strings.Trim(product, " -_./@")); several && p != "" {
@@ -87,8 +87,8 @@ func ProgramName(c store.Config, repo github.Repo, product string, several bool,
 const MaxNameLen = 64
 
 // CheckName reports why name can't be a new program's name, or nil: it
-// keeps to 15.1's characters and MaxNameLen, isn't reserved (relup's own
-// name, 15.8) and no other program has it (15.8).
+// has only letters, digits, ".", "_", "+" and "-", and at most MaxNameLen
+// of them, isn't reserved (relup's own name) and no other program has it.
 func CheckName(c store.Config, name, reserved string) error {
 	if name == "" || name[0] == '.' || name[0] == '-' {
 		return errors.New("a name starts with a letter, a digit, _ or +")
@@ -150,13 +150,13 @@ type Search struct {
 	// FirstPage is the first page of releases, for the checks that look
 	// at recent releases (products, misses, the owner).
 	FirstPage []github.Release
-	// GaveUp: no matching release in MaxPages pages (5a.5).
+	// GaveUp: no matching release in MaxPages pages.
 	GaveUp bool
 	From   github.From
 }
 
 // FindRelease reads a repository's releases a page at a time, up to
-// MaxPages, until a page has a matching release (5a.5).
+// MaxPages, until a page has a matching release.
 func FindRelease(ctx context.Context, s *github.Session, repoID int64, o ReleaseOptions, match func(github.Release, string) FileChoice) (Search, error) {
 	var res Search
 	for page := 1; page <= MaxPages; page++ {
@@ -181,7 +181,7 @@ func FindRelease(ctx context.Context, s *github.Session, repoID int64, o Release
 }
 
 // Matcher returns the function that finds a program's file in a release:
-// its remembered pattern, or else the choosing rules (4d).
+// its remembered pattern, or else the choosing rules.
 func Matcher(p store.Program, t Target) func(github.Release, string) FileChoice {
 	return func(r github.Release, ver string) FileChoice {
 		if p.FilePattern != "" {
@@ -194,25 +194,24 @@ func Matcher(p store.Program, t Target) func(github.Release, string) FileChoice 
 // A Check is what checking one program found.
 type Check struct {
 	Program store.Program
-	// Installed is the installed version; "" when unknown (until phases
-	// 3–5 record installs).
+	// Installed is the installed version; "" when unknown (until
+	// installs are recorded).
 	Installed string
 	Search    Search
-	// Update: a newer version than the installed one (5b).
+	// Update: a newer version than the installed one.
 	Update bool
 	// InstalledNewer: the installed version is newer than any release;
-	// never downgraded (5b.4).
+	// never downgraded.
 	InstalledNewer bool
 	// CantCompare: the installed and newest versions can't be compared
-	// reliably (5b.6).
+	// reliably.
 	CantCompare bool
 	// MovedTo is the repository's new owner/name, read from its releases'
-	// addresses, when it changed (4a).
+	// addresses, when it changed.
 	MovedTo string
-	// RenamedProduct is a product that may be this one under a new prefix
-	// (4c.6).
+	// RenamedProduct is a product that may be this one under a new prefix.
 	RenamedProduct *Product
-	// Misses is how many recent releases had no matching file (4d.6).
+	// Misses is how many recent releases had no matching file.
 	Misses int
 }
 

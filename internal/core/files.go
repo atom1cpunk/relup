@@ -10,7 +10,7 @@ import (
 	"github.com/atom1cpunk/relup/internal/system"
 )
 
-// Kind is a kind of release file, in the order relup prefers them (4d.3):
+// Kind is a kind of release file, in the order relup prefers them:
 // the system's own package, then a single file.
 type Kind int
 
@@ -44,13 +44,13 @@ type Target struct {
 	OS     system.OSRelease
 }
 
-// FileOptions are a program's own choices (4d.5).
+// FileOptions are a program's own choices.
 type FileOptions struct {
 	SingleFile bool // a single file even when the release has a package
 }
 
 // A FileChoice is the file chosen from a release: one File, or, when it's
-// truly unclear (4d.4), the files to Ask about. Neither means no file for
+// truly unclear, the files to Ask about. Neither means no file for
 // this system.
 type FileChoice struct {
 	File string
@@ -62,8 +62,8 @@ type FileChoice struct {
 // to ask about.
 func (c FileChoice) Found() bool { return c.File != "" || len(c.Ask) > 0 }
 
-// ChooseFile chooses the file to install from a release's file names, by
-// 4d: never a program for another system, a checksum, a signature, sources
+// ChooseFile chooses the file to install from a release's file names:
+// never a program for another system, a checksum, a signature, sources
 // or debug symbols; only this processor's files, or files naming none; the
 // system's package first, then a single program, an AppImage, an archive;
 // a file tagged for this system's release over the rest; never one tagged
@@ -361,7 +361,7 @@ func notProgram(tok string) bool {
 	return false
 }
 
-// tagMatch is how a file's distribution tag fits the system (4d.3).
+// tagMatch is how a file's distribution tag fits the system.
 type tagMatch int
 
 const (

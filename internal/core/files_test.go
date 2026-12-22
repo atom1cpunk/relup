@@ -106,7 +106,7 @@ func TestChooseFileRealReleases(t *testing.T) {
 			"wezterm-20240203-110809-5046fc22.Debian12.deb",
 		}, Kind: Package}},
 		// Mint's os-release gives Ubuntu's codename only: a version number
-		// means asking (4d.3).
+		// means asking.
 		{"wezterm_wezterm", "20240203-110809-5046fc22", mint21, FileOptions{}, FileChoice{Ask: []string{
 			"wezterm-20240203-110809-5046fc22.Ubuntu20.04.deb",
 			"wezterm-20240203-110809-5046fc22.Ubuntu22.04.deb",

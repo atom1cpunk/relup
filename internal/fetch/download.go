@@ -56,10 +56,10 @@ func freeBytes(st syscall.Statfs_t) uint64 {
 
 // DownloadFile downloads the release file at path in GitHub's API (by its
 // ID: "/repositories/<id>/releases/assets/<id>") into a new file called
-// name in dir (a name relup chose, 15.1: no folders in it), readable only
+// name in dir (a name relup chose: no folders in it), readable only
 // by the user. size is the size GitHub's API declared: there must be room
 // for it before the download starts, and a download that turns out larger
-// or smaller fails (15.5). The request goes to the API host, with the
+// or smaller fails. The request goes to the API host, with the
 // token, and may redirect only to a download host, which never gets it. A
 // failed download leaves no file. An answer that isn't a success is a
 // *StatusError: what it means (a rate limit, a rejected token) is for the

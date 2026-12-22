@@ -6,9 +6,9 @@ import (
 	"slices"
 )
 
-// globalFlags are the flags every command takes (GO-PLAN.md, 10a).
+// globalFlags are the flags every command takes.
 type globalFlags struct {
-	yes     bool // answer yes to ordinary questions (9b)
+	yes     bool // answer yes to ordinary questions
 	quiet   bool // only errors and the final summary
 	noColor bool // no colour, as NO_COLOR
 	help    bool

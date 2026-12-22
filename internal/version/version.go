@@ -1,5 +1,5 @@
 // Package version reads versions from release tags and package managers
-// and compares them (GO-PLAN.md, 5b). Everything here is a pure function on
+// and compares them. Everything here is a pure function on
 // strings from outside, so it never panics on any input.
 package version
 
@@ -8,10 +8,10 @@ import (
 )
 
 // FromTag returns the version a release tag names: the tag without a
-// leading "v" (a product's prefix, "auth-v4.4.27", is removed before, 4c).
+// leading "v" (a product's prefix, "auth-v4.4.27", is removed before).
 // It reports false when the tag names no version: it doesn't start with a
 // digit, or has characters other than letters, digits, ".", "_", "+" and
-// "-", which a version must not have since it names folders (15.1).
+// "-", which a version must not have since it names folders.
 func FromTag(tag string) (string, bool) {
 	v := strings.TrimPrefix(strings.TrimPrefix(tag, "v"), "V")
 	if v == "" || !isDigit(v[0]) {
@@ -60,9 +60,9 @@ func withoutEpochAndRelease(v string) string {
 // Compare compares the versions a and b: -1 if a is older, 0 if they're
 // the same version, +1 if a is newer. ok is false when they can't be
 // compared reliably (a word in one where the other has a number, "1.25b"
-// and "1.25.1"); the caller then says so and asks, never guesses (5b.6).
+// and "1.25.1"); the caller then decides, by the releases' dates.
 //
-// The rules (5b.1, 5b.2):
+// The rules:
 //   - A version is a list of numbers and words, ignoring case and the
 //     separators between them: "beta.1" = "beta1" = "beta-1".
 //   - Numbers compare as numbers, "1.10" > "1.9"; missing ones count as

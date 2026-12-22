@@ -16,7 +16,7 @@ import (
 
 // TestCtrlCWhileWaiting runs the real program: a changing command waits
 // for the lock another run holds, and Ctrl-C stops it at once with exit
-// 130, leaving the other run's lock alone and nothing behind (9a.3, 2b).
+// 130, leaving the other run's lock alone and nothing behind.
 func TestCtrlCWhileWaiting(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds relup")

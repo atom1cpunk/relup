@@ -13,7 +13,7 @@ import (
 	"github.com/atom1cpunk/relup/internal/store"
 )
 
-// fakeRun is a changing run as phase 1's pieces put it together: it takes
+// fakeRun is a changing run put together from relup's pieces: it takes
 // the lock, makes the run's temp folder, and for each program downloads into
 // the temp folder (a wait: it stops at once) and installs it in a change
 // step (the file put in place, then its record). atPoint is called at each
@@ -60,7 +60,7 @@ func fakeRun(ctx context.Context, dirs store.Dirs, programs int, atPoint func())
 }
 
 // TestStoppedRunLeavesNothingBehind stops fakeRun at every point and checks
-// phase 1's promise (GO-PLAN.md §9): nothing left behind (the temp folder
+// that there's nothing left behind (the temp folder
 // gone, the lock free) and nothing half-done (every program put in place
 // has its record).
 func TestStoppedRunLeavesNothingBehind(t *testing.T) {

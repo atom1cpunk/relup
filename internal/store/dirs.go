@@ -1,5 +1,5 @@
 // Package store holds relup's own files: its folders, safe writes, the lock
-// and the run's temp folder (GO-PLAN.md §5; the rules in 2b and 15.10).
+// and the run's temp folder (GO-PLAN.md §3.1).
 package store
 
 import (
@@ -8,7 +8,7 @@ import (
 )
 
 // Dirs are the folders relup keeps its files in, from the XDG Base
-// Directory specification (GO-PLAN.md, 2b).
+// Directory specification.
 type Dirs struct {
 	Config string // $XDG_CONFIG_HOME/<name>: config.json
 	State  string // $XDG_STATE_HOME/<name>: state.json, the lock, history, logs
@@ -40,20 +40,20 @@ func XDGDirs(getenv func(string) string, home, name string) (Dirs, error) {
 	}, nil
 }
 
-// ConfigFile returns config.json's path: the user's choices (2b).
+// ConfigFile returns config.json's path: the user's choices.
 func (d Dirs) ConfigFile() string { return filepath.Join(d.Config, "config.json") }
 
-// StateFile returns state.json's path: what relup did (2b).
+// StateFile returns state.json's path: what relup did.
 func (d Dirs) StateFile() string { return filepath.Join(d.State, "state.json") }
 
-// TokenFile returns the GitHub token's path (3a).
+// TokenFile returns the GitHub token's path.
 func (d Dirs) TokenFile() string { return filepath.Join(d.Config, "token") }
 
-// GitHubCache returns the folder of saved GitHub answers (3b).
+// GitHubCache returns the folder of saved GitHub answers.
 func (d Dirs) GitHubCache() string { return filepath.Join(d.Cache, "github") }
 
 // LockFile returns the lock's path.
 func (d Dirs) LockFile() string { return filepath.Join(d.State, "lock") }
 
-// TempRoot returns the folder that holds the runs' temp folders (15.10).
+// TempRoot returns the folder that holds the runs' temp folders.
 func (d Dirs) TempRoot() string { return filepath.Join(d.Cache, "tmp") }

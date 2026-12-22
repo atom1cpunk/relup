@@ -20,7 +20,7 @@ type OSRelease struct {
 	VersionID string   // "45", "13", "24.04", "22.1"; none on Arch
 	Codename  string   // VERSION_CODENAME: "trixie", "noble", "xia"
 	// UbuntuCodename and DebianCodename name the release a derivative is
-	// built on: Mint's Ubuntu LTS, LMDE's Debian (4d.3).
+	// built on: Mint's Ubuntu LTS, LMDE's Debian.
 	UbuntuCodename string
 	DebianCodename string
 	PrettyName     string // for messages only; may hold anything

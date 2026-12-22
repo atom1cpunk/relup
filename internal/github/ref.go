@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-// ParseRef reads a repository from what the user typed or pasted (GO-PLAN.md,
-// 4a): a github.com link to any page of a repository, or "owner/repo". ok is
-// false for anything else (a search, from phase 5b).
+// ParseRef reads a repository from what the user typed or pasted: a
+// github.com link to any page of a repository, or "owner/repo". ok is false
+// for anything else (a search).
 func ParseRef(input string) (owner, repo string, ok bool) {
 	s := strings.TrimSpace(input)
 	rest, isLink := cutGitHubHost(s)
@@ -51,7 +51,7 @@ func cutGitHubHost(s string) (string, bool) {
 // OwnerFromURL returns the owner and repository in a github.com address of a
 // repository's page, such as a release's html_url: GitHub writes them with
 // the repository's current name, so they show a rename or transfer at no
-// cost (4a).
+// cost.
 func OwnerFromURL(link string) (owner, repo string, ok bool) {
 	u, err := url.Parse(link)
 	if err != nil || u.Scheme != "https" || u.Host != "github.com" {
@@ -79,8 +79,8 @@ func ValidOwner(s string) bool {
 }
 
 // ValidRepo reports whether s can be a repository's name that relup
-// accepts: letters, digits, ".", "_" and "-", not starting with "." or "-"
-// (15.1), at most 100 characters.
+// accepts: letters, digits, ".", "_" and "-", not starting with "." or "-",
+// at most 100 characters.
 func ValidRepo(s string) bool {
 	if s == "" || len(s) > 100 || s[0] == '.' || s[0] == '-' {
 		return false

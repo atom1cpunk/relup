@@ -1,6 +1,6 @@
 package main
 
-// Exit codes (GO-PLAN.md, 10b).
+// Exit codes.
 const (
 	exitOK      = 0   // success, or nothing to do
 	exitFailure = 1   // something failed; the summary says what

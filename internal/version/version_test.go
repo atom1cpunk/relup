@@ -42,7 +42,7 @@ func TestCompare(t *testing.T) {
 		{"1.0.1", "1.0beta", 1, true},
 		{"1.0beta", "1.0.1", -1, true},
 
-		// The equal forms (5b.2).
+		// The equal forms.
 		{"1.0.0-beta.1", "1.0.0beta1", 0, true},
 		{"1.0.0-beta.1", "1.0.0-beta-1", 0, true},
 		{"1.0-RC1", "1.0-rc.1", 0, true},
@@ -88,7 +88,7 @@ func TestFromTag(t *testing.T) {
 		{"1.17.12b", "1.17.12b", true},
 		{"v1_2_3", "1_2_3", true},
 
-		// No version: rolling tags, prefixes (removed earlier, 4c), empty.
+		// No version: rolling tags, prefixes (removed earlier), empty.
 		{"twilight", "", false},
 		{"nightly", "", false},
 		{"auth-v4.4.27", "", false},
@@ -99,7 +99,7 @@ func TestFromTag(t *testing.T) {
 		{"v-1.0", "", false},
 		{"v.1", "", false},
 
-		// Characters a version may not have (15.1).
+		// Characters a version may not have.
 		{"v1.0$(touch x)", "", false},
 		{"v1.0`x`", "", false},
 		{"v1.0 ", "", false},
@@ -143,7 +143,7 @@ func TestFromPackage(t *testing.T) {
 	}
 }
 
-// TestPackageAgainstTag checks the plan's example (5b.5): a package built
+// TestPackageAgainstTag checks the plan's example: a package built
 // from v1.2.3 is the tag's version, whatever its epoch and release.
 func TestPackageAgainstTag(t *testing.T) {
 	tag, _ := FromTag("v1.2.3")

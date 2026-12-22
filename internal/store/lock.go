@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// A Lock is relup's lock (GO-PLAN.md, 2b), held by a run while it changes
+// A Lock is relup's lock, held by a run while it changes
 // anything. It is an flock(2) on the lock file, so the kernel releases it
 // when relup exits for any reason: a crash or kill -9 never leaves it held.
 type Lock struct {

@@ -182,7 +182,7 @@ func TestDetect(t *testing.T) {
 }
 
 // TestFixedEnvironment checks that nothing from relup's environment reaches
-// a tool (15.1).
+// a tool.
 func TestFixedEnvironment(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "secret")
 	t.Setenv("LD_LIBRARY_PATH", "/nowhere")

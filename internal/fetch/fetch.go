@@ -1,4 +1,4 @@
-// Package fetch holds relup's network rules in one place (GO-PLAN.md, 15.9):
+// Package fetch holds relup's network rules in one place:
 // which hosts each kind of request may reach, HTTPS only, the token sent
 // only to GitHub's API, no proxy, time and size limits, and errors that
 // never carry a link's query (signed download links have temporary
@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-// Hosts are the hosts relup may connect to, by row of 15.9's table, each
+// Hosts are the hosts relup may connect to, by what they're for, each
 // as it appears in a URL: "api.github.com", or "127.0.0.1:41234" in tests.
 type Hosts struct {
 	API       string   // GitHub's API; the token goes here and nowhere else
@@ -31,7 +31,7 @@ type Hosts struct {
 // GitHub returns the real hosts. The asset hosts are
 // release-assets.githubusercontent.com, where GitHub redirects today, and
 // its previous one in case it moves back. github.com isn't one: release
-// files are downloaded by their ID through the API (15.9), never by name.
+// files are downloaded by their ID through the API, never by name.
 func GitHub() Hosts {
 	return Hosts{
 		API:       "api.github.com",
@@ -48,7 +48,7 @@ const (
 )
 
 // GitHub's documented Accept header, sent with every API request: GitHub's
-// saved answers vary by it (3b.1).
+// saved answers vary by it.
 const acceptGitHub = "application/vnd.github+json"
 
 // The API version relup is written against.
@@ -80,7 +80,7 @@ type Client struct {
 // New returns a Client.
 func New(o Options) *Client {
 	base := &http.Transport{
-		Proxy: nil, // no proxy until proxy support (Later list): never read from the environment
+		Proxy: nil, // proxies aren't supported (GO-PLAN.md §4): never read from the environment
 		DialContext: (&net.Dialer{
 			Timeout:   connectTimeout,
 			KeepAlive: 30 * time.Second,
@@ -107,7 +107,7 @@ func New(o Options) *Client {
 }
 
 // WithoutToken returns a copy of c that sends no token: for the rest of a
-// run after GitHub rejected it (3b.3).
+// run after GitHub rejected it.
 func (c *Client) WithoutToken() *Client {
 	cp := *c
 	cp.token = ""
@@ -180,7 +180,7 @@ type StatusError struct {
 	Header http.Header // the answer's: GitHub's rate limit headers
 	// API is whether GitHub's API gave the answer, not a host it
 	// redirected to: only the API's answers speak of its rate limits, the
-	// token or a file's ID (3b).
+	// token or a file's ID.
 	API bool
 }
 
@@ -330,7 +330,7 @@ func (b *idleBody) Close() error {
 }
 
 // redact returns u without its query, fragment or user information: what
-// may be shown and logged (13c.5).
+// may be shown and logged.
 func redact(u *url.URL) string {
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }
@@ -398,7 +398,7 @@ type APIResponse struct {
 // API sends a GET for path (with its query; it starts with "/") to GitHub's
 // API, with GitHub's Accept header, the token if there is one, and header's
 // other fields (If-None-Match). Redirects may only stay on the API. Any
-// status is returned: what it means is for the caller (3b).
+// status is returned: what it means is for the caller.
 func (c *Client) API(ctx context.Context, path string, header http.Header) (*APIResponse, error) {
 	if !strings.HasPrefix(path, "/") {
 		return nil, fmt.Errorf("an API path must start with /: %q", path)

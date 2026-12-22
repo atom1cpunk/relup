@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// A command is one of relup's commands (GO-PLAN.md, 10a).
+// A command is one of relup's commands.
 type command struct {
 	name    string
 	args    string // its arguments, as help shows them
@@ -19,8 +19,8 @@ type command struct {
 	actions []string
 }
 
-// allCommands returns relup's commands, in the order help lists them. None
-// is built yet: each arrives in its phase (GO-PLAN.md §9).
+// allCommands returns relup's commands, in the order help lists them,
+// those still to be built among them (GO-PLAN.md §3.7, §6).
 func allCommands() []command {
 	return []command{
 		{name: "add", args: "<link | owner/repo | name>", summary: "add a program and offer to install it", minArgs: 1, maxArgs: 1},

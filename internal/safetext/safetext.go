@@ -1,11 +1,11 @@
-// Package safetext cleans text from outside (GitHub, key owners' names, a
-// package tool's output, a server's error) before relup shows or logs it
-// (GO-PLAN.md, 15.6): in one place, so no source can be forgotten.
+// Package safetext cleans text from outside (GitHub, a
+// package tool's output, a server's error) before relup shows or logs it:
+// in one place, so no source can be forgotten.
 //
 // Cleaning removes control and format characters (Unicode Cc and Cf, among
 // them the bidi controls that reorder text on screen), repairs invalid
 // UTF-8, and replaces check and cross marks, so outside text can't imitate
-// relup's own labels ("✓ signed"). Words such as "signed" or "verified" are
+// relup's own labels ("✓ installed"). Words such as "signed" or "verified" are
 // left alone.
 package safetext
 

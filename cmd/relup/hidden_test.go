@@ -82,7 +82,7 @@ func typeHidden(t *testing.T, screen, tty *os.File, s string) {
 // TestReadHidden checks the hidden token prompt on a real (pseudo)
 // terminal: what's typed is read and never shown, and echo is always back
 // on afterwards, even after a stop, including one that came before the
-// prompt started (3a, 9a.3).
+// prompt started.
 func TestReadHidden(t *testing.T) {
 	screen, tty := openPTY(t)
 	if !echoOn(t, tty) {

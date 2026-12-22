@@ -19,8 +19,8 @@ import (
 const none = "-"
 
 // table writes rows: aligned under a header in a terminal; otherwise one
-// tab-separated line per row, no header (10b). Every cell is cleaned
-// (15.6): much of it comes from GitHub.
+// tab-separated line per row, no header. Every cell is cleaned: much of it
+// comes from GitHub.
 func (a *app) table(header []string, rows [][]string) int {
 	rows = cleanCells(rows)
 	var b strings.Builder
@@ -52,7 +52,7 @@ func (a *app) programs() (store.Config, bool, int) {
 	return cfg, true, exitOK
 }
 
-// cmdList shows the tracked programs without asking GitHub (10a): the
+// cmdList shows the tracked programs without asking GitHub: the
 // newest version from the last check. Piped, each line has these fields,
 // tab-separated, in this order: name, owner/repo, installed version, newest
 // version, when GitHub last confirmed it (RFC 3339); "-" for none. A saved
@@ -91,7 +91,7 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 
 // problems reports what went wrong for single programs, after the output,
 // even under --quiet, and returns the exit code: exitFailure when there's
-// any (10b: the summary says what failed).
+// any (the summary says what failed).
 func (a *app) problems(problems []string) int {
 	for _, p := range problems {
 		message(a.stderr, name+": "+safetext.Line(p)+"\n")
@@ -113,13 +113,13 @@ func (a *app) when(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// cmdCheck asks GitHub what's new for every program and changes nothing
-// (10a). Exit 4 when an update is available, 1 when a program couldn't be
-// checked (offline, the rate limit, a repository gone; 3b.4). Piped, each
-// line has these fields, tab-separated, in this order: name, installed
-// version, newest version, status (update, current, unknown, none,
-// unclear, failed); each program that couldn't be checked is named on
-// stderr with why, and the age of the saved answer shown (3b.2, 3b.4).
+// cmdCheck asks GitHub what's new for every program and changes nothing.
+// Exit 4 when an update is available, 1 when a program couldn't be checked
+// (offline, the rate limit, a repository gone). Piped, each line has these
+// fields, tab-separated, in this order: name, installed version, newest
+// version, status (update, current, unknown, none, unclear, failed); each
+// program that couldn't be checked is named on stderr with why, and the age
+// of the saved answer shown.
 func cmdCheck(ctx context.Context, a *app, _ []string) int {
 	cfg, ok, code := a.programs()
 	if !ok {
@@ -211,8 +211,7 @@ func checkStatus(c core.Check, err error, now time.Time) (string, string) {
 	return status, word
 }
 
-// checkNotes returns the one-line notes about a program (4a, 4c.6, 4d.6,
-// 5b.7): never questions.
+// checkNotes returns the one-line notes about a program: never questions.
 func checkNotes(a *app, c core.Check) []string {
 	var notes []string
 	p := c.Program.Name
@@ -232,7 +231,7 @@ func checkNotes(a *app, c core.Check) []string {
 }
 
 // cmdInfo shows everything about one program, or without one, the system
-// check (10a; basic until later phases add installs).
+// check (basic until later phases add installs).
 func cmdInfo(_ context.Context, a *app, args []string) int {
 	if len(args) == 0 {
 		return a.systemInfo()
@@ -321,7 +320,7 @@ func (a *app) pairs(rows [][]string) int {
 	return output(a.stdout, a.stderr, b.String())
 }
 
-// cleanCells returns rows with every cell made safe for one line (15.6).
+// cleanCells returns rows with every cell made safe for one line.
 func cleanCells(rows [][]string) [][]string {
 	out := make([][]string, len(rows))
 	for i, r := range rows {
