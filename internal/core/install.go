@@ -102,7 +102,11 @@ func (in *Installer) Prepare(ctx context.Context, s *github.Session, p store.Pro
 	if KindOfFile(a.Name) == Archive {
 		err = in.unpack(ctx, p, &r)
 	} else {
-		r.Graphical, err = in.checkProgram(file)
+		var appImage bool
+		appImage, err = in.checkProgram(file)
+		if appImage && err == nil {
+			err = in.lookAppImage(ctx, &r)
+		}
 	}
 	if ctx.Err() != nil {
 		return Ready{}, context.Cause(ctx)
@@ -126,6 +130,16 @@ func (in *Installer) checkProgram(path string) (appImage bool, err error) {
 		err = errors.New("it isn't a program")
 	}
 	return kind == install.AppImage, err
+}
+
+// lookAppImage finds what r's menu entry needs in its AppImage.
+func (in *Installer) lookAppImage(ctx context.Context, r *Ready) error {
+	dir, err := os.MkdirTemp(in.tmp, "menu-")
+	if err != nil {
+		return err
+	}
+	r.menu, r.Graphical, err = install.AppImageMenu(ctx, r.file, dir)
+	return err
 }
 
 // unpack unpacks r's archive and finds the program in it.

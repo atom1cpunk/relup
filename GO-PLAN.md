@@ -80,7 +80,7 @@ These rules prevent accidents. They aren't more security layers.
 
 **Archives** (`.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.zip`). If the program stands alone, only it is installed. If it needs its folder (Zen), the folder goes to `~/.local/share/relup/apps/<name>-<version>/` with a link in `~/.local/bin`. An update unpacks the new folder, switches the link, then removes the old one, or leaves it for a later run while the program is still running.
 
-**Menu entries** for graphical programs, offered once. relup writes its own entry from the name, icon and file types; it never copies the program's `.desktop` file as it is. An AppImage gets a plain entry with no icon.
+**Menu entries** for graphical programs, offered once. relup writes its own entry from the name, icon and file types; it never copies the program's `.desktop` file as it is. An AppImage is asked to unpack its own entry and icon; one that can't gets a plain entry with no icon.
 
 When an old program folder is removed, only the files relup put there are deleted. If the program or the user added or changed anything in it, that stays, and relup says where.
 
@@ -120,7 +120,7 @@ Current releases only: Fedora, Debian stable, Ubuntu (LTS and newest), Linux Min
 
 ## 4. Later, not in 0.5.0
 
-Crash recovery records; a history and debug logs; checks for missing libraries, FUSE and the Ubuntu sandbox; icons from AppImages; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures. A second source besides GitHub: not planned.
+Crash recovery records; a history and debug logs; checks for missing libraries, FUSE and the Ubuntu sandbox; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures. A second source besides GitHub: not planned.
 
 What leaving them out costs: after a crash or power cut in the middle of an install, relup may not have recorded a file it had just put in place; it then treats it as already installed (§3.3). An AppImage that needs a missing library installs but doesn't start.
 
