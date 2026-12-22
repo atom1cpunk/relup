@@ -131,6 +131,7 @@ func (in *Installer) unpack(ctx context.Context, p store.Program, r *Ready) erro
 	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // G302: it becomes the program's folder, like any other's
 		return err
 	}
+	in.ui.Say(fmt.Sprintf("Unpacking %s…", p.Name)) // a large .tar.xz takes many seconds
 	if err := install.Unpack(ctx, r.file, dir); err != nil {
 		return err
 	}

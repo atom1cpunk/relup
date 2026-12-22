@@ -171,4 +171,5 @@ The first attempt spent phase 3 on signatures and keys. About 170 review finding
 ## 8. Open
 
 - The TUI's design, at the start of phase 7.
+- 4a: what a single file's command is called when the repository's name isn't the program's (Zen's is `desktop`, ripgrep's program is `rg`). Menu entries are still to be built.
 - Zen's rolling build is now tagged `twilight-1`, which looks like a version, so `add` offers it as a second program (seen 2026-12-22).

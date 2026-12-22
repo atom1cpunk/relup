@@ -273,14 +273,15 @@ func TestInstallFolderChanged(t *testing.T) {
 	if err := os.WriteFile(mine, []byte("m"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	w.ui.said = nil
 	if _, err := w.install(t.Context(), "2.0"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(mine); err != nil {
 		t.Error(err)
 	}
-	if len(w.ui.said) != 1 || !strings.Contains(w.ui.said[0], "app-1.0") || len(w.state().Old) != 0 {
-		t.Errorf("said %q, old folders %v; want the folder named once, and forgotten", w.ui.said, w.state().Old)
+	if len(w.ui.said) != 2 || !strings.Contains(w.ui.said[1], "app-1.0") || len(w.state().Old) != 0 {
+		t.Errorf("said %q, old folders %v; want the folder named after unpacking, and forgotten", w.ui.said, w.state().Old)
 	}
 }
 
