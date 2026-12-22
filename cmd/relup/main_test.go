@@ -167,9 +167,9 @@ func TestRun(t *testing.T) {
 		},
 		{
 			name:       "a command not built yet",
-			args:       []string{"update", "--yes", "localsend", "zen"},
+			args:       []string{"self-update", "--yes"},
 			wantCode:   1,
-			wantStderr: "relup: update isn't built yet\n",
+			wantStderr: "relup: self-update isn't built yet\n",
 		},
 	}
 	for _, tt := range tests {

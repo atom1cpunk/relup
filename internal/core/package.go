@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 
 	"github.com/atom1cpunk/relup/internal/store"
 	"github.com/atom1cpunk/relup/internal/system"
@@ -13,10 +15,17 @@ import (
 // InstalledNow returns what relup recorded about the program called name,
 // with a package's version as the package database has it now: the system's
 // own updates, or the user, may have changed it. A package that is gone is
-// the empty ProgramState, as for a program relup never installed.
+// the empty ProgramState, as for a program relup never installed; so is a
+// program whose command is gone from ~/.local/bin.
 func InstalledNow(ctx context.Context, sys *system.System, s store.State, name string) (store.ProgramState, error) {
 	st, ok := s.Program(name)
-	if !ok || st.Package == "" {
+	if !ok {
+		return st, nil
+	}
+	if st.Package == "" {
+		if _, err := os.Stat(st.Command); errors.Is(err, fs.ErrNotExist) {
+			return store.ProgramState{}, nil
+		}
 		return st, nil
 	}
 	p, err := installedPackage(ctx, sys, st.Package)
@@ -96,26 +105,58 @@ func (in *Installer) RecordPackage(p store.Program, r Ready, have system.Package
 	})
 }
 
-// PlacePackage gives a prepared package to the package tool, and records
-// what the package database has afterwards. installed is false when that
-// isn't r's package: the user said no, or the tool failed.
-func (in *Installer) PlacePackage(ctx context.Context, p store.Program, r Ready) (installed bool, err error) {
+// A PackageToPlace is a prepared package and its program.
+type PackageToPlace struct {
+	Program store.Program
+	Ready   Ready
+}
+
+// A PlacedPackage is what came of giving a package to the package tool.
+type PlacedPackage struct {
+	// Installed is false when the package database doesn't have the package
+	// afterwards: the user said no, or the tool failed.
+	Installed bool
+	Err       error
+}
+
+// PlacePackages gives prepared packages to the package tool together, for
+// one question, and records what the package database has afterwards. The
+// results are in the order of items.
+func (in *Installer) PlacePackages(ctx context.Context, items []PackageToPlace) []PlacedPackage {
+	placed := make([]PlacedPackage, len(items))
+	var files []string
+	for _, it := range items {
+		files = append(files, it.Ready.file)
+	}
 	// No notice after a stop: the package tool has the terminal, and stops
 	// in its own way.
-	err = ChangeStep(ctx, nil, func(ctx context.Context) error {
-		toolErr := in.sys.InstallPackages(in.Terminal, r.file)
-		have, err := installedPackage(ctx, in.sys, r.Package.Name)
-		if err != nil {
-			return err
+	err := ChangeStep(ctx, nil, func(ctx context.Context) error {
+		toolErr := in.sys.InstallPackages(in.Terminal, files...)
+		for i, it := range items {
+			placed[i] = in.recordPlaced(ctx, it, toolErr)
 		}
-		if have.State != system.Installed || have.Version != r.Package.Version {
-			if toolErr == nil {
-				toolErr = errors.New("the package database doesn't have it")
-			}
-			return fmt.Errorf("%s wasn't installed: %w", p.Name, toolErr)
-		}
-		installed = true
-		return in.RecordPackage(p, r, have)
+		return nil
 	})
-	return installed, err
+	if err != nil { // stopped before it began
+		for i := range placed {
+			placed[i].Err = err
+		}
+	}
+	return placed
+}
+
+// recordPlaced records it, if the package database has it. toolErr is the
+// package tool's error.
+func (in *Installer) recordPlaced(ctx context.Context, it PackageToPlace, toolErr error) PlacedPackage {
+	have, err := installedPackage(ctx, in.sys, it.Ready.Package.Name)
+	if err != nil {
+		return PlacedPackage{Err: err}
+	}
+	if have.State != system.Installed || have.Version != it.Ready.Package.Version {
+		if toolErr == nil {
+			toolErr = errors.New("the package database doesn't have it")
+		}
+		return PlacedPackage{Err: fmt.Errorf("%s wasn't installed: %w", it.Program.Name, toolErr)}
+	}
+	return PlacedPackage{Installed: true, Err: in.RecordPackage(it.Program, it.Ready, have)}
 }

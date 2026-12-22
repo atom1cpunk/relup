@@ -58,20 +58,26 @@ func (a *app) addPackage(ctx context.Context, l *store.Lock, s *github.Session, 
 // person: the tool asks its own question, and for the password.
 func (a *app) placePackage(ctx context.Context, in *core.Installer, p store.Program, n newProgram, ready core.Ready) int {
 	if !a.person {
-		message(a.stderr, fmt.Sprintf("%s: installing the package %s needs a person; run it in a terminal\n", name, ready.Package.Name))
-		return exitSkipped
+		return a.packageNeedsPerson(p)
 	}
-	installed, err := in.PlacePackage(ctx, p, ready)
-	if err != nil {
-		if ctx.Err() != nil && !installed {
-			return exitFailure
+	placed := in.PlacePackages(ctx, []core.PackageToPlace{{Program: p, Ready: ready}})[0]
+	return a.sayPlaced(ctx, p, n, ready, placed)
+}
+
+// packageNeedsPerson says that a package isn't installed with nobody there.
+func (a *app) packageNeedsPerson(p store.Program) int {
+	message(a.stderr, fmt.Sprintf("%s: installing the package of %s needs a person; run it in a terminal\n", name, p.Name))
+	return exitSkipped
+}
+
+// sayPlaced says what came of giving a package to the package tool.
+func (a *app) sayPlaced(ctx context.Context, p store.Program, n newProgram, ready core.Ready, placed core.PlacedPackage) int {
+	if placed.Err != nil {
+		if ctx.Err() != nil && !placed.Installed {
+			return exitFailure // stopped: main's exit code says how
 		}
-		return a.fail("%v", err)
+		return a.fail("%v", placed.Err)
 	}
-	digest := ""
-	if n.asset.Digest == "" {
-		digest = " (no digest)"
-	}
-	a.say("Installed %s %s as the package %s%s.\n", p.Name, n.best.Version, ready.Package.Name, digest)
+	a.sayInstalled(p, n, "as the package "+ready.Package.Name)
 	return exitOK
 }

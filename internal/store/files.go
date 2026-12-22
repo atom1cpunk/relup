@@ -50,6 +50,8 @@ type Program struct {
 	// Menu is whether the user wants a menu entry: "yes", "no", or "" when
 	// they haven't been asked.
 	Menu string `json:"menu"`
+	// ReportOnly: new versions are only reported, never installed.
+	ReportOnly bool `json:"report_only"`
 }
 
 // State is state.json: what relup did.

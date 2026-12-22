@@ -1,0 +1,525 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/atom1cpunk/relup/internal/core"
+	"github.com/atom1cpunk/relup/internal/github"
+	"github.com/atom1cpunk/relup/internal/safetext"
+	"github.com/atom1cpunk/relup/internal/store"
+)
+
+// An outcome is what came of one program in an update; its text is what
+// scripts read.
+type outcome string
+
+const (
+	outPending   outcome = ""          // still to be installed
+	outUpdated   outcome = "updated"   // a newer version was installed
+	outInstalled outcome = "installed" // it wasn't installed, and is now
+	outCurrent   outcome = "current"   // nothing newer
+	outNone      outcome = "none"      // not installed, only reported, or no file for this system
+	outUnclear   outcome = "unclear"   // its versions can't be compared
+	outSkipped   outcome = "skipped"   // it needs a person, or the person said no
+	outFailed    outcome = "failed"
+)
+
+// An updating program is one program of an update run.
+type updating struct {
+	p     store.Program
+	n     newProgram
+	have  store.ProgramState // what's installed; empty for nothing
+	ready core.Ready
+	out   outcome
+}
+
+func (u *updating) installed() bool { return u.have.Name != "" }
+
+// An updateRun is what the steps of one update share.
+type updateRun struct {
+	*app
+	lock  *store.Lock
+	in    *core.Installer
+	s     *github.Session
+	t     core.Target
+	named bool // the user named the programs
+	exit  int
+}
+
+// cmdUpdate updates the named programs, or all that are installed. It checks
+// and downloads everything first, then installs single files, then packages,
+// which the package tool gets together. A named program that isn't installed
+// is offered. One failure doesn't stop the others. Piped, each line has these
+// fields, tab-separated, in this order: name, the version before, the newest
+// version, what came of it (an outcome); "-" for none.
+func cmdUpdate(ctx context.Context, a *app, args []string) (code int) {
+	l, err := a.lock(ctx)
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	defer func() { _ = l.Release() }()
+	cfg, err := a.changingConfig(ctx, l)
+	if code, done := a.answered(err); done {
+		return code
+	}
+	st, err := a.changingState(ctx, l)
+	if code, done := a.answered(err); done {
+		return code
+	}
+	programs, err := selectPrograms(cfg, args)
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	if len(programs) == 0 {
+		a.say("No programs yet: add one with '%s add <link | owner/repo>'.\n", name)
+		return exitOK
+	}
+	t, sys, err := a.target()
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	in, err := a.installer(l, sys)
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	defer func() {
+		if err := in.Close(); err != nil {
+			code = a.fail("%v", err)
+		}
+	}()
+	if err := in.RemoveOld(ctx); err != nil && ctx.Err() == nil {
+		return a.fail("%v", err)
+	}
+	s, hasToken := a.session(true, 0)
+	defer func() {
+		if ctx.Err() == nil { // stopped: nothing more is said
+			a.tokenNotes(s, hasToken)
+		}
+	}()
+
+	r := &updateRun{app: a, lock: l, in: in, s: s, t: t, named: len(args) > 0}
+	var us []*updating
+	for _, p := range programs {
+		u := &updating{p: p}
+		us = append(us, u)
+		if u.have, err = core.InstalledNow(ctx, sys, st, p.Name); err != nil {
+			r.failed(u, err)
+			continue
+		}
+		if err := r.check(ctx, u); err != nil {
+			return a.fail("updating needs GitHub: %v", err)
+		}
+		if ctx.Err() != nil {
+			return exitFailure // stopped: main's exit code says how
+		}
+	}
+	for _, step := range []func(context.Context, []*updating){r.prepareAll, r.placeFiles, r.placePackages} {
+		step(ctx, us)
+		if ctx.Err() != nil {
+			return exitFailure
+		}
+	}
+	return combineExit(r.exit, a.updateSummary(us))
+}
+
+// selectPrograms returns the programs args name, each once, or all.
+func selectPrograms(cfg store.Config, args []string) ([]store.Program, error) {
+	if len(args) == 0 {
+		return cfg.Programs, nil
+	}
+	var programs []store.Program
+	seen := map[int]bool{}
+	for _, arg := range args {
+		i, err := core.FindProgram(cfg, arg)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[i] {
+			seen[i] = true
+			programs = append(programs, cfg.Programs[i])
+		}
+	}
+	return programs, nil
+}
+
+// end ends a program's update with an outcome and its exit code.
+func (r *updateRun) end(u *updating, out outcome, code int) {
+	u.out = out
+	r.exit = combineExit(r.exit, code)
+}
+
+func (r *updateRun) failed(u *updating, err error) {
+	r.end(u, outFailed, r.fail("%s: %v", u.p.Name, err))
+}
+
+// asked ends a program's update when a question about it had no answer, and
+// reports whether it did.
+func (r *updateRun) asked(u *updating, err error) (ended bool) {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, errNoPerson):
+		message(r.stderr, fmt.Sprintf("%s: %s needs a person to answer; run it in a terminal\n", name, u.p.Name))
+		r.end(u, outSkipped, exitSkipped)
+	case errors.Is(err, errCancelled):
+		r.end(u, outSkipped, exitOK)
+	default:
+		r.failed(u, err)
+	}
+	return true
+}
+
+// check finds out whether there's a version to install, and asks what must
+// be known before it's downloaded. It returns an error only when GitHub
+// can't be asked at all, now or for the programs after this one.
+func (r *updateRun) check(ctx context.Context, u *updating) error {
+	if u.p.ReportOnly {
+		if r.named {
+			r.say("%s: new versions are only reported.\n", u.p.Name)
+		}
+		r.end(u, outNone, exitOK)
+		return nil
+	}
+	if !u.installed() && !r.named {
+		r.end(u, outNone, exitOK)
+		return nil
+	}
+	c, err := core.CheckProgram(ctx, r.s, u.p, r.t, u.have)
+	if err == nil {
+		err = c.Search.From.Problem // never installed from a saved answer
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err != nil {
+		var limit *github.RateLimitError
+		var down *github.UnavailableError
+		if errors.As(err, &limit) || errors.As(err, &down) && down.Offline {
+			return err
+		}
+		r.failed(u, err)
+		return nil
+	}
+	u.n = newProgram{
+		repo: github.Repo{ID: u.p.RepoID, Owner: u.p.Owner, Name: u.p.Repo},
+		best: c.Search.Choice.Best, recent: c.Search.FirstPage, from: u.have.Version,
+	}
+	r.decide(ctx, u, c)
+	return nil
+}
+
+// decide leaves u pending when a version is to be installed.
+func (r *updateRun) decide(ctx context.Context, u *updating, c core.Check) {
+	switch {
+	case !c.Search.Choice.Found():
+		r.say("%s: no release with a file for this system.\n", u.p.Name)
+		r.end(u, outNone, exitOK)
+	case !u.installed():
+		yes, err := r.confirm(ctx, fmt.Sprintf("%s isn't installed. Install %s now?", u.p.Name, u.n.best.Version))
+		if !r.asked(u, err) && !yes {
+			r.end(u, outNone, exitOK)
+		}
+	case c.CantCompare && u.have.Package == "": // a package's file tells
+		r.say("%s: %s and %s can't be compared.\n", u.p.Name, u.have.Version, u.n.best.Version)
+		r.end(u, outUnclear, exitOK)
+	case !c.Update && !c.CantCompare:
+		r.end(u, outCurrent, exitOK)
+	}
+	if u.out == outPending && c.MovedTo != "" {
+		r.moved(ctx, u, c.MovedTo)
+	}
+	c.MovedTo = ""
+	for _, note := range checkNotes(r.app, c) {
+		r.say("%s\n", note)
+	}
+	if u.out != outPending {
+		return
+	}
+	asset, err := r.pickFile(ctx, u.p.Name, u.n.best)
+	if r.asked(u, err) {
+		return
+	}
+	u.n.asset = asset
+	if u.n.best.File.File == "" { // the user chose: remembered
+		pattern := core.FilePattern(asset.Name, u.n.best.Version, r.t)
+		if err := r.changeProgram(r.lock, u.p.Name, func(p *store.Program) { p.FilePattern = pattern }); err != nil {
+			r.failed(u, err)
+			return
+		}
+	}
+	if u.isPackage() && !r.person {
+		r.end(u, outSkipped, r.packageNeedsPerson(u.p))
+	}
+}
+
+func (u *updating) isPackage() bool { return core.KindOfFile(u.n.asset.Name) == core.Package }
+
+// moved handles a repository that is now called to, "owner/name". A new
+// owner may mean it's no longer the program the user chose: they're asked
+// once whether to keep following it.
+func (r *updateRun) moved(ctx context.Context, u *updating, to string) {
+	owner, repo, _ := strings.Cut(to, "/")
+	if !strings.EqualFold(owner, u.p.Owner) {
+		question := fmt.Sprintf("%s has a new owner: %s/%s is now %s. Keep following it?", u.p.Name, u.p.Owner, u.p.Repo, safetext.Line(to))
+		i, err := r.choose(ctx, question, []string{"Keep following it", "Stop tracking it (the program stays)"})
+		if r.asked(u, err) {
+			return
+		}
+		if i == 1 {
+			if _, err := r.untrack(r.lock, u.p); err != nil {
+				r.failed(u, err)
+				return
+			}
+			r.say("Stopped tracking %s.\n", u.p.Name)
+			r.end(u, outSkipped, exitOK)
+			return
+		}
+	}
+	err := r.changeProgram(r.lock, u.p.Name, func(p *store.Program) { p.Owner, p.Repo = owner, repo })
+	if err != nil {
+		r.failed(u, err)
+		return
+	}
+	u.p.Owner, u.p.Repo = owner, repo
+	u.n.repo.Owner, u.n.repo.Name = owner, repo
+}
+
+// prepareAll downloads and checks what's to be installed.
+func (r *updateRun) prepareAll(ctx context.Context, us []*updating) {
+	for _, u := range us {
+		if u.out != outPending {
+			continue
+		}
+		archive := core.KindOfFile(u.n.asset.Name) == core.Archive
+		// An archive's program may get its own name first.
+		if !u.installed() && !u.isPackage() && !archive && !r.mayPlace(ctx, u) {
+			continue
+		}
+		var code int
+		u.ready, code = r.prepare(ctx, r.in, r.s, u.p, u.n.best, u.n.asset)
+		if ctx.Err() != nil {
+			return
+		}
+		switch {
+		case code == exitSkipped || code == exitOK && u.ready.Program == "":
+			r.end(u, outSkipped, code)
+			continue
+		case code != exitOK:
+			r.end(u, outFailed, code)
+			continue
+		}
+		if u.isPackage() {
+			r.comparePackage(ctx, u)
+			continue
+		}
+		if u.ready.Chosen != "" {
+			u.p.Inside = u.ready.Chosen
+			if err := r.changeProgram(r.lock, u.p.Name, func(p *store.Program) { p.Inside = u.p.Inside }); err != nil {
+				r.failed(u, err)
+				continue
+			}
+		}
+		if archive && !u.installed() {
+			if err := r.ownName(u); err != nil {
+				r.failed(u, err)
+				continue
+			}
+			r.mayPlace(ctx, u)
+		}
+	}
+}
+
+// comparePackage compares a downloaded package with the installed one: the
+// package's own version decides, not the release's.
+func (r *updateRun) comparePackage(ctx context.Context, u *updating) {
+	check, have, err := r.in.CheckPackage(ctx, u.ready)
+	if ctx.Err() != nil {
+		return
+	}
+	if err == nil && (check == core.PackageSame || check == core.PackageNewer) {
+		err = r.in.RecordPackage(u.p, u.ready, have)
+		r.end(u, outCurrent, exitOK)
+	}
+	if err != nil {
+		r.failed(u, err)
+	}
+}
+
+// ownName gives a program that was added without being installed the name it
+// has in its archive ("rg", not "ripgrep"), as add does when it installs it.
+// It keeps the name it has when that isn't the one add gave it, or when its
+// own can't be used.
+func (r *updateRun) ownName(u *updating) error {
+	was, own := u.p.Name, core.NameInArchive(u.ready.Program)
+	if own == was || was != core.NameInFile(u.n.asset.Name, u.p.Repo) || r.hiddenBy(own) != "" {
+		return nil
+	}
+	err := r.lock.UpdateConfig(r.dirs, func(c *store.Config) error {
+		if core.CheckName(*c, own, name) != nil {
+			return errNothingToSave
+		}
+		for i := range c.Programs {
+			if c.Programs[i].Name == was {
+				c.Programs[i].Name = own
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, errNothingToSave) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	u.p.Name = own
+	r.say("%s is now called %s, as its command.\n", was, own)
+	return nil
+}
+
+// mayPlace reports whether a program that isn't installed may get its
+// command's name. If not, u has ended.
+func (r *updateRun) mayPlace(ctx context.Context, u *updating) bool {
+	if hidden := r.hiddenBy(u.p.Name); hidden != "" {
+		r.failed(u, fmt.Errorf("it would hide %s", hidden))
+		return false
+	}
+	there, err := r.in.FindExisting(ctx, u.p, u.n.recent)
+	if ctx.Err() != nil {
+		return false
+	}
+	if err != nil {
+		r.failed(u, err)
+		return false
+	}
+	if !there.Found {
+		return true
+	}
+	if there.From.Version == "" {
+		replace, code := r.mayReplace(ctx, filepath.Join(r.dirs.Bin, u.p.Name))
+		if !replace {
+			r.end(u, outSkipped, code)
+		}
+		return replace
+	}
+	if err := r.in.Adopt(u.p, there.From); err != nil {
+		r.failed(u, err)
+		return false
+	}
+	u.n.from = there.From.Version
+	if !there.From.OlderThan(u.n.best) {
+		r.end(u, outCurrent, exitOK)
+		return false
+	}
+	return true
+}
+
+// placeFiles puts the single files and archives in place.
+func (r *updateRun) placeFiles(ctx context.Context, us []*updating) {
+	note := false
+	for _, u := range us {
+		if u.out != outPending || u.isPackage() {
+			continue
+		}
+		installed, code := r.place(ctx, r.lock, r.in, u.p, u.n, u.ready)
+		switch {
+		case code == exitOK && installed:
+			r.end(u, u.done(), exitOK)
+			note = note || u.n.from == ""
+		case code == exitOK:
+			r.end(u, outSkipped, exitOK)
+		default:
+			r.end(u, outFailed, code)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+	}
+	if note {
+		r.pathNote()
+	}
+}
+
+// done is the outcome of a program that was put in place.
+func (u *updating) done() outcome {
+	if u.n.from == "" {
+		return outInstalled
+	}
+	return outUpdated
+}
+
+// placePackages gives the packages to the package tool together, and if that
+// fails, one by one when the user wants it.
+func (r *updateRun) placePackages(ctx context.Context, us []*updating) {
+	var waiting []*updating
+	var items []core.PackageToPlace
+	for _, u := range us {
+		if u.out == outPending {
+			waiting = append(waiting, u)
+			items = append(items, core.PackageToPlace{Program: u.p, Ready: u.ready})
+		}
+	}
+	if len(items) == 0 {
+		return
+	}
+	placed := r.in.PlacePackages(ctx, items)
+	missing := 0
+	for _, p := range placed {
+		if !p.Installed {
+			missing++
+		}
+	}
+	if len(items) > 1 && missing > 0 && ctx.Err() == nil {
+		// An error is a stop or Ctrl-D: nothing more is tried.
+		if yes, err := r.confirmAlways(ctx, "The packages weren't all installed. Try them one by one?"); err == nil && yes {
+			for i := range items {
+				if !placed[i].Installed && ctx.Err() == nil {
+					placed[i] = r.in.PlacePackages(ctx, items[i:i+1])[0]
+				}
+			}
+		}
+	}
+	for i, u := range waiting {
+		out, code := u.done(), r.sayPlaced(ctx, u.p, u.n, u.ready, placed[i])
+		if code != exitOK {
+			out = outFailed
+		}
+		r.end(u, out, code)
+	}
+}
+
+// updateSummary shows what came of every program: a line of counts in a
+// terminal, a line each for scripts.
+func (a *app) updateSummary(us []*updating) int {
+	if !a.terminal {
+		var rows [][]string
+		for _, u := range us {
+			before := u.n.from
+			if before == "" {
+				before = u.have.Version
+			}
+			rows = append(rows, []string{u.p.Name, orNone(before), orNone(u.n.best.Version), string(u.out)})
+		}
+		return a.table(nil, rows)
+	}
+	count := map[outcome]int{}
+	for _, u := range us {
+		count[u.out]++
+	}
+	var parts []string
+	for _, o := range []struct {
+		out  outcome
+		text string
+	}{
+		{outUpdated, "updated"}, {outInstalled, "installed"}, {outCurrent, "up to date"}, {outSkipped, "skipped"},
+		{outFailed, "failed"}, {outUnclear, "unclear"}, {outNone, "not installed or only reported"},
+	} {
+		if n := count[o.out]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, o.text))
+		}
+	}
+	return output(a.stdout, a.stderr, strings.Join(parts, ", ")+".\n")
+}

@@ -14,7 +14,7 @@ import (
 
 // Fake package tools. A package file is one line, "name<tab>version<tab>arch";
 // the database is a file of such lines. dnf5 does what the file "dnf" says:
-// install, or refuse, as when the user answers no.
+// install, refuse, as when the user answers no, or install only "one by one".
 const (
 	fakeRPM = `db="$HOME/rpmdb"
 case "$1" in
@@ -27,8 +27,12 @@ esac`
 	fakeDNF = `db="$HOME/rpmdb"
 echo "dnf5 $1"
 [ "$(cat "$HOME/dnf")" = refuse ] && exit 1
-name=$(cut -f1 "$2")
-grep -v "^$name	" "$db" > "$db.new"; cat "$2" >> "$db.new"; mv "$db.new" "$db"`
+[ "$(cat "$HOME/dnf")" = "one by one" ] && [ $# -gt 2 ] && exit 1
+shift
+for file; do
+	name=$(cut -f1 "$file")
+	grep -v "^$name	" "$db" > "$db.new"; cat "$file" >> "$db.new"; mv "$db.new" "$db"
+done`
 )
 
 func packageWorld(t *testing.T, installed, dnf string) *world {

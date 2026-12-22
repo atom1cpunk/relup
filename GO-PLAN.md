@@ -88,7 +88,7 @@ When an old program folder is removed, only the files relup put there are delete
 
 ### 3.6 Updating and removing
 
-- `update` takes named programs or all. It downloads and checks everything first, then installs single files, then packages. One failure doesn't stop the others.
+- `update` takes named programs or all. It downloads and checks everything first, then installs single files, then packages. One failure doesn't stop the others. Without names, programs that aren't installed are left out; a named one is offered.
 - `remove` asks one question with two choices: uninstall, or stop tracking and leave everything as it is. Uninstalling deletes the program and the menu entry and icon relup added, or removes the package with `dnf remove`, `apt-get remove` or `pacman -R`. Nothing else is deleted or looked for.
 - `self-update` replaces relup with its newest release. relup says when there is one and never updates itself unasked. Development builds don't update.
 
@@ -151,7 +151,7 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 | 1. Foundation | done 2026-12-15 |
 | 2. Reading: `add`, `list`, `check`, `info`, `token` | done 2026-12-15 |
 | 3. Simplify (built 2026-12-22) | the signature and key code deleted, `--debug` and `log` dropped, code comments pointing at this plan; the digest check in place, with tests |
-| 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update, remove, pin, skip, change; 4d self-update | **`v0.5.0-alpha.1`**, used daily |
+| 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update (built 2026-12-22), remove, pin, skip, change; 4d self-update | **`v0.5.0-alpha.1`**, used daily |
 | 5. Search by name | the next alpha |
 | 6. Debian, Ubuntu, Mint, Arch | the next alpha, checked on each |
 | 7. TUI: design agreed with the user first | **`v0.5.0-beta.1`** |
@@ -172,5 +172,4 @@ The first attempt spent phase 3 on signatures and keys. About 170 review finding
 ## 8. Open
 
 - The TUI's design, at the start of phase 7.
-- For 4c: "only report new versions" isn't saved yet, so `update` couldn't tell; old folders of a program that was running are removed only when that program is installed again.
 - Zen's rolling build is now tagged `twilight-1`, which looks like a version, so `add` offers it as a second program (seen 2026-12-22).

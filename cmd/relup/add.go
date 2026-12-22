@@ -145,21 +145,12 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	case !ch.Found():
 		return a.fail("no release of %s has a file for this system", full)
 	default:
-		file := ch.Best.File.File
-		if file == "" {
-			i, err := a.choose(ctx, fmt.Sprintf("%s %s has several files for this system. Which one?", full, ch.Best.Version), ch.Best.File.Ask)
-			if code, done := a.answered(err); done {
-				return code
-			}
-			file = ch.Best.File.Ask[i]
+		asset, err = a.pickFile(ctx, full, ch.Best)
+		if code, done := a.answered(err); done {
+			return code
 		}
-		for _, as := range ch.Best.Release.Assets {
-			if as.Name == file {
-				asset = as
-			}
-		}
-		p.FilePattern = core.FilePattern(file, ch.Best.Version, t)
-		summary = fmt.Sprintf("%s, %s", ch.Best.Version, safetext.Line(file))
+		p.FilePattern = core.FilePattern(asset.Name, ch.Best.Version, t)
+		summary = fmt.Sprintf("%s, %s", ch.Best.Version, safetext.Line(asset.Name))
 	}
 
 	n := newProgram{repo: repo, several: len(choosable) > 1 || tracked != "", summary: summary, best: ch.Best, asset: asset, recent: search.FirstPage}
@@ -176,7 +167,8 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	return a.addFile(ctx, l, s, cfg, sys, p, n)
 }
 
-// A newProgram is what add found out about the program it adds.
+// A newProgram is what add found out about the program it adds, or update
+// about the version it installs.
 type newProgram struct {
 	repo    github.Repo
 	several bool   // the repository publishes other programs too
@@ -184,6 +176,26 @@ type newProgram struct {
 	best    core.Candidate
 	asset   github.Asset // the file to install; empty for none yet
 	recent  []github.Release
+	from    string // the installed version it replaces; "" when it's new
+}
+
+// pickFile returns the file of the release c to install, asking when several
+// suit this system. of names what the release is of.
+func (a *app) pickFile(ctx context.Context, of string, c core.Candidate) (github.Asset, error) {
+	file := c.File.File
+	if file == "" {
+		i, err := a.choose(ctx, fmt.Sprintf("%s %s has several files for this system. Which one?", of, c.Version), c.File.Ask)
+		if err != nil {
+			return github.Asset{}, err
+		}
+		file = c.File.Ask[i]
+	}
+	for _, as := range c.Release.Assets {
+		if as.Name == file {
+			return as, nil
+		}
+	}
+	return github.Asset{}, fmt.Errorf("%s %s has no file %s", of, c.Version, file)
 }
 
 // track saves a new program.
@@ -304,26 +316,7 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 		a.say("Cancelled.\n")
 		return exitOK
 	}
-	// The record first: if saving it fails, the program is still tracked
-	// and removing it again finishes the job.
-	err = l.UpdateState(a.dirs, func(s *store.State) error {
-		before := len(s.Programs)
-		s.Programs = slices.DeleteFunc(s.Programs, func(ps store.ProgramState) bool { return ps.Name == p.Name })
-		if len(s.Programs) == before {
-			return errNothingToSave
-		}
-		return nil
-	})
-	if err != nil && !errors.Is(err, errNothingToSave) {
-		return a.fail("%v", err)
-	}
-	gone := false
-	err = l.UpdateConfig(a.dirs, func(c *store.Config) error {
-		before := len(c.Programs)
-		c.Programs = removeProgram(c.Programs, p)
-		gone = len(c.Programs) == before
-		return nil
-	})
+	gone, err := a.untrack(l, p)
 	if err != nil {
 		return a.fail("%v", err)
 	}
@@ -345,6 +338,43 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 		a.say("The program is still at %s.\n", in.Command)
 	}
 	return exitOK
+}
+
+// untrack forgets a program: its record and its choices. gone is true when
+// another run had removed it already.
+func (a *app) untrack(l *store.Lock, p store.Program) (gone bool, err error) {
+	// The record first: if saving it fails, the program is still tracked
+	// and removing it again finishes the job.
+	err = l.UpdateState(a.dirs, func(s *store.State) error {
+		before := len(s.Programs)
+		s.Programs = slices.DeleteFunc(s.Programs, func(ps store.ProgramState) bool { return ps.Name == p.Name })
+		if len(s.Programs) == before {
+			return errNothingToSave
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, errNothingToSave) {
+		return false, err
+	}
+	err = l.UpdateConfig(a.dirs, func(c *store.Config) error {
+		before := len(c.Programs)
+		c.Programs = removeProgram(c.Programs, p)
+		gone = len(c.Programs) == before
+		return nil
+	})
+	return gone, err
+}
+
+// changeProgram changes the saved choices of the program called program.
+func (a *app) changeProgram(l *store.Lock, program string, change func(*store.Program)) error {
+	return l.UpdateConfig(a.dirs, func(c *store.Config) error {
+		for i := range c.Programs {
+			if c.Programs[i].Name == program {
+				change(&c.Programs[i])
+			}
+		}
+		return nil
+	})
 }
 
 // errNothingToSave ends a change that found nothing to change: nothing is

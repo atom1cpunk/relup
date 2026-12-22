@@ -287,6 +287,23 @@ const (
 	MenuNo  = "no"
 )
 
+// RemoveOld removes the folders of earlier versions that couldn't be removed
+// when they were replaced, but for those still running.
+func (in *Installer) RemoveOld(ctx context.Context) error {
+	return ChangeStep(ctx, nil, func(context.Context) error {
+		s, status, err := store.LoadState(in.dirs)
+		if err != nil || status != store.Loaded {
+			return err
+		}
+		for _, st := range s.Programs {
+			if len(st.Old) > 0 {
+				in.removeOld(st)
+			}
+		}
+		return nil
+	})
+}
+
 // removeOld removes the folders of a program's earlier versions, but for
 // those still running, which a later run removes. The new version is in
 // place: what goes wrong here is said, and tried again by a later run.

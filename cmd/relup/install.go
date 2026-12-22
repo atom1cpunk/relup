@@ -135,6 +135,7 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 			return code
 		}
 	}
+	p.ReportOnly = reportOnly
 	if code := a.track(l, p, n); code != exitOK || reportOnly || (archive && !install) {
 		return code
 	}
@@ -173,7 +174,11 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 			return code
 		}
 	}
-	return a.place(ctx, l, in, p, n, ready)
+	installed, code := a.place(ctx, l, in, p, n, ready)
+	if installed {
+		a.pathNote()
+	}
+	return code
 }
 
 // wantInstall asks whether to install a program now. A code other than
@@ -219,45 +224,50 @@ func (a *app) prepare(ctx context.Context, in *core.Installer, s *github.Session
 }
 
 // place offers a graphical program's menu entry, once, and puts the program
-// in place.
-func (a *app) place(ctx context.Context, l *store.Lock, in *core.Installer, p store.Program, n newProgram, ready core.Ready) int {
+// in place. installed is false when the run ends before that, with code.
+func (a *app) place(ctx context.Context, l *store.Lock, in *core.Installer, p store.Program, n newProgram, ready core.Ready) (installed bool, code int) {
 	if ready.Graphical && p.Menu == "" && (a.person || a.flags.yes) {
 		yes, err := a.confirm(ctx, fmt.Sprintf("Add %s to the applications menu?", p.Name))
 		if code, done := a.answered(err); done {
-			return code
+			return false, code
 		}
 		p.Menu = core.MenuNo
 		if yes {
 			p.Menu = core.MenuYes
 		}
-		err = l.UpdateConfig(a.dirs, func(c *store.Config) error {
-			for i := range c.Programs {
-				if c.Programs[i].Name == p.Name {
-					c.Programs[i].Menu = p.Menu
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return a.fail("%v", err)
+		if err := a.changeProgram(l, p.Name, func(q *store.Program) { q.Menu = p.Menu }); err != nil {
+			return false, a.fail("%v", err)
 		}
 	}
 	command, err := in.Place(ctx, p, ready)
 	if err != nil {
 		if ctx.Err() != nil && command == "" {
-			return exitFailure
+			return false, exitFailure
 		}
-		return a.fail("%v", err)
+		return command != "", a.fail("%v", err)
 	}
+	a.sayInstalled(p, n, "as "+command)
+	return true, exitOK
+}
+
+// sayInstalled says what was installed, and where, or what it replaces.
+func (a *app) sayInstalled(p store.Program, n newProgram, where string) {
 	digest := ""
 	if n.asset.Digest == "" {
 		digest = " (no digest)"
 	}
-	a.say("Installed %s %s as %s%s.\n", p.Name, n.best.Version, command, digest)
+	if n.from != "" {
+		a.say("Updated %s from %s to %s%s.\n", p.Name, n.from, n.best.Version, digest)
+		return
+	}
+	a.say("Installed %s %s %s%s.\n", p.Name, n.best.Version, where, digest)
+}
+
+// pathNote says when the shell doesn't look in ~/.local/bin.
+func (a *app) pathNote() {
 	if !slices.ContainsFunc(filepath.SplitList(a.getenv("PATH")), func(dir string) bool { return filepath.Clean(dir) == a.dirs.Bin }) {
 		a.say("%s isn't in your PATH, so your shell won't find it by name.\n", a.dirs.Bin)
 	}
-	return exitOK
 }
 
 // sizeText shows a file's size.

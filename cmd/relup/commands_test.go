@@ -33,6 +33,7 @@ type world struct {
 	person bool
 	// inTerminal: stdin alone is a terminal (stderr isn't); person implies it.
 	inTerminal bool
+	terminal   bool          // stdout is a terminal
 	tty        *bytes.Buffer // that terminal's screen, when set
 	stdin      string
 	tools      *system.Tools // the package tools, when a test needs them
@@ -80,6 +81,7 @@ func (w *world) runCtx(ctx context.Context, stdin io.Reader, args ...string) (in
 		getenv:     func(k string) string { return w.vars[k] },
 		home:       w.home,
 		person:     w.person,
+		terminal:   w.terminal,
 		inTerminal: w.person || w.inTerminal,
 		tty:        w.ttyWriter(),
 		now:        func() time.Time { return testNow },
