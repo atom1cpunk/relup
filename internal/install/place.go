@@ -1,0 +1,227 @@
+package install
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Places are the folders programs go to.
+type Places struct {
+	Bin  string // ~/.local/bin: single files, and links to programs in folders
+	Apps string // relup's folder for programs that need theirs
+}
+
+// A File is a file relup put in a program's folder, as it was then: one
+// that differs now was changed by the program or the user.
+type File struct {
+	Path    string    `json:"path"` // in the folder, slash-separated
+	Size    int64     `json:"size"`
+	ModTime time.Time `json:"mod_time"`
+	Link    string    `json:"link,omitempty"` // a symbolic link's target
+}
+
+// PlaceFile installs the program at src as the command name, replacing what
+// has that name, and returns its path. Whatever happens, the command is
+// either the old file or the new one, whole; a running program goes on with
+// the old one.
+func (p Places) PlaceFile(src, name string) (command string, err error) {
+	if err := os.MkdirAll(p.Bin, dirMode); err != nil { //nolint:gosec // G301: ~/.local/bin is an ordinary folder of the user's
+		return "", fmt.Errorf("installing %s: %w", name, err)
+	}
+	command = filepath.Join(p.Bin, name)
+	in, err := os.Open(src) //nolint:gosec // G304: the checked download
+	if err != nil {
+		return "", fmt.Errorf("installing %s: %w", name, err)
+	}
+	defer func() { _ = in.Close() }()
+	tmp, err := os.CreateTemp(p.Bin, "."+name+".tmp-*")
+	if err != nil {
+		return "", fmt.Errorf("installing %s: %w", name, err)
+	}
+	defer func() {
+		if err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	_, err = io.Copy(tmp, in)
+	if err == nil {
+		err = tmp.Chmod(programMode)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if err == nil {
+		err = tmp.Close()
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), command)
+	}
+	if err != nil {
+		return "", fmt.Errorf("installing %s: %w", name, err)
+	}
+	return command, nil
+}
+
+// PlaceFolder installs the unpacked archive in the folder unpacked, which
+// must be on the same disk as p.Apps, as <name>-<version>, or with a number
+// after it when that's taken. program is its program's path in the folder.
+// Nothing runs it yet: LinkCommand does that. It returns the new folder and
+// the files in it.
+func (p Places) PlaceFolder(unpacked, program, name, version string) (folder string, files []File, err error) {
+	fail := func(err error) (string, []File, error) {
+		return "", nil, fmt.Errorf("installing %s: %w", name, err)
+	}
+	root, err := os.OpenRoot(unpacked)
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = root.Close() }()
+	// A zip file made on Windows doesn't say what can be run.
+	if err := root.Chmod(filepath.FromSlash(program), programMode); err != nil {
+		return fail(err)
+	}
+	files, err = list(root.FS())
+	if err != nil {
+		return fail(err)
+	}
+	if err := os.MkdirAll(p.Apps, dirMode); err != nil { //nolint:gosec // G301: programs, like those in ~/.local/bin
+		return fail(err)
+	}
+	folder = filepath.Join(p.Apps, name+"-"+version)
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(folder); errors.Is(err, fs.ErrNotExist) {
+			break
+		} else if err != nil {
+			return fail(err)
+		}
+		folder = filepath.Join(p.Apps, name+"-"+version+"-"+strconv.Itoa(n))
+	}
+	if err := os.Rename(unpacked, folder); err != nil {
+		return fail(err)
+	}
+	return folder, files, nil
+}
+
+// LinkCommand makes the command name a link to the program at target,
+// replacing what has that name in one step, and returns the command's path.
+func (p Places) LinkCommand(target, name string) (command string, err error) {
+	if err := os.MkdirAll(p.Bin, dirMode); err != nil { //nolint:gosec // G301: as in PlaceFile
+		return "", fmt.Errorf("installing %s: %w", name, err)
+	}
+	// A folder of its own gives the new link a free name to be renamed from.
+	tmp, err := os.MkdirTemp(p.Bin, "."+name+".tmp-*")
+	if err != nil {
+		return "", fmt.Errorf("installing %s: %w", name, err)
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	command = filepath.Join(p.Bin, name)
+	link := filepath.Join(tmp, name)
+	if err := os.Symlink(target, link); err != nil {
+		return "", fmt.Errorf("installing %s: %w", name, err)
+	}
+	if err := os.Rename(link, command); err != nil {
+		return "", fmt.Errorf("installing %s: %w", name, err)
+	}
+	return command, nil
+}
+
+// list returns the files and links in a folder.
+func list(folder fs.FS) ([]File, error) {
+	var files []File
+	err := fs.WalkDir(folder, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		f := File{Path: name, Size: info.Size(), ModTime: info.ModTime().UTC()}
+		if d.Type()&fs.ModeSymlink != 0 {
+			if f.Link, err = fs.ReadLink(folder, name); err != nil {
+				return err
+			}
+		}
+		files = append(files, f)
+		return nil
+	})
+	return files, err
+}
+
+// RemoveFolder removes a program's folder: the files relup put there, and
+// the folders that leaves empty. What was added or changed since stays, and
+// left is true. A folder that is gone already is no error.
+func (p Places) RemoveFolder(folder string, files []File) (left bool, err error) {
+	if filepath.Dir(folder) != filepath.Clean(p.Apps) {
+		return false, fmt.Errorf("removing %s: it isn't in %s", folder, p.Apps)
+	}
+	root, err := os.OpenRoot(folder)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("removing %s: %w", folder, err)
+	}
+	defer func() { _ = root.Close() }()
+	now, err := list(root.FS())
+	if err != nil {
+		return false, fmt.Errorf("removing %s: %w", folder, err)
+	}
+	ours := map[string]File{}
+	for _, f := range files {
+		ours[f.Path] = f
+	}
+	for _, f := range now {
+		was, ok := ours[f.Path]
+		if !ok || f.Size != was.Size || f.Link != was.Link || !f.ModTime.Equal(was.ModTime) {
+			left = true
+			continue
+		}
+		if err := root.Remove(filepath.FromSlash(f.Path)); err != nil {
+			return false, fmt.Errorf("removing %s: %w", folder, err)
+		}
+	}
+	var dirs []string
+	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, name)
+		}
+		return err
+	})
+	if err != nil {
+		return left, fmt.Errorf("removing %s: %w", folder, err)
+	}
+	// Those inside first; one that isn't empty has something left in it.
+	for _, d := range slices.Backward(dirs) {
+		if d != "." {
+			_ = root.Remove(filepath.FromSlash(d))
+		}
+	}
+	if left {
+		return true, nil
+	}
+	if err := os.Remove(folder); err != nil {
+		return false, fmt.Errorf("removing %s: %w", folder, err)
+	}
+	return false, nil
+}
+
+// Running reports whether one of the user's processes runs a program in the
+// folder. proc is /proc; processes of other users can't be read and don't
+// count.
+func Running(proc, folder string) bool {
+	exes, _ := filepath.Glob(filepath.Join(proc, "[0-9]*", "exe")) // the pattern is well formed
+	return slices.ContainsFunc(exes, func(exe string) bool {
+		target, err := os.Readlink(exe)
+		return err == nil && strings.HasPrefix(target, folder+string(filepath.Separator))
+	})
+}
