@@ -256,6 +256,10 @@ func (a *app) sayInstalled(p store.Program, n newProgram, where string) {
 	if n.asset.Digest == "" {
 		digest = " (no digest)"
 	}
+	if n.from != "" && (core.Candidate{Version: n.best.Version}).OlderThan(core.Candidate{Version: n.from}) {
+		a.say("Installed %s %s in place of %s%s.\n", p.Name, n.best.Version, n.from, digest)
+		return
+	}
 	if n.from != "" {
 		a.say("Updated %s from %s to %s%s.\n", p.Name, n.from, n.best.Version, digest)
 		return

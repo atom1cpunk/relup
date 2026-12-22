@@ -172,6 +172,8 @@ func handlers() map[string]func(context.Context, *app, []string) int {
 		"add":    cmdAdd,
 		"remove": cmdRemove,
 		"update": cmdUpdate,
+		"pin":    cmdPin,
+		"unpin":  cmdUnpin,
 		"token":  cmdToken,
 	}
 }

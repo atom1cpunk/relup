@@ -214,6 +214,23 @@ type ReleaseOptions struct {
 	Prefix      string
 	Prereleases bool     // follow pre-releases
 	Skipped     []string // versions skipped
+	// Version, when set, is the only version wanted: a pre-release or a
+	// skipped one too.
+	Version string
+}
+
+// wants reports whether o allows the release r, of version ver.
+func (o ReleaseOptions) wants(r github.Release, ver string) bool {
+	if o.Version != "" {
+		return SameVersion(ver, o.Version)
+	}
+	return (!r.Prerelease || o.Prereleases) && !skipped(ver, o.Skipped)
+}
+
+// SameVersion reports whether a and b are one version, however written.
+func SameVersion(a, b string) bool {
+	c, ok := version.Compare(a, b)
+	return a == b || ok && c == 0
 }
 
 // A Candidate is a release with its version and file.
@@ -256,7 +273,7 @@ func ChooseRelease(page []github.Release, o ReleaseOptions, match func(r github.
 	var cands []Candidate
 	for _, r := range page {
 		ver, ok := ReleaseVersion(r, o.Prefix)
-		if !ok || (r.Prerelease && !o.Prereleases) || skipped(ver, o.Skipped) {
+		if !ok || !o.wants(r, ver) {
 			continue
 		}
 		if file := match(r, ver); file.Found() {
@@ -296,12 +313,7 @@ func ChooseRelease(page []github.Release, o ReleaseOptions, match func(r github.
 
 // skipped reports whether ver is one of the skipped versions.
 func skipped(ver string, skip []string) bool {
-	for _, s := range skip {
-		if c, ok := version.Compare(ver, s); ok && c == 0 {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(skip, func(s string) bool { return SameVersion(ver, s) })
 }
 
 // MissesSinceMatch returns how many of the product's releases, newest

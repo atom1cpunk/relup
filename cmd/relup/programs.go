@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -132,7 +133,7 @@ func (a *app) when(t time.Time) string {
 // Exit 4 when an update is available, 1 when a program couldn't be checked
 // (offline, the rate limit, a repository gone). Piped, each line has these
 // fields, tab-separated, in this order: name, installed version, newest
-// version, status (update, current, unknown, none, unclear, failed); each
+// version, status (update, pinned, current, unknown, none, unclear, failed); each
 // program that couldn't be checked is named on stderr with why, and the age
 // of the saved answer shown.
 func cmdCheck(ctx context.Context, a *app, _ []string) int {
@@ -165,7 +166,7 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 		status, word := checkStatus(c, err, a.now())
 		if err != nil || c.Search.From.Problem != nil {
 			exit = combineExit(exit, exitFailure)
-		} else if c.Update {
+		} else if c.Update && p.Pinned == "" {
 			exit = combineExit(exit, exitUpdates)
 		}
 		newest := none
@@ -218,6 +219,8 @@ func checkStatus(c core.Check, err error, now time.Time) (string, string) {
 		status, word = fmt.Sprintf("no file for this system in the last %d releases", core.MaxPages*github.PerPage), "none"
 	case !ch.Found():
 		status, word = "no release with a file for this system", "none"
+	case c.Program.Pinned != "":
+		status, word = "pinned at "+c.Program.Pinned, "pinned"
 	case c.Update:
 		status, word = "update available", "update"
 	case c.CantCompare:
@@ -289,6 +292,7 @@ func cmdInfo(ctx context.Context, a *app, args []string) int {
 		{"File", file},
 		{"Single file", yesNo(p.SingleFile)},
 		{"Only report new versions", yesNo(p.ReportOnly)},
+		{"Pinned", cmp.Or(p.Pinned, "no")},
 	}
 	_, sys, err := a.target()
 	if err != nil {

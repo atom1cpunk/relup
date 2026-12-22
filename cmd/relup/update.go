@@ -22,6 +22,7 @@ const (
 	outUpdated   outcome = "updated"   // a newer version was installed
 	outInstalled outcome = "installed" // it wasn't installed, and is now
 	outCurrent   outcome = "current"   // nothing newer
+	outPinned    outcome = "pinned"    // held at a version
 	outNone      outcome = "none"      // not installed, only reported, or no file for this system
 	outUnclear   outcome = "unclear"   // its versions can't be compared
 	outSkipped   outcome = "skipped"   // it needs a person, or the person said no
@@ -47,16 +48,42 @@ type updateRun struct {
 	s     *github.Session
 	t     core.Target
 	named bool // the user named the programs
+	pin   bool // for pin: an older version may replace a newer one
 	exit  int
 }
 
 // cmdUpdate updates the named programs, or all that are installed. It checks
 // and downloads everything first, then installs single files, then packages,
 // which the package tool gets together. A named program that isn't installed
-// is offered. One failure doesn't stop the others. Piped, each line has these
-// fields, tab-separated, in this order: name, the version before, the newest
-// version, what came of it (an outcome); "-" for none.
-func cmdUpdate(ctx context.Context, a *app, args []string) (code int) {
+// is offered; a pinned one stays as it is. One failure doesn't stop the
+// others. Piped, each line has these fields, tab-separated, in this order:
+// name, the version before, the newest version, what came of it (an
+// outcome); "-" for none.
+func cmdUpdate(ctx context.Context, a *app, args []string) int {
+	return a.withPrograms(ctx, args, func(r *updateRun, us []*updating) int {
+		for _, u := range us {
+			if u.out != outPending {
+				continue
+			}
+			if err := r.check(ctx, u); err != nil {
+				return a.fail("updating needs GitHub: %v", err)
+			}
+			if ctx.Err() != nil {
+				return exitFailure // stopped: main's exit code says how
+			}
+		}
+		r.install(ctx, us)
+		if ctx.Err() != nil {
+			return exitFailure
+		}
+		return combineExit(r.exit, a.updateSummary(us))
+	})
+}
+
+// withPrograms runs work, holding the lock, on the programs args name, or
+// all, with what's installed of each. Those where that can't be found out
+// have failed already.
+func (a *app) withPrograms(ctx context.Context, args []string, work func(*updateRun, []*updating) int) (code int) {
 	l, err := a.lock(ctx)
 	if err != nil {
 		return a.fail("%v", err)
@@ -100,7 +127,6 @@ func cmdUpdate(ctx context.Context, a *app, args []string) (code int) {
 			a.tokenNotes(s, hasToken)
 		}
 	}()
-
 	r := &updateRun{app: a, lock: l, in: in, s: s, t: t, named: len(args) > 0}
 	var us []*updating
 	for _, p := range programs {
@@ -108,22 +134,19 @@ func cmdUpdate(ctx context.Context, a *app, args []string) (code int) {
 		us = append(us, u)
 		if u.have, err = core.InstalledNow(ctx, sys, st, p.Name); err != nil {
 			r.failed(u, err)
-			continue
-		}
-		if err := r.check(ctx, u); err != nil {
-			return a.fail("updating needs GitHub: %v", err)
-		}
-		if ctx.Err() != nil {
-			return exitFailure // stopped: main's exit code says how
 		}
 	}
+	return work(r, us)
+}
+
+// install downloads and installs the versions chosen for the programs still
+// pending.
+func (r *updateRun) install(ctx context.Context, us []*updating) {
 	for _, step := range []func(context.Context, []*updating){r.prepareAll, r.placeFiles, r.placePackages} {
-		step(ctx, us)
-		if ctx.Err() != nil {
-			return exitFailure
+		if step(ctx, us); ctx.Err() != nil {
+			return
 		}
 	}
-	return combineExit(r.exit, a.updateSummary(us))
 }
 
 // selectPrograms returns the programs args name, each once, or all.
@@ -184,6 +207,13 @@ func (r *updateRun) check(ctx context.Context, u *updating) error {
 		r.end(u, outNone, exitOK)
 		return nil
 	}
+	if u.p.Pinned != "" {
+		if r.named {
+			r.say("%s is pinned at %s: '%s unpin %s' releases it.\n", u.p.Name, u.p.Pinned, name, u.p.Name)
+		}
+		r.end(u, outPinned, exitOK)
+		return nil
+	}
 	if !u.installed() && !r.named {
 		r.end(u, outNone, exitOK)
 		return nil
@@ -204,12 +234,17 @@ func (r *updateRun) check(ctx context.Context, u *updating) error {
 		r.failed(u, err)
 		return nil
 	}
+	u.found(c)
+	r.decide(ctx, u, c)
+	return nil
+}
+
+// found takes the release c found as the one to install.
+func (u *updating) found(c core.Check) {
 	u.n = newProgram{
 		repo: github.Repo{ID: u.p.RepoID, Owner: u.p.Owner, Name: u.p.Repo},
 		best: c.Search.Choice.Best, recent: c.Search.FirstPage, from: u.have.Version,
 	}
-	r.decide(ctx, u, c)
-	return nil
 }
 
 // decide leaves u pending when a version is to be installed.
@@ -236,15 +271,19 @@ func (r *updateRun) decide(ctx context.Context, u *updating, c core.Check) {
 	for _, note := range checkNotes(r.app, c) {
 		r.say("%s\n", note)
 	}
-	if u.out != outPending {
-		return
+	if u.out == outPending {
+		r.chooseFile(ctx, u)
 	}
+}
+
+// chooseFile settles which file of its release u gets, asking if need be.
+func (r *updateRun) chooseFile(ctx context.Context, u *updating) {
 	asset, err := r.pickFile(ctx, u.p.Name, u.n.best)
 	if r.asked(u, err) {
 		return
 	}
 	u.n.asset = asset
-	if u.n.best.File.File == "" { // the user chose: remembered
+	if u.n.best.File.File == "" && !r.pin { // the user chose: remembered for later releases
 		pattern := core.FilePattern(asset.Name, u.n.best.Version, r.t)
 		if err := r.changeProgram(r.lock, u.p.Name, func(p *store.Program) { p.FilePattern = pattern }); err != nil {
 			r.failed(u, err)
@@ -340,7 +379,7 @@ func (r *updateRun) comparePackage(ctx context.Context, u *updating) {
 	if ctx.Err() != nil {
 		return
 	}
-	if err == nil && (check == core.PackageSame || check == core.PackageNewer) {
+	if err == nil && (check == core.PackageSame || check == core.PackageNewer && !r.pin) {
 		err = r.in.RecordPackage(u.p, u.ready, have)
 		r.end(u, outCurrent, exitOK)
 	}
@@ -410,7 +449,7 @@ func (r *updateRun) mayPlace(ctx context.Context, u *updating) bool {
 		return false
 	}
 	u.n.from = there.From.Version
-	if !there.From.OlderThan(u.n.best) {
+	if there.From.Release.ID == u.n.best.Release.ID || !r.pin && !there.From.OlderThan(u.n.best) {
 		r.end(u, outCurrent, exitOK)
 		return false
 	}
@@ -514,7 +553,7 @@ func (a *app) updateSummary(us []*updating) int {
 		out  outcome
 		text string
 	}{
-		{outUpdated, "updated"}, {outInstalled, "installed"}, {outCurrent, "up to date"}, {outSkipped, "skipped"},
+		{outUpdated, "updated"}, {outInstalled, "installed"}, {outCurrent, "up to date"}, {outPinned, "pinned"}, {outSkipped, "skipped"},
 		{outFailed, "failed"}, {outUnclear, "unclear"}, {outNone, "not installed or only reported"},
 	} {
 		if n := count[o.out]; n > 0 {

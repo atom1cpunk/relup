@@ -52,6 +52,8 @@ type Program struct {
 	Menu string `json:"menu"`
 	// ReportOnly: new versions are only reported, never installed.
 	ReportOnly bool `json:"report_only"`
+	// Pinned is the version the program is held at; "" for not held.
+	Pinned string `json:"pinned"`
 }
 
 // State is state.json: what relup did.

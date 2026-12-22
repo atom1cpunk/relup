@@ -308,15 +308,7 @@ func CheckProgram(ctx context.Context, s *github.Session, p store.Program, t Tar
 	if err != nil {
 		return c, err
 	}
-	for _, r := range search.FirstPage {
-		if r.Owner == "" {
-			continue
-		}
-		if !strings.EqualFold(r.Owner, p.Owner) || !strings.EqualFold(r.Repo, p.Repo) {
-			c.MovedTo = r.Owner + "/" + r.Repo
-		}
-		break
-	}
+	c.MovedTo = movedTo(p, search.FirstPage)
 	if prod, ok := RenamedProduct(Products(search.FirstPage, t), p.Product, p.Prefixes); ok {
 		c.RenamedProduct = &prod
 	}
@@ -335,6 +327,39 @@ func CheckProgram(ctx context.Context, s *github.Session, p store.Program, t Tar
 		}
 	}
 	return c, nil
+}
+
+// movedTo returns the owner/name of p's repository, read from its releases'
+// addresses, when it changed; else "".
+func movedTo(p store.Program, releases []github.Release) string {
+	for _, r := range releases {
+		if r.Owner == "" {
+			continue
+		}
+		if !strings.EqualFold(r.Owner, p.Owner) || !strings.EqualFold(r.Repo, p.Repo) {
+			return r.Owner + "/" + r.Repo
+		}
+		break
+	}
+	return ""
+}
+
+// FindVersion looks for the release of the program p that is version ver.
+// The file is the one p's pattern describes, or, since files were often
+// named differently in the past, one of the same kind.
+func FindVersion(ctx context.Context, s *github.Session, p store.Program, t Target, ver string) (Check, error) {
+	match := Matcher(p, t)
+	either := func(r github.Release, ver string) FileChoice {
+		c := match(r, ver)
+		if !c.Found() && p.FilePattern != "" {
+			if c = ChooseFile(assetNames(r), ver, t, FileOptions{SingleFile: p.SingleFile}); c.Kind != KindOfFile(p.FilePattern) {
+				return FileChoice{}
+			}
+		}
+		return c
+	}
+	search, err := FindRelease(ctx, s, p.RepoID, ReleaseOptions{Prefix: p.Product, Version: ver}, either)
+	return Check{Program: p, Search: search, MovedTo: movedTo(p, search.FirstPage)}, err
 }
 
 // Age says how long ago t was, for "checked 20 min ago".
