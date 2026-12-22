@@ -98,7 +98,7 @@ When an old program folder is removed, only the files relup put there are delete
 | Command | What it does |
 |---|---|
 | `relup` | the TUI (phase 7); until then, and without a terminal, short help |
-| `add <link \| owner/repo \| name>` | adds a program and offers to install it |
+| `add <link \| owner/repo \| name>` | adds a program and installs it, without asking first |
 | `list` | tracked programs and their versions |
 | `check` | asks GitHub what's new; changes nothing |
 | `update [program…]` | updates some or all |

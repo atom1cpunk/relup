@@ -262,7 +262,11 @@ func (r *updateRun) decide(ctx context.Context, u *updating, c core.Check) {
 		r.say("%s: no release with a file for this system.\n", u.p.Name)
 		r.end(u, outNone, exitOK)
 	case !u.installed():
-		yes, err := r.confirm(ctx, fmt.Sprintf("%s isn't installed. Install %s now?", u.p.Name, u.n.best.Version))
+		question := fmt.Sprintf("%s isn't installed. Install %s now?", u.p.Name, u.n.best.Version)
+		if u.record.Name == "" { // it may be there, unrecorded: its file tells
+			question = fmt.Sprintf("Install %s %s now?", u.p.Name, u.n.best.Version)
+		}
+		yes, err := r.confirm(ctx, question)
 		if !r.asked(u, err) && !yes {
 			r.end(u, outNone, exitOK)
 		}

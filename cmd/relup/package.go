@@ -10,14 +10,10 @@ import (
 	"github.com/atom1cpunk/relup/internal/system"
 )
 
-// addPackage offers to install a program that was just added and comes as a
-// package. Which package it is, and so whether it's installed already, is
-// only known from the downloaded file.
+// addPackage installs a program that was just added and comes as a package.
+// Which package it is, and so whether it's installed already, is only known
+// from the downloaded file.
 func (a *app) addPackage(ctx context.Context, l *store.Lock, s *github.Session, sys *system.System, p store.Program, n newProgram) (code int) {
-	install, code := a.wantInstall(ctx, p.Name, n.best.Version)
-	if !install || code != exitOK {
-		return code
-	}
 	in, err := a.installer(l, sys)
 	if err != nil {
 		return a.fail("%v", err)

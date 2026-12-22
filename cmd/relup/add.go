@@ -14,7 +14,7 @@ import (
 )
 
 // cmdAdd adds a program from a github.com link or owner/repo (no search
-// yet), and offers to install it. It asks about the product or the file only when
+// yet), and installs it. It asks about the product or the file only when
 // it's unclear, and without a person that's exit 3.
 func cmdAdd(ctx context.Context, a *app, args []string) int {
 	owner, repoName, ok := github.ParseRef(args[0])

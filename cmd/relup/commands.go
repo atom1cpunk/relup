@@ -23,7 +23,7 @@ type command struct {
 // (GO-PLAN.md §3.7).
 func allCommands() []command {
 	return []command{
-		{name: "add", args: "<link | owner/repo | name>", summary: "add a program and offer to install it", minArgs: 1, maxArgs: 1},
+		{name: "add", args: "<link | owner/repo | name>", summary: "add a program and install it", minArgs: 1, maxArgs: 1},
 		{name: "list", summary: "show the programs relup follows", maxArgs: 0},
 		{name: "check", summary: "ask GitHub what's new; changes nothing", maxArgs: 0},
 		{name: "update", args: "[program...]", summary: "update the named programs, or all of them", maxArgs: -1},

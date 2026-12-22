@@ -90,9 +90,7 @@ func TestPinHolds(t *testing.T) {
 
 func TestPinNotInstalled(t *testing.T) {
 	w := installWorld(t)
-	if code, _, stderr := w.run("add", "o/tool"); code != exitOK {
-		t.Fatalf("add = %d, %q", code, stderr)
-	}
+	w.addOnly("o/tool")
 	if code, _, stderr := w.run("pin", "tool"); code != exitFailure || !strings.Contains(stderr, "isn't installed") {
 		t.Errorf("pin = %d, %q; want it to ask for a version", code, stderr)
 	}

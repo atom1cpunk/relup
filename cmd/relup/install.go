@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -95,9 +94,9 @@ func (a *app) installer(l *store.Lock, sys *system.System) (*core.Installer, err
 	return in, nil
 }
 
-// addFile adds a program that is a single file or an archive, and offers to
-// install it. An archive to be installed is downloaded before the program is
-// named and saved: only then is it known what its program is called.
+// addFile adds a program that is a single file or an archive, and installs
+// it. An archive is downloaded before the program is named and saved: only
+// then is it known what its program is called.
 func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg store.Config, sys *system.System, p store.Program, n newProgram) (code int) {
 	in, err := a.installer(l, sys)
 	if err != nil {
@@ -109,37 +108,28 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 		}
 	}()
 	var ready core.Ready
-	own, install := core.NameInFile(n.asset.Name, n.repo.Name), false
+	own := core.NameInFile(n.asset.Name, n.repo.Name)
 	archive := core.KindOfFile(n.asset.Name) == core.Archive
 	if archive {
 		p.Name, _ = core.ProgramName(cfg, own, n.repo, p.Product, n.several, name)
-		if install, code = a.wantInstall(ctx, p.Name, n.best.Version); code != exitOK {
+		if ready, code = a.prepare(ctx, in, s, p, n.best, n.asset); code != exitOK || ready.Program == "" {
 			return code
 		}
-		if install {
-			if ready, code = a.prepare(ctx, in, s, p, n.best, n.asset); code != exitOK || ready.Program == "" {
-				return code
-			}
-			own, p.Inside = core.NameInArchive(ready.Program), ready.Chosen
-		}
+		own, p.Inside = core.NameInArchive(ready.Program), ready.Chosen
 	}
 
 	p.Name, err = a.programName(ctx, cfg, n, own, p.Product)
 	if code, done := a.answered(err); done {
 		return code
 	}
-	reportOnly := false
-	if !archive || install {
-		p.Name, reportOnly, err = a.commandName(ctx, cfg, p.Name)
-		if code, done := a.answered(err); done {
-			return code
-		}
+	p.Name, p.ReportOnly, err = a.commandName(ctx, cfg, p.Name)
+	if code, done := a.answered(err); done {
+		return code
 	}
-	p.ReportOnly = reportOnly
-	if inside := core.NameInArchive(ready.Program); install && p.Inside == "" && p.Name != inside {
+	if inside := core.NameInArchive(ready.Program); archive && p.Inside == "" && p.Name != inside {
 		p.Inside = inside // so updates find it in its archive
 	}
-	if code := a.track(l, p, n); code != exitOK || reportOnly || (archive && !install) {
+	if code := a.track(l, p, n); code != exitOK || p.ReportOnly {
 		return code
 	}
 
@@ -162,11 +152,6 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 			return exitOK
 		}
 	}
-	if !archive {
-		if install, code = a.wantInstall(ctx, p.Name, n.best.Version); !install || code != exitOK {
-			return code
-		}
-	}
 	if there.Found && there.From.Version == "" {
 		if replace, code := a.mayReplace(ctx, filepath.Join(a.dirs.Bin, p.Name)); !replace {
 			return code
@@ -182,17 +167,6 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 		a.pathNote()
 	}
 	return code
-}
-
-// wantInstall asks whether to install a program now. A code other than
-// exitOK ends the run.
-func (a *app) wantInstall(ctx context.Context, program, version string) (bool, int) {
-	yes, err := a.confirm(ctx, fmt.Sprintf("Install %s %s now?", program, version))
-	if errors.Is(err, errCancelled) {
-		return false, exitOK // Ctrl-D: the program is still added
-	}
-	code, _ := a.answered(err)
-	return yes, code
 }
 
 // mayReplace asks a person whether a file relup doesn't know may be

@@ -69,17 +69,15 @@ func TestAddInstalls(t *testing.T) {
 		wantVersion string
 		wantStderr  string
 	}{
-		{"a person says yes", "o/tool", "", true, false, "y\n", exitOK, script2, "2.0", "Installed tool 2.0 as "},
-		{"a person says no", "o/tool", "", true, false, "\n", exitOK, "", "", "Install tool 2.0 now?"},
+		{"a person isn't asked", "o/tool", "", true, false, "", exitOK, script2, "2.0", "Installed tool 2.0 as "},
 		{"--yes", "o/tool", "", false, true, "", exitOK, script2, "2.0", "Installed tool 2.0 as "},
-		{"a script", "o/tool", "", false, false, "", exitOK, "", "", "Added tool"},
+		{"a script", "o/tool", "", false, false, "", exitOK, script2, "2.0", "Installed tool 2.0 as "},
 		{"no digest", "o/old", "", false, true, "", exitOK, script1, "1.0", "(no digest)"},
 		{"not a program", "o/page", "", false, true, "", exitFailure, "", "", "it isn't a program"},
 		{"the newest is there", "o/tool", script2, true, false, "", exitOK, script2, "2.0", "tool 2.0 is already installed"},
 		{"an older one is there, updated", "o/tool", script1, false, true, "", exitOK, script2, "2.0", "tool 1.0 is already installed"},
-		{"an older one is there, kept", "o/tool", script1, true, false, "n\n", exitOK, script1, "1.0", "tool 1.0 is already installed"},
-		{"the user's own file, replaced", "o/tool", "mine", true, false, "y\ny\n", exitOK, script2, "2.0", "Replace it?"},
-		{"the user's own file, kept", "o/tool", "mine", true, false, "y\n\n", exitOK, "mine", "", "Not installed."},
+		{"the user's own file, replaced", "o/tool", "mine", true, false, "y\n", exitOK, script2, "2.0", "Replace it?"},
+		{"the user's own file, kept", "o/tool", "mine", true, false, "\n", exitOK, "mine", "", "Not installed."},
 		{"the user's own file, --yes still asks", "o/tool", "mine", true, true, "n\n", exitOK, "mine", "", "Replace it?"},
 		{"the user's own file, nobody to ask", "o/tool", "mine", false, true, "", exitSkipped, "mine", "", "needs a person"},
 	}
@@ -130,7 +128,7 @@ func TestAddHiding(t *testing.T) {
 	})
 	t.Run("a person takes another name", func(t *testing.T) {
 		w := setup(t)
-		w.person, w.stdin = true, "2\nother\nmytool\ny\n"
+		w.person, w.stdin = true, "2\nother\nmytool\n"
 		code, _, stderr := w.run("add", "o/tool")
 		if body, st := w.installed("mytool"); code != exitOK || body != script2 || st.Version != "2.0" || !strings.Contains(stderr, "That would hide") {
 			t.Errorf("add = %d, %q, installed %q; want it as mytool", code, stderr, body)
@@ -145,9 +143,11 @@ func TestAddHiding(t *testing.T) {
 // installed.
 func TestInstalledShown(t *testing.T) {
 	w := installWorld(t)
-	w.put(filepath.Join(w.dirs().Bin, "tool"), script1)
-	if code, _, stderr := w.run("add", "o/tool"); code != exitOK {
-		t.Fatalf("add = %d, %q", code, stderr)
+	w.mustAdd("tool")
+	for _, args := range [][]string{{"pin", "tool", "1.0"}, {"unpin", "tool"}} {
+		if code, _, stderr := w.run(args...); code != exitOK {
+			t.Fatalf("%v = %d, %q", args, code, stderr)
+		}
 	}
 	if code, out, _ := w.run("check"); code != exitUpdates || out != "tool\t1.0\t2.0\tupdate\n" {
 		t.Errorf("check = %d, %q; want an update", code, out)
@@ -206,32 +206,23 @@ func (w *world) addRelease(id int64, repo, file string, data []byte) {
 // repository.
 func TestAddNamed(t *testing.T) {
 	tests := []struct {
-		name, stdin string
-		yes, person bool
-		repo        string
-		want        string // the program's name
-		installed   bool
+		name, repo string
+		want       string // the program's name
 	}{
-		{"from the file", "", true, false, "desktop", "zen", true},
-		{"from inside the archive", "", true, false, "ripgrep", "rg", true},
-		{"an archive not installed", "n\n", false, true, "ripgrep", "ripgrep", false},
+		{"from the file", "desktop", "zen"},
+		{"from inside the archive", "ripgrep", "rg"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := installWorld(t)
 			w.addRelease(30, "desktop", "zen-x86_64.AppImage", elfHeader(true))
 			w.addRelease(31, "ripgrep", "ripgrep-1.0-x86_64-linux.tar", tarOf(t, "ripgrep-1.0/rg", elfHeader(false)))
-			w.person, w.stdin = tt.person, tt.stdin
-			args := []string{"add", "o/" + tt.repo}
-			if tt.yes {
-				args = append(args, "--yes")
-			}
-			code, _, stderr := w.run(args...)
+			code, _, stderr := w.run("add", "o/"+tt.repo)
 			if ps := w.config().Programs; code != exitOK || len(ps) != 1 || ps[0].Name != tt.want {
 				t.Fatalf("add = %d, %q, tracked %+v; want %s", code, stderr, ps, tt.want)
 			}
-			if body, _ := w.installed(tt.want); (body != "") != tt.installed {
-				t.Errorf("installed %v, want %v; %q", body != "", tt.installed, stderr)
+			if body, _ := w.installed(tt.want); body == "" {
+				t.Errorf("%s isn't installed; %q", tt.want, stderr)
 			}
 		})
 	}
@@ -253,8 +244,8 @@ func TestAddMenu(t *testing.T) {
 		name, stdin string
 		wantMenu    string
 	}{
-		{"yes", "y\ny\n", "yes"},
-		{"no", "y\nn\n", "no"},
+		{"yes", "y\n", "yes"},
+		{"no", "n\n", "no"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			w := installWorld(t)
@@ -278,7 +269,7 @@ func TestAddMenu(t *testing.T) {
 	}
 	t.Run("a program for the terminal isn't asked about", func(t *testing.T) {
 		w := installWorld(t)
-		w.person, w.stdin = true, "y\n"
+		w.person = true
 		if code, _, stderr := w.run("add", "o/tool"); code != exitOK || strings.Contains(stderr, "applications menu") {
 			t.Errorf("add = %d, %q; want no menu question", code, stderr)
 		}

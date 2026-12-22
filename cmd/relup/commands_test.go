@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -46,17 +47,17 @@ func newWorld(t *testing.T) *world {
 	gh := githubtest.NewServer(t)
 	gh.AddRepo(githubtest.Repo{ID: 52733423, Owner: "keepassxreboot", Name: "keepassxc", Releases: []githubtest.Release{
 		{ID: 3, TagName: "2.8.0", PublishedAt: testNow.Add(-48 * time.Hour), Assets: []githubtest.Asset{
-			{ID: 30, Name: "KeePassXC-2.8.0-1-x86_64.AppImage", Data: []byte("a")},
-			{ID: 31, Name: "KeePassXC-2.8.0-x86_64.AppImage", Data: []byte("a")},
+			{ID: 30, Name: "KeePassXC-2.8.0-1-x86_64.AppImage", Data: elfHeader(true)},
+			{ID: 31, Name: "KeePassXC-2.8.0-x86_64.AppImage", Data: elfHeader(true)},
 			{ID: 32, Name: "KeePassXC-2.8.0-x64.zip", Data: []byte("w")},
 		}},
 		{ID: 2, TagName: "2.7.10", PublishedAt: testNow.Add(-90 * 24 * time.Hour), Assets: []githubtest.Asset{
-			{ID: 20, Name: "KeePassXC-2.7.10-x86_64.AppImage", Data: []byte("a")},
+			{ID: 20, Name: "KeePassXC-2.7.10-x86_64.AppImage", Data: elfHeader(true)},
 		}},
 	}})
 	gh.AddRepo(githubtest.Repo{ID: 2, Owner: "ente-io", Name: "ente", Releases: []githubtest.Release{
-		{ID: 5, TagName: "auth-v4.4.27", Name: "Ente Auth v4.4.27", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 50, Name: "ente-auth-v4.4.27-x86_64.AppImage", Data: []byte("a")}}},
-		{ID: 4, TagName: "cli-v0.2.3", Name: "Ente CLI v0.2.3", PublishedAt: testNow.Add(-2 * time.Hour), Assets: []githubtest.Asset{{ID: 40, Name: "ente-cli-v0.2.3-linux-amd64.tar.gz", Data: []byte("a")}}},
+		{ID: 5, TagName: "auth-v4.4.27", Name: "Ente Auth v4.4.27", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 50, Name: "ente-auth-v4.4.27-x86_64.AppImage", Data: elfHeader(true)}}},
+		{ID: 4, TagName: "cli-v0.2.3", Name: "Ente CLI v0.2.3", PublishedAt: testNow.Add(-2 * time.Hour), Assets: []githubtest.Asset{{ID: 40, Name: "ente-cli-v0.2.3-linux-amd64.tar", Data: tarOf(t, "ente-cli", elfHeader(false))}}},
 	}})
 	gh.AddRepo(githubtest.Repo{ID: selfRepoID, Owner: "atom1cpunk", Name: "relup"})
 	home := t.TempDir()
@@ -129,10 +130,33 @@ func (w *world) config() store.Config {
 	return c
 }
 
+// addOnly tracks a program that isn't installed, as when its download
+// failed: it's added, and what was installed is deleted, with its record.
+func (w *world) addOnly(repo string) {
+	w.t.Helper()
+	if code, _, stderr := w.run("add", repo); code != exitOK {
+		w.t.Fatalf("add %s = %d, %q", repo, code, stderr)
+	}
+	programs := w.config().Programs
+	added := programs[len(programs)-1].Name
+	d := w.dirs()
+	l, err := store.AcquireLock(w.t.Context(), d.LockFile(), nil)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	err = l.UpdateState(d, func(s *store.State) error {
+		s.Programs = slices.DeleteFunc(s.Programs, func(p store.ProgramState) bool { return p.Name == added })
+		return nil
+	})
+	if err := errors.Join(err, l.Release(), os.Remove(filepath.Join(d.Bin, added))); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
 func TestAdd(t *testing.T) {
 	w := newWorld(t)
 	code, _, stderr := w.run("add", "https://github.com/keepassxreboot/keepassxc/releases")
-	if code != exitOK || stderr != "Added keepassxc (keepassxreboot/keepassxc): 2.8.0, KeePassXC-2.8.0-1-x86_64.AppImage.\n" {
+	if code != exitOK || !strings.HasPrefix(stderr, "Added keepassxc (keepassxreboot/keepassxc): 2.8.0, KeePassXC-2.8.0-1-x86_64.AppImage.\n") || !strings.Contains(stderr, "Installed keepassxc 2.8.0") {
 		t.Fatalf("add = %d, %q; want the program added", code, stderr)
 	}
 	c := w.config()
@@ -219,9 +243,7 @@ func TestListAndCheck(t *testing.T) {
 	if code, stdout, stderr := w.run("list"); code != exitOK || stdout != "" || !strings.Contains(stderr, "No programs yet") {
 		t.Errorf("list with no programs = %d, %q, %q", code, stdout, stderr)
 	}
-	if code, _, stderr := w.run("add", "keepassxreboot/keepassxc"); code != exitOK {
-		t.Fatalf("add = %d, %q", code, stderr)
-	}
+	w.addOnly("keepassxreboot/keepassxc")
 	code, stdout, _ := w.run("list")
 	if want := "keepassxc\tkeepassxreboot/keepassxc\t-\t2.8.0\t2026-12-15T12:00:00Z\n"; code != exitOK || stdout != want {
 		t.Errorf("list = %d, %q; want %q", code, stdout, want)
@@ -254,7 +276,7 @@ func TestListAndCheck(t *testing.T) {
 
 func TestCheckTerminal(t *testing.T) {
 	w := newWorld(t)
-	w.run("add", "keepassxreboot/keepassxc")
+	w.addOnly("keepassxreboot/keepassxc")
 	var stdout, stderr bytes.Buffer
 	u, _ := url.Parse(w.gh.URL)
 	assets, _ := url.Parse(w.gh.AssetsURL)
@@ -279,7 +301,7 @@ func TestCheckTerminal(t *testing.T) {
 
 func TestRemove(t *testing.T) {
 	w := newWorld(t)
-	w.run("add", "keepassxreboot/keepassxc")
+	w.addOnly("keepassxreboot/keepassxc")
 	if code, _, stderr := w.run("remove", "keepassxc"); code != exitSkipped || !strings.Contains(stderr, "needs a person") {
 		t.Errorf("remove with nobody to confirm = %d, %q; want exit 3", code, stderr)
 	}
@@ -312,8 +334,8 @@ func TestToken(t *testing.T) {
 	// The token goes to the API with check.
 	w.gh.SetToken("github_pat_abc")
 	w.run("add", "keepassxreboot/keepassxc")
-	if r := w.gh.Requests(); r[len(r)-1].Authorization != "Bearer github_pat_abc" {
-		t.Errorf("the API request carried %q, want the saved token", r[len(r)-1].Authorization)
+	if r := w.gh.Requests(); r[0].Authorization != "Bearer github_pat_abc" {
+		t.Errorf("the API request carried %q, want the saved token", r[0].Authorization)
 	}
 	// From the terminal, not shown.
 	w.person, w.stdin = true, "github_pat_def"
@@ -351,7 +373,7 @@ func TestTokenFileTooOpen(t *testing.T) {
 
 func TestInfo(t *testing.T) {
 	w := newWorld(t)
-	w.run("add", "keepassxreboot/keepassxc")
+	w.addOnly("keepassxreboot/keepassxc")
 	code, stdout, _ := w.run("info", "keepassxc")
 	for _, want := range []string{"Program\tkeepassxc\n", "Repository\tkeepassxreboot/keepassxc (GitHub ID 52733423)\n", "File\tKeePassXC-{version}-x86_64.AppImage\n", "Installed\tunknown\n"} {
 		if code != exitOK || !strings.Contains(stdout, want) {
@@ -491,7 +513,7 @@ func TestAddOffline(t *testing.T) {
 // the previous good copy, then starting again.
 func TestDamagedConfig(t *testing.T) {
 	w := newWorld(t)
-	w.run("add", "keepassxreboot/keepassxc")
+	w.addOnly("keepassxreboot/keepassxc")
 	w.run("add", "ente-io/ente") // nobody to choose: nothing saved
 	path := w.dirs().ConfigFile()
 	damage := func() {
@@ -520,7 +542,7 @@ func TestDamagedConfig(t *testing.T) {
 
 	// Two writes: a previous good copy exists.
 	w.person = false
-	w.run("add", "keepassxreboot/keepassxc")
+	w.addOnly("keepassxreboot/keepassxc")
 	w.stdin = "1\n"
 	w.person = true
 	w.run("add", "ente-io/ente")
@@ -638,7 +660,7 @@ func TestTokenRemoveMessages(t *testing.T) {
 // program from being checked, with the saved answer's age, even under --quiet.
 func TestCheckPipedProblems(t *testing.T) {
 	w := newWorld(t)
-	w.run("add", "keepassxreboot/keepassxc")
+	w.addOnly("keepassxreboot/keepassxc")
 	w.gh.SetRateLimit(0, testNow.Add(time.Hour))
 	code, stdout, stderr := w.run("check", "--quiet")
 	if code != exitFailure || stdout != "keepassxc\t-\t2.8.0\tunknown\n" {
@@ -677,7 +699,7 @@ func TestTokenNotes(t *testing.T) {
 // doesn't hide the other programs: "-" for it, named on stderr, exit 1.
 func TestListUnreadableAnswer(t *testing.T) {
 	w := newWorld(t)
-	w.run("add", "keepassxreboot/keepassxc")
+	w.addOnly("keepassxreboot/keepassxc")
 	w.person, w.stdin = true, "1\n"
 	w.run("add", "ente-io/ente")
 	cache := store.NewCache(w.dirs().GitHubCache())
@@ -753,7 +775,7 @@ func TestQuestions(t *testing.T) {
 
 	// Only pre-releases: the question's default (no) without a person.
 	w.gh.AddRepo(githubtest.Repo{ID: 77, Owner: "o", Name: "beta", Releases: []githubtest.Release{
-		{ID: 70, TagName: "v0.9.0-rc1", Prerelease: true, PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 700, Name: "beta-0.9.0-rc1-x86_64.AppImage", Data: []byte("a")}}},
+		{ID: 70, TagName: "v0.9.0-rc1", Prerelease: true, PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 700, Name: "beta-0.9.0-rc1-x86_64.AppImage", Data: elfHeader(true)}}},
 	}})
 	w.person = false
 	code, _, stderr = w.run("add", "o/beta")
@@ -773,10 +795,10 @@ func TestQuestions(t *testing.T) {
 func TestAddNameTaken(t *testing.T) {
 	w := newWorld(t)
 	w.gh.AddRepo(githubtest.Repo{ID: 88, Owner: "someone", Name: "relup", Releases: []githubtest.Release{
-		{ID: 80, TagName: "1.0", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 800, Name: "relup-1.0-x86_64.AppImage", Data: []byte("a")}}},
+		{ID: 80, TagName: "1.0", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 800, Name: "relup-1.0-x86_64.AppImage", Data: elfHeader(true)}}},
 	}})
 	w.gh.AddRepo(githubtest.Repo{ID: 89, Owner: "fork", Name: "KeePassXC", Releases: []githubtest.Release{
-		{ID: 90, TagName: "2.8.0", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 900, Name: "KeePassXC-2.8.0-x86_64.AppImage", Data: []byte("a")}}},
+		{ID: 90, TagName: "2.8.0", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 900, Name: "KeePassXC-2.8.0-x86_64.AppImage", Data: elfHeader(true)}}},
 	}})
 	if code, _, stderr := w.run("add", "someone/relup"); code != exitOK || !strings.Contains(stderr, "Added relup-2 ") {
 		t.Errorf("add of a program called relup = %d, %q; want it named relup-2", code, stderr)

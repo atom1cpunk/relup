@@ -135,17 +135,13 @@ func TestUpdateOffline(t *testing.T) {
 func TestUpdateNotInstalled(t *testing.T) {
 	setup := func(t *testing.T, deleted bool) *world {
 		w := installWorld(t)
-		args := []string{"add", "o/tool"}
-		if deleted {
-			args = append(args, "--yes")
+		if !deleted {
+			w.addOnly("o/tool")
+			return w
 		}
-		if code, _, stderr := w.run(args...); code != exitOK {
-			t.Fatalf("add = %d, %q", code, stderr)
-		}
-		if deleted {
-			if err := os.Remove(filepath.Join(w.dirs().Bin, "tool")); err != nil {
-				t.Fatal(err)
-			}
+		w.mustAdd("tool")
+		if err := os.Remove(filepath.Join(w.dirs().Bin, "tool")); err != nil {
+			t.Fatal(err)
 		}
 		return w
 	}
@@ -155,15 +151,16 @@ func TestUpdateNotInstalled(t *testing.T) {
 		there             string
 		wantCode          int
 		wantBody, wantOut string
+		wantAsked         string
 	}{
-		{"all", "update --yes", "", false, false, "", exitOK, "", "tool\t-\t-\tnone\n"},
-		{"all, deleted", "update --yes", "", true, false, "", exitOK, "", "tool\t-\t-\tnone\n"},
-		{"named, yes", "update tool", "y\n", false, true, "", exitOK, script2, "tool\t-\t2.0\tinstalled\n"},
-		{"named, deleted, yes", "update tool", "y\n", true, true, "", exitOK, script2, "tool\t-\t2.0\tinstalled\n"},
-		{"named, no", "update tool", "n\n", false, true, "", exitOK, "", "tool\t-\t2.0\tnone\n"},
-		{"named, a script", "update tool", "", false, false, "", exitOK, "", "tool\t-\t2.0\tnone\n"},
-		{"an older copy is there", "update tool --yes", "", false, false, script1, exitOK, script2, "tool\t1.0\t2.0\tupdated\n"},
-		{"the user's own file", "update tool --yes", "", false, false, "mine", exitSkipped, "mine", "tool\t-\t2.0\tskipped\n"},
+		{"all", "update --yes", "", false, false, "", exitOK, "", "tool\t-\t-\tnone\n", ""},
+		{"all, deleted", "update --yes", "", true, false, "", exitOK, "", "tool\t-\t-\tnone\n", ""},
+		{"named, yes", "update tool", "y\n", false, true, "", exitOK, script2, "tool\t-\t2.0\tinstalled\n", "Install tool 2.0 now?"},
+		{"named, deleted, yes", "update tool", "y\n", true, true, "", exitOK, script2, "tool\t-\t2.0\tinstalled\n", "tool isn't installed. Install 2.0 now?"},
+		{"named, no", "update tool", "n\n", false, true, "", exitOK, "", "tool\t-\t2.0\tnone\n", "Install tool 2.0 now?"},
+		{"named, a script", "update tool", "", false, false, "", exitOK, "", "tool\t-\t2.0\tnone\n", ""},
+		{"an older copy is there", "update tool --yes", "", false, false, script1, exitOK, script2, "tool\t1.0\t2.0\tupdated\n", ""},
+		{"the user's own file", "update tool --yes", "", false, false, "mine", exitSkipped, "mine", "tool\t-\t2.0\tskipped\n", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			w := setup(t, tt.deleted)
@@ -174,6 +171,9 @@ func TestUpdateNotInstalled(t *testing.T) {
 			code, out, stderr := w.run(strings.Fields(tt.args)...)
 			if body, _ := w.installed("tool"); code != tt.wantCode || out != tt.wantOut || body != tt.wantBody {
 				t.Errorf("%s = %d, %q, %q, the program is %q; want %d, %q, %q", tt.args, code, out, stderr, body, tt.wantCode, tt.wantOut, tt.wantBody)
+			}
+			if !strings.HasPrefix(stderr, tt.wantAsked) {
+				t.Errorf("%s asked %q, want %q", tt.args, stderr, tt.wantAsked)
 			}
 		})
 	}
@@ -219,15 +219,18 @@ func TestUpdateChangedItself(t *testing.T) {
 	}
 }
 
-// TestUpdateArchiveName checks that a program in an archive that wasn't
-// installed when it was added gets its own name when it is.
+// TestUpdateArchiveName checks that a program that had no release to install
+// when it was added gets its own name when it comes in an archive.
 func TestUpdateArchiveName(t *testing.T) {
 	w := newWorld(t)
 	w.vars["PATH"] = w.dirs().Bin
-	w.release(31, "ripgrep", "1.0", "ripgrep-{v}-x86_64-linux.tar", string(tarOf(t, "ripgrep-1.0/rg", elfHeader(false))))
+	rg := githubtest.Release{ID: 1, TagName: "v1.0-rc1", Prerelease: true, PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{
+		{ID: 310, Name: "ripgrep-1.0-rc1-x86_64-linux.tar", Data: []byte("a")}}}
+	w.gh.AddRepo(githubtest.Repo{ID: 31, Owner: "o", Name: "ripgrep", Releases: []githubtest.Release{rg}})
 	if code, _, stderr := w.run("add", "o/ripgrep"); code != exitOK {
 		t.Fatalf("add = %d, %q", code, stderr)
 	}
+	w.release(31, "ripgrep", "1.0", "ripgrep-{v}-x86_64-linux.tar", string(tarOf(t, "ripgrep-1.0/rg", elfHeader(false))))
 	code, out, stderr := w.run("update", "ripgrep", "--yes")
 	if body, st := w.installed("rg"); code != exitOK || out != "rg\t-\t1.0\tinstalled\n" || body == "" || st.Version != "1.0" {
 		t.Errorf("update = %d, %q, %q; want it installed as rg", code, out, stderr)
@@ -448,7 +451,7 @@ func TestUpdatePackageNumbering(t *testing.T) {
 			{ID: id * 10, Name: "app.x86_64.rpm", Data: []byte("app\t(none):" + v + "-1\tx86_64\n")}}}
 	}
 	w.gh.AddRepo(githubtest.Repo{ID: 77, Owner: "o", Name: "app", Releases: []githubtest.Release{rel(1, "v5.2", "2026.1")}})
-	w.answer("y\n", "add", "o/app") // 2025.9 is there already; no to dnf
+	w.answer("", "add", "o/app") // 2025.9 is there already; no to dnf
 	w.put(filepath.Join(w.home, "dnf"), "install")
 	code, stderr := w.answer("", "update", "app")
 	if db := w.packages(); !strings.Contains(db, "2026.1") {

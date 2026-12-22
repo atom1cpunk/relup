@@ -31,7 +31,7 @@ func changeWorld(t *testing.T, asFile bool) *world {
 	w.gh.AddRepo(githubtest.Repo{ID: 5, Owner: "o", Name: "app", Releases: []githubtest.Release{
 		release(53, "v2.0-beta.1", true, 0), release(52, "v1.0", false, time.Hour), release(51, "lite-v1.0", false, 2*time.Hour),
 	}})
-	w.answer("1\ny\n", "add", "o/app") // app, not app-lite
+	w.answer("1\n", "add", "o/app") // app, not app-lite
 	if asFile {
 		w.answer("1\n2\ny\n", "change", "app")
 	}
@@ -237,7 +237,7 @@ func TestChangeProductNotNow(t *testing.T) {
 	}
 	repo := githubtest.Repo{ID: 77, Owner: "o", Name: "suite", Releases: []githubtest.Release{rel(2, "auth", "4.4"), rel(1, "photos", "1.2")}}
 	w.gh.AddRepo(repo)
-	if code, stderr := w.answer("1\ny\n", "add", "o/suite"); code != exitOK {
+	if code, stderr := w.answer("1\n", "add", "o/suite"); code != exitOK {
 		t.Fatalf("add = %d, %q", code, stderr)
 	}
 	name := w.config().Programs[0].Name
@@ -278,7 +278,7 @@ func testRenamedArchive(t *testing.T, hidden bool) {
 		usr := filepath.Join(t.TempDir(), "usr")
 		w.put(filepath.Join(usr, "tool"), "the distribution's")
 		w.vars["PATH"] += ":" + usr
-		if code, stderr := w.answer("y\n2\nmytool\n", "add", "o/suite"); code != exitOK {
+		if code, stderr := w.answer("2\nmytool\n", "add", "o/suite"); code != exitOK {
 			t.Fatalf("add = %d, %q", code, stderr)
 		}
 	} else {

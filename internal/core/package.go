@@ -156,7 +156,22 @@ func (in *Installer) recordPlaced(ctx context.Context, it PackageToPlace, toolEr
 		if toolErr == nil {
 			toolErr = errors.New("the package database doesn't have it")
 		}
+		if have.State == system.Installed {
+			return PlacedPackage{Err: fmt.Errorf("%s wasn't changed: %s is still installed: %w", it.Program.Name, in.versionOf(it.Program.Name, have), toolErr)}
+		}
 		return PlacedPackage{Err: fmt.Errorf("%s wasn't installed: %w", it.Program.Name, toolErr)}
 	}
 	return PlacedPackage{Installed: true, Err: in.RecordPackage(it.Program, it.Ready, have)}
+}
+
+// versionOf returns the version of the installed package have, of the program
+// called name: its release's when relup recorded it, otherwise the package's
+// own.
+func (in *Installer) versionOf(name string, have system.Package) string {
+	if s, _, err := store.LoadState(in.dirs); err == nil {
+		if st, ok := s.Program(name); ok && st.Package == have.Name && st.PackageVersion == have.Version {
+			return st.Version
+		}
+	}
+	return version.FromRPM(have.Version)
 }

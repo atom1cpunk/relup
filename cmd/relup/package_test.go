@@ -77,28 +77,26 @@ func TestAddPackage(t *testing.T) {
 		installed   string
 		dnf         string
 		person, yes bool
-		stdin       string
 		wantCode    int
 		wantDNF     bool // whether dnf ran
 		wantVersion string
 		wantPackage string
 		wantStderr  string
 	}{
-		{"new", "", "install", true, false, "y\n", exitOK, true, "1.19.1", "1.19.1+66-66.fc45", "Installed send 1.19.1 as the package send_app."},
-		{"not now", "", "install", true, false, "n\n", exitOK, false, "", "", "Install send 1.19.1 now?"},
-		{"no to dnf", "", "refuse", true, false, "y\n", exitFailure, true, "", "", "send wasn't installed"},
-		{"a script", "", "install", false, false, "", exitOK, false, "", "", "Added send"},
-		{"a script with --yes", "", "install", false, true, "", exitSkipped, false, "", "", "needs a person"},
-		{"there already", thisPackage, "refuse", true, false, "y\n", exitOK, false, "1.19.1", "1.19.1+66-66.fc45", "already installed"},
-		{"there already, a script", thisPackage, "refuse", false, true, "", exitOK, false, "1.19.1", "1.19.1+66-66.fc45", "already installed"},
-		{"an older one, updated", olderPackage, "install", true, false, "y\n", exitOK, true, "1.19.1", "1.19.1+66-66.fc45", "Installed send 1.19.1"},
-		{"an older one, no to dnf", olderPackage, "refuse", true, false, "y\n", exitFailure, true, "1.18.0+60", "1.18.0+60-60.fc45", "send wasn't installed"},
-		{"a newer one stays", newerPackage, "install", true, false, "y\n", exitOK, false, "1.20.0+70", "1.20.0+70-70.fc45", "so it stays"},
+		{"new", "", "install", true, false, exitOK, true, "1.19.1", "1.19.1+66-66.fc45", "Installed send 1.19.1 as the package send_app."},
+		{"no to dnf", "", "refuse", true, false, exitFailure, true, "", "", "send wasn't installed"},
+		{"a script", "", "install", false, false, exitSkipped, false, "", "", "needs a person"},
+		{"a script with --yes", "", "install", false, true, exitSkipped, false, "", "", "needs a person"},
+		{"there already", thisPackage, "refuse", true, false, exitOK, false, "1.19.1", "1.19.1+66-66.fc45", "already installed"},
+		{"there already, a script", thisPackage, "refuse", false, true, exitOK, false, "1.19.1", "1.19.1+66-66.fc45", "already installed"},
+		{"an older one, updated", olderPackage, "install", true, false, exitOK, true, "1.19.1", "1.19.1+66-66.fc45", "Installed send 1.19.1"},
+		{"an older one, no to dnf", olderPackage, "refuse", true, false, exitFailure, true, "1.18.0+60", "1.18.0+60-60.fc45", "send wasn't changed: 1.18.0+60 is still installed: "},
+		{"a newer one stays", newerPackage, "install", true, false, exitOK, false, "1.20.0+70", "1.20.0+70-70.fc45", "so it stays"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := packageWorld(t, tt.installed, tt.dnf)
-			w.person, w.stdin = tt.person, tt.stdin
+			w.person = tt.person
 			args := []string{"add", "o/send"}
 			if tt.yes {
 				args = append(args, "--yes")
@@ -176,7 +174,7 @@ func TestPackageStopped(t *testing.T) {
 		}
 	}()
 	w.person = true
-	_, _, stderr := w.runCtx(ctx, strings.NewReader("y\n"), "add", "o/send")
+	_, _, stderr := w.runCtx(ctx, strings.NewReader(""), "add", "o/send")
 	if _, st := w.installed("send"); st.Version != "1.19.1" {
 		t.Errorf("after a stop recorded %+v, %q; want the package dnf installed", st, stderr)
 	}
@@ -186,7 +184,7 @@ func TestPackageStopped(t *testing.T) {
 // package relup didn't download.
 func TestInfoOtherPackage(t *testing.T) {
 	w := packageWorld(t, newerPackage, "refuse")
-	w.person, w.stdin = true, "y\n"
+	w.person = true
 	if code, _, stderr := w.run("add", "o/send"); code != exitOK {
 		t.Fatalf("add = %d, %q", code, stderr)
 	}
@@ -205,5 +203,18 @@ func TestRemoveGonePackage(t *testing.T) {
 	w.setPackages("")
 	if _, _, stderr := w.run("remove", "send", "--yes"); strings.Contains(stderr, "still installed") {
 		t.Errorf("remove after dnf removed the package says %q", stderr)
+	}
+}
+
+// TestRefusedUpdate checks that after a no to dnf, update names the version
+// that is still installed as its release does, not as the package does.
+func TestRefusedUpdate(t *testing.T) {
+	w := packageWorld(t, thisPackage, "refuse")
+	w.mustAdd("send")
+	w.release(5, "send", "1.20.0", "Send-{v}-linux-x86-64.rpm", newerPackage)
+	w.person = true
+	code, _, stderr := w.run("update", "send")
+	if want := "send wasn't changed: 1.19.1 is still installed: "; code != exitFailure || !strings.Contains(stderr, want) {
+		t.Errorf("update = %d, %q; want %d, %q", code, stderr, exitFailure, want)
 	}
 }
