@@ -60,8 +60,9 @@ type Evidence struct {
 	Owner string
 	// Key is the trusted key judged at the release's date for the keys
 	// that made its signatures (JudgeSignatures). With no key trusted it
-	// is the judgement of the key the first-use question would offer
-	// (S3.6), of which only a compromise counts here: it blocks (6b.11).
+	// names a compromise of any key found that made one of Signatures,
+	// offered, declined or neither (S3.6), and only a compromise counts
+	// here: it blocks (6b.11).
 	Key KeyJudgement
 	// Declined are the primary fingerprints of the keys the user
 	// declined to trust (6b.3).
@@ -112,7 +113,7 @@ type Verdict struct {
 //     marked so in the reasons (6b.6); otherwise install, signed;
 //   - with none: a bad signature by a key relup found for it blocks (the
 //     user's choice, 2026-12-17), a revoked key's included, and so does
-//     a compromise of the key that would be offered (Key; 6b.11); a good
+//     a compromise of any key found that signed (Key; 6b.11); a good
 //     one by a key neither declined nor refused asks the first-use
 //     question, or with nobody there carries on as before (6b.3); a
 //     refused key is never offered and goes on like a declined one; a

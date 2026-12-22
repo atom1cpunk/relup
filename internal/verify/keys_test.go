@@ -217,11 +217,8 @@ func TestKeyFiles(t *testing.T) {
 func TestFacts(t *testing.T) {
 	key := readKeys(t, "keepassxc-key.asc")[0]
 	got := Facts(key, KeySource{Kind: FromKeyServer}, now)
-	if len(got.Confirmed) != 1 || len(got.Owners) != 1 || got.Owners[0] != "KeePassXC Release <release@keepassxc.org>" || got.Created.IsZero() {
-		t.Errorf("Facts(KeePassXC, keyserver) = %+v", got)
-	}
-	if got := Facts(key, KeySource{Kind: FromRelease, Link: "key.asc"}, now); len(got.Confirmed) != 0 {
-		t.Errorf("Facts(a key from the release) = %+v, want its owner unconfirmed", got)
+	if len(got.Confirmed) != 0 || len(got.Owners) != 1 || got.Owners[0] != "KeePassXC Release <release@keepassxc.org>" || got.Created.IsZero() {
+		t.Errorf("Facts(KeePassXC, keyserver) = %+v, want its owner, not marked confirmed", got)
 	}
 
 	nameless := verifytest.NewKey(t, "", true, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))

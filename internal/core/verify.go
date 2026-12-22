@@ -187,9 +187,7 @@ func Verify(ctx context.Context, s *github.Session, f *fetch.Client, l *store.Lo
 	if key != nil {
 		ev.Trusted = key.PrimaryKey.Fingerprint
 		ev.Key = verify.JudgeSignatures(key, found.Covering, found.Released, now)
-		if owners := verify.Facts(key, verify.KeySource{}, now).Owners; len(owners) > 0 {
-			ev.Owner = owners[0]
-		}
+		ev.Owner = trustedOwner(r.Program.KeyOwner, verify.Facts(key, verify.KeySource{}, now).Owners)
 		v.Verdict = verify.Decide(ev)
 	} else {
 		first.found = found

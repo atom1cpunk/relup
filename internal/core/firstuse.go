@@ -56,7 +56,10 @@ func (c *candidates) add(keys openpgp.EntityList, src verify.KeySource, now time
 		if _, ok := c.sources[fpr]; !ok {
 			c.sources[fpr] = src
 		}
-		for _, o := range verify.Facts(k, src, now).Confirmed {
+		if src.Kind != verify.FromKeyServer {
+			continue
+		}
+		for _, o := range verify.Facts(k, src, now).Owners {
 			if !slices.Contains(c.confirmed[fpr], o) {
 				c.confirmed[fpr] = append(c.confirmed[fpr], o)
 			}
@@ -228,7 +231,6 @@ func (u *firstUse) choose(ctx context.Context, f *fetch.Client, ev verify.Eviden
 			continue
 		}
 		facts := verify.Facts(key, src, u.now)
-		facts.Confirmed = nil
 		for _, o := range facts.Owners {
 			if slices.Contains(u.c.confirmed[string(v.Offer)], o) {
 				facts.Confirmed = append(facts.Confirmed, o)

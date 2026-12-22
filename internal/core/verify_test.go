@@ -32,6 +32,7 @@ var verifyT0 = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 type verifyRun struct {
 	assets  []githubtest.Asset // the program file is the first
 	key     *openpgp.Entity    // the trusted key; nil for none
+	owner   string             // the owner it was trusted as (key_owner)
 	floor   time.Time
 	person  bool
 	missing string // a file listed in the release but gone from GitHub
@@ -120,6 +121,7 @@ func (vr verifyRun) runReq(t *testing.T) (VerifyRequest, Verification, *fetch.Cl
 	if vr.key != nil {
 		req.Program.TrustedKey = verify.Fingerprint(vr.key.PrimaryKey.Fingerprint)
 		req.Program.KeyFrom = "release"
+		req.Program.KeyOwner = vr.owner
 		req.StoredKey, err = verify.SerializeKey(vr.key)
 		if err != nil {
 			t.Fatal(err)

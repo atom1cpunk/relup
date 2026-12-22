@@ -540,8 +540,9 @@ type KeyFacts struct {
 	Fingerprint []byte   // the primary key's
 	Owners      []string // the user IDs it claims, sorted
 	// Confirmed are the owners whose email keys.openpgp.org confirmed: the
-	// ones its copy of the key holds (it publishes no others). A key
-	// merged from several sources may claim more.
+	// ones its own copy of the key holds (it publishes no others). Facts
+	// leaves it empty: a key merged from several sources may claim more,
+	// so the caller fills it from that copy.
 	Confirmed []string
 	Source    KeySource // where it came from
 	Created   time.Time
@@ -551,23 +552,12 @@ type KeyFacts struct {
 // the key certified and didn't revoke by now are its owner claims: go-crypto
 // lists every user ID in the key, signed or not.
 func Facts(key *openpgp.Entity, src KeySource, now time.Time) KeyFacts {
-	owners := validOwners(key, now)
 	return KeyFacts{
 		Fingerprint: key.PrimaryKey.Fingerprint,
-		Owners:      owners,
-		Confirmed:   confirmed(owners, src),
+		Owners:      validOwners(key, now),
 		Source:      src,
 		Created:     key.PrimaryKey.CreationTime,
 	}
-}
-
-// confirmed returns owners when src is keys.openpgp.org, which publishes
-// only identities whose email it confirmed; none otherwise.
-func confirmed(owners []string, src KeySource) []string {
-	if src.Kind != FromKeyServer {
-		return nil
-	}
-	return owners
 }
 
 // FirstUse reports whether a key from src can be offered for first use at

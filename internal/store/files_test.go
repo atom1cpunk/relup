@@ -103,7 +103,7 @@ func TestFormats(t *testing.T) {
 	}{
 		{"config.json", Config{Format: ConfigFormat, Programs: []Program{{}}},
 			`{"format":4,"programs":[{"name":"","repo_id":0,"owner":"","repo":"","product":"","prefixes":[],"prereleases":false,` +
-				`"single_file":false,"file_pattern":"","trusted_key":"","key_from":"","key_link":"","declined_keys":[]}]}`},
+				`"single_file":false,"file_pattern":"","trusted_key":"","key_owner":"","key_from":"","key_link":"","declined_keys":[]}]}`},
 		{"state.json", State{Format: StateFormat, Programs: []ProgramState{{}}},
 			`{"format":2,"programs":[{"name":"","key":""}]}`},
 	} {

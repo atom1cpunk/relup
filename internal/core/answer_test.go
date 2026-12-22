@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -169,7 +170,7 @@ func TestSaveTrust(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	p := store.Program{Name: "app", TrustedKey: "ABCD", KeyFrom: "release"}
+	p := store.Program{Name: "app", TrustedKey: "ABCD", KeyOwner: "App", KeyFrom: "release", DeclinedKeys: []string{"OLD", "NEW"}}
 	if err := SaveTrust(lock, dirs, p, []byte("key")); err != nil {
 		t.Fatalf("SaveTrust() = %v", err)
 	}
@@ -181,7 +182,7 @@ func TestSaveTrust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := store.Program{Name: "app", RepoID: 1, Prefixes: []string{}, TrustedKey: "ABCD", KeyFrom: "release", DeclinedKeys: []string{}}
+	want := store.Program{Name: "app", RepoID: 1, Prefixes: []string{}, TrustedKey: "ABCD", KeyOwner: "App", KeyFrom: "release", DeclinedKeys: []string{"OLD", "NEW"}}
 	if diff := cmp.Diff(want, c.Programs[0]); diff != "" || string(s.Program("app").Key) != "key" {
 		t.Errorf("SaveTrust() config mismatch (-want +got):\n%s state key %q", diff, s.Program("app").Key)
 	}
@@ -228,7 +229,7 @@ func TestAnswerKeyChange(t *testing.T) {
 		declined []string
 	}{
 		{"no, then yes", twoKeyRun(t, a, b, false), []bool{false, true}, []string{"trust app " + fa, "trust app " + fb},
-			verify.Install, "signed by New <release@example.invalid>", fb, nil},
+			verify.Install, "signed by New <release@example.invalid>", fb, []string{fa}},
 		{"no to both", twoKeyRun(t, a, b, false), []bool{false, false}, []string{"trust app " + fa, "trust app " + fb},
 			verify.Install, "signature not trusted (checksum ✓)", "", []string{fa, fb}},
 		{"no to both, no checksum, then no", twoKeyRun(t, a, b, true), []bool{false, false, false}, []string{"trust app " + fa, "trust app " + fb, "unverified app-1.0-x86_64.AppImage"},
@@ -254,6 +255,43 @@ func TestAnswerKeyChange(t *testing.T) {
 			t.Errorf("Answer(%s) = %v %q, offer %x, trusted %q, declined %q; want %v %q, no offer, trusted %q, declined %q",
 				tt.name, got.Verdict.Action, got.Verdict.Label, got.Verdict.Offer, p.TrustedKey, p.DeclinedKeys, tt.action, tt.label, tt.trusted, tt.declined)
 		}
+	}
+}
+
+// TestAnswerOwnerKept checks that "signed by …" names the same owner at the
+// next update as when the key was trusted, though another sorts before it,
+// and that an owner that isn't valid UTF-8 can be saved.
+func TestAnswerOwnerKept(t *testing.T) {
+	for _, tt := range []struct{ name, label string }{
+		{"Zed", "signed by Zed <release@example.invalid>"},
+		{"Zed\xff", "signed by Zed\uFFFD <release@example.invalid>"},
+	} {
+		key := verifytest.NewKey(t, tt.name, false, verifyT0)
+		vr := answerCase(t, key, true) // serves the key with this owner only
+		vr.person = true
+		if err := key.AddUserId("Another Project", "", "security@project.example", verifytest.Config(verifyT0, false)); err != nil {
+			t.Fatal(err)
+		}
+		vr.assets = append(vr.assets, githubtest.Asset{ID: 102, Name: "KEYS", Data: verifytest.Public(t, key)})
+		req, v, f, err := vr.runReq(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, p, _, err := Answer(t.Context(), &scriptedUI{t: t, answers: []bool{true}}, f, req, v)
+		if err != nil || got.Verdict.Label != tt.label {
+			t.Errorf("Answer(yes to %q) = %q, %v; want %q", tt.name, got.Verdict.Label, err, tt.label)
+		}
+		if _, err := json.Marshal(p); err != nil {
+			t.Errorf("saving the program with owner %q: %v", p.KeyOwner, err)
+		}
+		vr.key, vr.owner = key, p.KeyOwner
+		next, err := vr.run(t)
+		if err != nil || next.Verdict.Label != tt.label {
+			t.Errorf("Verify(the next update, key trusted as %q) = %q, %v; want %q", p.KeyOwner, next.Verdict.Label, err, tt.label)
+		}
+	}
+	if got := trustedOwner("Gone <a@example.org>", []string{"App <b@example.org>"}); got != "App <b@example.org>" {
+		t.Errorf("trustedOwner(an owner the key no longer claims) = %q, want the first it claims", got)
 	}
 }
 

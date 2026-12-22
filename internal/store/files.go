@@ -47,6 +47,10 @@ type Program struct {
 	// for the program's signatures, in upper-case hex; "" for none (6b.4).
 	// Its public key, kept current, is in state.json.
 	TrustedKey string `json:"trusted_key"`
+	// KeyOwner is the trusted key's owner as shown when the user trusted
+	// it, one whose email keys.openpgp.org confirmed if there was one:
+	// "signed by …" keeps naming it.
+	KeyOwner string `json:"key_owner"`
 	// KeyFrom is where the trusted key first came from: "keyserver",
 	// "link" or "release"; the refresh asks it again (6b.10).
 	KeyFrom string `json:"key_from"`

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/atom1cpunk/relup/internal/fetch"
 	"github.com/atom1cpunk/relup/internal/store"
@@ -32,11 +33,12 @@ const notInstalled = "not installed: no checksum or signature"
 
 // Answer asks the person what v's verdict leaves to them (6b.3, 6c.4)
 // and returns the verification decided again with the answers, and the
-// program with them recorded: a key trusted (trusted_key, key_from, and
-// in key its public key for state.json) or declined (added to
+// program with them recorded: a key trusted (trusted_key, key_owner,
+// key_from, and in key its public key for state.json) or declined (added to
 // declined_keys). After a no, the next key that signed, neither declined
 // nor refused, is refreshed, judged and offered in turn (f fetches for
-// the refresh); each no declines one more key, so the questions end. With
+// the refresh); each no declines one more key, so the questions end. A yes
+// keeps the keys declined before. With
 // no checksum the unverified question follows; after a no to it the
 // verdict is Skip, labelled notInstalled. A verdict that would ask with
 // nobody there is an error: Decide never gives one, and no question is
@@ -67,9 +69,10 @@ func Answer(ctx context.Context, ui UI, f *fetch.Client, r VerifyRequest, v Veri
 			if err != nil {
 				return v, r.Program, nil, fmt.Errorf("keeping the key: %w", err)
 			}
-			p.TrustedKey, p.KeyFrom, p.DeclinedKeys = verify.Fingerprint(fpr), keyFromName(o.Facts.Source.Kind), nil
+			p.TrustedKey, p.KeyFrom = verify.Fingerprint(fpr), keyFromName(o.Facts.Source.Kind)
 			v.ev.Trusted, v.ev.Key, v.ev.Refreshed = fpr, o.judgement, o.refreshed
-			v.ev.Owner = cmp.Or(first(o.Facts.Confirmed), first(o.Facts.Owners))
+			p.KeyOwner = ownerText(cmp.Or(first(o.Facts.Confirmed), first(o.Facts.Owners)))
+			v.ev.Owner = p.KeyOwner
 			v.Verdict = verify.Decide(v.ev)
 			if v.Verdict.Action == verify.Install {
 				v.Signed = verify.NewestSigned(v.Findings.Covering, fpr)
@@ -101,6 +104,24 @@ func Answer(ctx context.Context, ui UI, f *fetch.Client, r VerifyRequest, v Veri
 	return v, p, key, nil
 }
 
+// trustedOwner returns the owner "signed by …" names for a trusted key
+// whose valid owners are owners: the one shown when the user trusted it
+// (saved, key_owner) while the key still claims it, otherwise the first.
+func trustedOwner(saved string, owners []string) string {
+	for _, o := range owners {
+		if saved != "" && ownerText(o) == saved {
+			return saved
+		}
+	}
+	return ownerText(first(owners))
+}
+
+// ownerText returns a key's owner as config.json can hold it: a user ID
+// can be any bytes, and JSON takes only valid UTF-8.
+func ownerText(owner string) string {
+	return strings.ToValidUTF8(owner, "\uFFFD")
+}
+
 // first returns the first of s, or "".
 func first(s []string) string {
 	if len(s) == 0 {
@@ -123,7 +144,7 @@ func keyFromName(k verify.SourceKind) string {
 }
 
 // SaveTrust saves what Answer recorded for p, a program already in
-// config.json, under the lock: its trusted or declined key in config.json
+// config.json, under the lock: its trusted and declined keys in config.json
 // and, when key isn't nil, the trusted key's public key in state.json
 // (6b.4). The key is saved first, so a trusted fingerprint never names a
 // key state.json lacks.
@@ -142,7 +163,8 @@ func SaveTrust(l *store.Lock, d store.Dirs, p store.Program, key []byte) error {
 		if err != nil {
 			return err
 		}
-		c.Programs[i].TrustedKey, c.Programs[i].KeyFrom, c.Programs[i].DeclinedKeys = p.TrustedKey, p.KeyFrom, p.DeclinedKeys
+		c.Programs[i].TrustedKey, c.Programs[i].KeyOwner, c.Programs[i].KeyFrom = p.TrustedKey, p.KeyOwner, p.KeyFrom
+		c.Programs[i].DeclinedKeys = p.DeclinedKeys
 		return nil
 	})
 	if err != nil {
