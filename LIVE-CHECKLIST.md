@@ -7,7 +7,9 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [2] `relup add <link to a release page>` → that repository; the summary shows the chosen file.
 - [ ] [2] `relup add ente-io/ente` → asks which product, by readable names.
 - [ ] [2] `relup add nosuch/repo` → says it doesn't exist; with `--yes`, exit `3`.
-- [ ] [4] A program already installed from Fedora's repositories → relup says so and stops; nothing is changed.
+- [ ] [4] An rpm that's already installed (one from 0.4.x, one from Fedora's repositories) → asks once whether to track it; then `relup list` shows its version and `relup update` updates it.
+- [ ] [4] A program already in `~/.local/bin` → the same; its version is recognised when it matches a release, otherwise "unknown".
+- [ ] [4] A program Fedora packages but the project publishes only as a single file → relup says it can't update that copy and offers to only report new versions.
 - [ ] [5] `relup add keepassxc` → a list with no default; picking one goes on as with a link. With `--yes`, exit `3`.
 
 ## Installing

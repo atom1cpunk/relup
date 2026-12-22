@@ -24,7 +24,7 @@ relup's own updates follow the same rule.
 These rules prevent accidents. They aren't more security layers.
 
 1. relup never runs as root. Only the package tool does, through `sudo`, `doas` or `run0`; relup never sees the password.
-2. relup never overwrites or deletes a file or package it didn't install.
+2. relup never overwrites or deletes a file or package it isn't tracking, and tracks one that was already installed only after the user says yes (§3.3).
 3. Names and versions from GitHub are checked before they become part of a path or command: letters, digits, `.`, `_`, `+` and `-` only, not starting with `-` or `.`.
 4. An archive is unpacked inside its own folder (`os.Root`); one that tries to write outside it is refused.
 5. Control characters are removed from GitHub's text before it's shown.
@@ -57,7 +57,10 @@ These rules prevent accidents. They aren't more security layers.
 - **Search:** programs with a file for this system come first, then exact names, then GitHub's order. A person always picks; there's no default and scripts can't pick.
 - **Several products in one repository** (Ente Auth, Ente Photos) are told apart by their tag prefix. relup asks only if more than one fits this system.
 - **Choosing the file:** for this system and processor only. The system's own package format first, then a plain program, an AppImage, an archive. relup asks only when it's truly unclear, and remembers the choice as a name pattern for later releases.
-- **Already installed another way:** if a package or file relup didn't install is in the way, relup says what it is and stops. The user removes it first. (Taking it over: Later.)
+- **Already installed:** relup tracks the copy that's there and updates it from then on; nothing has to be removed first. It asks once when the program is added ("Bitwarden 2026.10.0 is already installed. Track and update it?"), with no default, and `--yes` doesn't answer it.
+  - **A package,** wherever it came from: relup reads the package's name from the release's file and its installed version from the package database. Updates go through the package tool as usual.
+  - **A file at `~/.local/bin/<name>`:** if its SHA-256 matches a recent release's digest, relup knows its version. If not, the version is "unknown" and the first update replaces it.
+  - **Anywhere else, or a different kind** (the distribution's package, when the project publishes only a single file): relup can't update that copy. It says so and offers to only report new versions.
 - **The repository's owner changed:** relup asks once whether to keep following it, since it may no longer be the program the user chose. No default, and `--yes` doesn't answer it.
 
 ### 3.4 Versions
@@ -112,9 +115,9 @@ Current releases only: Fedora, Debian stable, Ubuntu (LTS and newest), Linux Min
 
 ## 4. Later, not in 0.5.0
 
-Crash recovery records; a history and debug logs; taking over programs installed another way; checks for missing libraries, FUSE and the Ubuntu sandbox; listing a removed program's leftover data; icons from AppImages; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures. A second source besides GitHub: not planned.
+Crash recovery records; a history and debug logs; checks for missing libraries, FUSE and the Ubuntu sandbox; listing a removed program's leftover data; icons from AppImages; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures. A second source besides GitHub: not planned.
 
-What leaving them out costs: after a crash or power cut in the middle of an install, relup may not know a file it had just put in place and will ask the user to remove it. An AppImage that needs a missing library installs but doesn't start.
+What leaving them out costs: after a crash or power cut in the middle of an install, relup may not have recorded a file it had just put in place; it then treats it as already installed (§3.3). An AppImage that needs a missing library installs but doesn't start.
 
 ## 5. How it's built
 
