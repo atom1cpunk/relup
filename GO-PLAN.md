@@ -734,7 +734,7 @@ Every security review (xhigh effort until 2026-12-21, high since), one row each,
 | S3.6 | 1 | fresh | 6 bugs, 8 gaps | 5 | `c55f80e` |
 | S3.6 | 2 (fixes) | fresh | 3 bugs, 7 gaps | 3 | the commit adding this row (the three bugs), and the next one (the gaps) |
 
-Still to run: one fixes-only review of S3.6's round-2 fixes (its third round, the last); then phase 3's whole-phase review, which also covers S3.5's round-3 fixes (S3.5's rounds are done: three, the limit). Never reviewed: S1.1–S2.2, S2.4–S2.6 (undecided; phase 9 reviews the whole codebase).
+Still to run: one fixes-only review of S3.6's round-2 fixes (its third round, the last); then phase 3's whole-phase review, which also covers S3.5's round-3 fixes (S3.5's rounds are done: three, the limit). Never reviewed: S1.1–S2.2, S2.4–S2.6, and phase 2 as a whole: left to phase 9, which reviews the whole codebase (the user's choice, 2026-12-21).
 
 ## 10. Risks
 
