@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
@@ -20,6 +21,11 @@ func (in *Installer) Rename(ctx context.Context, was, name string) error {
 		st, recorded := s.Program(was)
 		if st.Command != "" {
 			before := st.Command
+			if st.Menu.Path != "" {
+				if err := install.CheckMenu(in.dirs, filepath.Base(in.dirs.Data), name, filepath.Join(in.dirs.Bin, name)); err != nil {
+					return err
+				}
+			}
 			if st.Command, err = in.places.RenameCommand(before, st.Folder.Path, name); err != nil {
 				return err
 			}
@@ -44,8 +50,9 @@ func (in *Installer) Rename(ctx context.Context, was, name string) error {
 		}
 		return errors.Join(err, in.lock.UpdateConfig(in.dirs, func(c *store.Config) error {
 			for i := range c.Programs {
-				if c.Programs[i].Name == was {
-					c.Programs[i].Name = name
+				if p := &c.Programs[i]; p.Name == was {
+					p.Name = name
+					p.Inside = cmp.Or(p.Inside, was) // so updates find it in its archive
 				}
 			}
 			return nil

@@ -130,3 +130,22 @@ func TestPinPackage(t *testing.T) {
 		})
 	}
 }
+
+// TestPinKind checks that an older release's file of the program's own kind is
+// found, though the release has one of a preferred kind too.
+func TestPinKind(t *testing.T) {
+	w := packageWorld(t, "", "install")
+	w.vars["PATH"] = w.dirs().Bin
+	w.gh.AddRepo(githubtest.Repo{ID: 77, Owner: "o", Name: "app", Releases: []githubtest.Release{
+		{ID: 772, TagName: "v2.0", PublishedAt: testNow, Assets: []githubtest.Asset{
+			{ID: 7721, Name: "app-2.0-x86_64.AppImage", Data: elfHeader(true)}}},
+		{ID: 771, TagName: "v1.0", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{
+			{ID: 7711, Name: "App_1.0_amd64.AppImage", Data: elfHeader(true)},
+			{ID: 7712, Name: "app-1.0.x86_64.rpm", Data: []byte("app\t(none):1.0-1\tx86_64\n")}}},
+	}})
+	w.mustAdd("app")
+	code, _, stderr := w.run("pin", "app", "1.0", "--yes")
+	if _, st := w.installed("app"); code != exitOK || st.Version != "1.0" {
+		t.Errorf("pin app 1.0 = %d, %q, installed %q; want 1.0's AppImage installed", code, stderr, st.Version)
+	}
+}

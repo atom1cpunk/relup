@@ -53,6 +53,7 @@ type Target struct {
 // FileOptions are a program's own choices.
 type FileOptions struct {
 	SingleFile bool // a single file even when the release has a package
+	Only       Kind // when set, files of this kind only
 }
 
 // A FileChoice is the file chosen from a release: one File, or, when it's
@@ -98,6 +99,9 @@ func FilesFor(names []string, t Target) []string {
 
 // kindsFor returns the kinds of file for this system, the preferred first.
 func kindsFor(t Target, o FileOptions) []Kind {
+	if o.Only != NoKind {
+		return []Kind{o.Only}
+	}
 	kinds := []Kind{Plain, AppImage, Archive}
 	if !o.SingleFile && t.Format != system.None {
 		kinds = slices.Insert(kinds, 0, Package)

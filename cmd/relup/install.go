@@ -136,6 +136,9 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 		}
 	}
 	p.ReportOnly = reportOnly
+	if inside := core.NameInArchive(ready.Program); install && p.Inside == "" && p.Name != inside {
+		p.Inside = inside // so updates find it in its archive
+	}
 	if code := a.track(l, p, n); code != exitOK || reportOnly || (archive && !install) {
 		return code
 	}

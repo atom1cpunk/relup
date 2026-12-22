@@ -158,10 +158,7 @@ func (r *updateRun) changeFile(ctx context.Context, u *updating) int {
 }
 
 // changeTo makes a change to the program's choices that needs its file chosen
-// anew from the newest release, and offers to install that file. Between a
-// package and anything else, or another package, the old one is uninstalled
-// first: otherwise both would be there, and relup know only one. Nothing is
-// changed when the user doesn't want that.
+// anew from the newest release, and offers to install that file.
 func (r *updateRun) changeTo(ctx context.Context, u *updating, change func(*store.Program)) int {
 	if u.p.Pinned != "" {
 		return r.fail("%s is pinned at %s: '%s unpin %s' first", u.p.Name, u.p.Pinned, name, u.p.Name)
@@ -190,7 +187,7 @@ func (r *updateRun) changeTo(ctx context.Context, u *updating, change func(*stor
 	}
 	best.File = core.FileChoice{File: best.File.Ask[i]}
 	pattern := core.FilePattern(best.File.File, best.Version, r.t)
-	if p.Product == u.p.Product && pattern == u.p.FilePattern && pattern != "" {
+	if p.Product == u.p.Product && pattern == u.p.FilePattern && pattern != "" && (!u.installed() || u.have.File == best.File.File) {
 		r.say("Nothing changed.\n")
 		return exitOK
 	}
@@ -202,13 +199,27 @@ func (r *updateRun) changeTo(ctx context.Context, u *updating, change func(*stor
 }
 
 // installChange saves a change that gives the program the file of best, and
-// installs it when the user wants that.
+// installs it when the user wants that. The file is downloaded and checked
+// before anything changes. Between a package and anything else, or another
+// package, the old one is uninstalled before the new one is installed:
+// otherwise both would be there, and relup know only one. Such a change, and
+// one to another product, whose versions can't be compared with the installed
+// one, is made at once or not at all.
 func (r *updateRun) installChange(ctx context.Context, u *updating, best core.Candidate, recent []github.Release, change func(*store.Program)) int {
-	file := safetext.Line(best.File.File)
+	file, isPackage := safetext.Line(best.File.File), core.KindOfFile(best.File.File) == core.Package
 	if !u.installed() {
+		if u.record.Command != "" && isPackage {
+			// Deleted by hand: a package's record would replace the only list
+			// of what else relup added.
+			if err := r.in.UninstallTracked(ctx, u.p, u.record); err != nil {
+				return r.fail("%s: %v", u.p.Name, err)
+			}
+		}
 		return r.save(u, change, "%s: %s from now on.", u.p.Name, file)
 	}
-	replace := u.have.Package != "" || core.KindOfFile(best.File.File) == core.Package
+	p := u.p
+	change(&p)
+	replace := u.have.Package != "" || isPackage
 	question := fmt.Sprintf("Install %s now?", file)
 	if replace {
 		question = fmt.Sprintf("%s has to be uninstalled first. Uninstall it, and install %s?", u.p.Name, file)
@@ -218,33 +229,48 @@ func (r *updateRun) installChange(ctx context.Context, u *updating, best core.Ca
 		return code
 	}
 	switch {
-	case !yes && replace:
+	case !yes && (replace || p.Product != u.p.Product):
 		r.say("Nothing changed.\n")
 		return exitOK
 	case !yes:
 		return r.save(u, change, "%s: %s from the next new version on.", u.p.Name, file)
 	}
+
+	was := u.p
+	u.p = p
+	u.found(core.Check{Search: core.Search{Choice: core.ReleaseChoice{Best: best}, FirstPage: recent}})
+	if u.n.asset, err = r.pickFile(ctx, p.Name, best); err != nil {
+		return r.fail("%v", err)
+	}
+	var code int
+	if u.ready, code = r.prepare(ctx, r.in, r.s, p, best, u.n.asset); code != exitOK || u.ready.Program == "" {
+		return code
+	}
 	if replace {
-		if err := r.in.UninstallTracked(ctx, u.p, u.have); err != nil {
+		if err := r.in.UninstallTracked(ctx, was, u.have); err != nil {
 			if ctx.Err() != nil && errors.Is(err, context.Cause(ctx)) {
 				return exitFailure // stopped: main's exit code says how
 			}
-			return r.fail("%s: %v", u.p.Name, err)
+			return r.fail("%s: %v", p.Name, err)
 		}
-		u.have = store.ProgramState{}
+		u.have, u.n.from = store.ProgramState{}, ""
 	}
-	if err := r.changeProgram(r.lock, u.p.Name, change); err != nil {
+	err = r.changeProgram(r.lock, p.Name, func(q *store.Program) {
+		change(q)
+		q.Inside = u.ready.Chosen
+	})
+	if err != nil {
 		return r.fail("%v", err)
 	}
-	change(&u.p)
-	u.found(core.Check{Search: core.Search{Choice: core.ReleaseChoice{Best: best}, FirstPage: recent}})
-	r.exact = true
-	if r.chooseFile(ctx, u); u.out == outPending {
-		r.install(ctx, []*updating{u})
+	if !replace || isPackage || r.mayPlace(ctx, u) {
+		us := []*updating{u}
+		if r.placeFiles(ctx, us); ctx.Err() == nil {
+			r.placePackages(ctx, us)
+		}
 	}
 	there := u.out == outInstalled || u.out == outUpdated || u.out == outCurrent
 	if replace && !there {
-		r.say("%s isn't installed now: '%s update %s' tries again.\n", u.p.Name, name, u.p.Name)
+		r.say("%s isn't installed now: '%s update %s' tries again.\n", p.Name, name, p.Name)
 	}
 	return r.exit
 }

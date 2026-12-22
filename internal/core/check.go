@@ -352,9 +352,7 @@ func FindVersion(ctx context.Context, s *github.Session, p store.Program, t Targ
 	either := func(r github.Release, ver string) FileChoice {
 		c := match(r, ver)
 		if !c.Found() && p.FilePattern != "" {
-			if c = ChooseFile(assetNames(r), ver, t, FileOptions{SingleFile: p.SingleFile}); c.Kind != KindOfFile(p.FilePattern) {
-				return FileChoice{}
-			}
+			return ChooseFile(assetNames(r), ver, t, FileOptions{Only: KindOfFile(p.FilePattern)})
 		}
 		return c
 	}

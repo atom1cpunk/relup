@@ -1,6 +1,9 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -201,5 +204,182 @@ func TestChangeUnhide(t *testing.T) {
 	code, stderr := w.answer("y\n", "update", "mytool")
 	if body, _ := w.installed("mytool"); code != exitOK || body != script2 {
 		t.Errorf("update = %d, %q, installed %q; want it as mytool", code, stderr, body)
+	}
+}
+
+// tarWith returns an archive of files that can be run, in order.
+func tarWith(t *testing.T, files map[string]string, order ...string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	for _, name := range order {
+		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(files[name]))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(files[name])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// TestChangeProductNotNow checks that another product, whose versions can't be
+// compared with the installed one, is changed to at once or not at all.
+func TestChangeProductNotNow(t *testing.T) {
+	w := newWorld(t)
+	w.vars["PATH"] = w.dirs().Bin
+	rel := func(id int64, prod, v string) githubtest.Release {
+		return githubtest.Release{ID: id, TagName: prod + "-v" + v, PublishedAt: testNow.Add(time.Duration(id) * time.Minute), Assets: []githubtest.Asset{
+			{ID: id * 10, Name: prod + "-" + v + "-linux-amd64", Data: []byte("#!/bin/sh\necho " + prod + v + "\n")}}}
+	}
+	repo := githubtest.Repo{ID: 77, Owner: "o", Name: "suite", Releases: []githubtest.Release{rel(2, "auth", "4.4"), rel(1, "photos", "1.2")}}
+	w.gh.AddRepo(repo)
+	if code, stderr := w.answer("1\ny\n", "add", "o/suite"); code != exitOK {
+		t.Fatalf("add = %d, %q", code, stderr)
+	}
+	name := w.config().Programs[0].Name
+	code, stderr := w.answer("2\n1\n1\nn\n", "change", name)
+	if p := w.config().Programs[0]; code != exitOK || !strings.Contains(stderr, "Nothing changed.") || p.Product != "auth-" {
+		t.Errorf("change, not now = %d, %q, now %+v; want nothing changed", code, stderr, p)
+	}
+	code, stderr = w.answer("2\n1\n1\ny\n", "change", name)
+	if body, st := w.installed(name); code != exitOK || !strings.Contains(body, "photos1.2") || st.Version != "1.2" {
+		t.Fatalf("change = %d, %q, the program is %q; want photos 1.2", code, stderr, body)
+	}
+	repo.Releases = append([]githubtest.Release{rel(3, "photos", "1.3")}, repo.Releases...)
+	w.gh.AddRepo(repo)
+	code, out, stderr := w.run("update")
+	if body, _ := w.installed(name); !strings.Contains(body, "photos1.3") {
+		t.Errorf("update = %d, %q, %q, the program is %q; want photos 1.3", code, out, stderr, body)
+	}
+}
+
+// TestRenamedArchive checks that a program with another name than its own, from
+// change or from add, is still the one an update takes from its archive.
+func TestRenamedArchive(t *testing.T) {
+	t.Run("change", func(t *testing.T) { testRenamedArchive(t, false) })
+	t.Run("add", func(t *testing.T) { testRenamedArchive(t, true) })
+}
+
+func testRenamedArchive(t *testing.T, hidden bool) {
+	w := newWorld(t)
+	w.vars["PATH"] = w.dirs().Bin
+	rel := func(id int64, v string) githubtest.Release {
+		return githubtest.Release{ID: id, TagName: "v" + v, PublishedAt: testNow.Add(time.Duration(id) * time.Minute), Assets: []githubtest.Asset{
+			{ID: id * 10, Name: "tool-" + v + "-linux-amd64.tar", Data: tarWith(t, map[string]string{
+				"suite": "#!/bin/sh\necho suite " + v + "\n", "tool": "#!/bin/sh\necho tool " + v + "\n"}, "suite", "tool")}}}
+	}
+	repo := githubtest.Repo{ID: 77, Owner: "o", Name: "suite", Releases: []githubtest.Release{rel(1, "1.0")}}
+	w.gh.AddRepo(repo)
+	if hidden {
+		usr := filepath.Join(t.TempDir(), "usr")
+		w.put(filepath.Join(usr, "tool"), "the distribution's")
+		w.vars["PATH"] += ":" + usr
+		if code, stderr := w.answer("y\n2\nmytool\n", "add", "o/suite"); code != exitOK {
+			t.Fatalf("add = %d, %q", code, stderr)
+		}
+	} else {
+		w.mustAdd("suite")
+		if code, stderr := w.answer("4\nmytool\n", "change", "tool"); code != exitOK {
+			t.Fatalf("change = %d, %q", code, stderr)
+		}
+	}
+	repo.Releases = append([]githubtest.Release{rel(2, "2.0")}, repo.Releases...)
+	w.gh.AddRepo(repo)
+	w.person = false
+	code, out, stderr := w.run("update")
+	starter, err := os.ReadFile(filepath.Join(w.dirs().Bin, "mytool"))
+	if err != nil || !strings.Contains(string(starter), "mytool-2.0/tool'") {
+		t.Errorf("update = %d, %q, %q: mytool is now %q, %v; want tool 2.0", code, out, stderr, starter, err)
+	}
+}
+
+// TestChangeAgain checks that a change whose download failed can be made again.
+func TestChangeAgain(t *testing.T) {
+	w := changeWorld(t, true) // app-linux-amd64 is installed
+	w.gh.FailAssetsNext(1, http.StatusBadGateway)
+	if code, stderr := w.answer("1\n3\ny\n", "change", "app"); code != exitFailure {
+		t.Fatalf("change with the download failing = %d, %q", code, stderr)
+	}
+	_, out, _ := w.run("update", "app")
+	code, stderr := w.answer("1\n3\ny\n", "change", "app")
+	if body, _ := w.installed("app"); body != script2 {
+		t.Errorf("update printed %q; change again = %d, %q; the program is %q; want the archive's", out, code, stderr, body)
+	}
+}
+
+// TestChangeKeepsProgram checks that the old program stays when the new file
+// can't be downloaded.
+func TestChangeKeepsProgram(t *testing.T) {
+	w := changeWorld(t, false) // the package is installed
+	w.gh.FailAssetsNext(1, http.StatusBadGateway)
+	code, stderr := w.answer("1\n2\ny\n", "change", "app")
+	if body, _ := w.installed("app"); body == "" && w.packages() == "" {
+		t.Errorf("change = %d, %q: neither the package nor the file is installed", code, stderr)
+	}
+}
+
+// TestChangeDeletedByHand checks that the menu entry goes when a program that
+// was deleted by hand becomes a package.
+func TestChangeDeletedByHand(t *testing.T) {
+	w := packageWorld(t, "", "install")
+	w.vars["PATH"] = w.dirs().Bin
+	w.gh.AddRepo(githubtest.Repo{ID: 77, Owner: "o", Name: "app", Releases: []githubtest.Release{
+		{ID: 1, TagName: "v1.0", PublishedAt: testNow, Assets: []githubtest.Asset{{ID: 10, Name: "app-x86_64.AppImage", Data: elfHeader(true)}}}}})
+	w.mustAdd("app")
+	_, st := w.installed("app")
+	if st.Menu.Path == "" {
+		t.Fatalf("no menu entry: %+v", st)
+	}
+	if err := os.Remove(st.Command); err != nil {
+		t.Fatal(err)
+	}
+	w.gh.AddRepo(githubtest.Repo{ID: 77, Owner: "o", Name: "app", Releases: []githubtest.Release{
+		{ID: 2, TagName: "v1.1", PublishedAt: testNow, Assets: []githubtest.Asset{
+			{ID: 20, Name: "app-x86_64.AppImage", Data: elfHeader(true)}, {ID: 21, Name: "app.x86_64.rpm", Data: []byte("app\t(none):1.1-1\tx86_64\n")}}}}})
+	c1, e1 := w.answer("1\n1\n", "change", "app")
+	c2, e2 := w.answer("y\n", "update", "app")
+	c3, e3 := w.answer("1\n", "remove", "app")
+	if _, err := os.Stat(st.Menu.Path); err == nil {
+		t.Errorf("change = %d, %q; update = %d, %q; remove = %d, %q: %s is still there", c1, e1, c2, e2, c3, e3, st.Menu.Path)
+	}
+}
+
+// TestChangeNameMenuLeft checks renaming to the name of a menu entry relup
+// left behind when it stopped tracking a program.
+func TestChangeNameMenuLeft(t *testing.T) {
+	w := installWorld(t)
+	w.addRelease(30, "a", "zed-x86_64.AppImage", elfHeader(true))
+	w.addRelease(31, "b", "zen-x86_64.AppImage", elfHeader(true))
+	w.mustAdd("a")
+	w.answer("2\n", "remove", "zed") // stop tracking
+	if err := os.Remove(filepath.Join(w.dirs().Bin, "zed")); err != nil {
+		t.Fatal(err)
+	}
+	w.mustAdd("b")
+	code, stderr := w.answer("4\nzed\n", "change", "zen")
+	_, st := w.installed("zed")
+	entry, err := os.ReadFile(st.Menu.Path)
+	if err != nil || !strings.Contains(string(entry), `Exec="`+st.Command+`"`) {
+		t.Errorf("change = %d, %q: the command is %s, its menu entry %q", code, stderr, st.Command, entry)
+	}
+}
+
+// TestChangeNameMenuTaken checks that nothing is renamed when the menu entry
+// of that name is the user's own.
+func TestChangeNameMenuTaken(t *testing.T) {
+	w := installWorld(t)
+	w.addRelease(31, "b", "zen-x86_64.AppImage", elfHeader(true))
+	w.mustAdd("b")
+	entry := w.put(filepath.Join(w.dirs().DataHome, "applications", "relup-zed.desktop"), "mine")
+	code, stderr := w.answer("4\nzed\n", "change", "zen")
+	if body, st := w.installed("zen"); code != exitFailure || body == "" || st.Name != "zen" || w.config().Programs[0].Name != "zen" {
+		t.Errorf("change = %d, %q, recorded %+v; want zen left as it was", code, stderr, st)
+	}
+	if data, _ := os.ReadFile(entry); string(data) != "mine" {
+		t.Errorf("the user's entry is %q", data)
 	}
 }

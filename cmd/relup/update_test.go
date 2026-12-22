@@ -405,3 +405,53 @@ func TestUpdateRemovesOldFolders(t *testing.T) {
 		t.Errorf("recorded %+v; want the old folder forgotten", st)
 	}
 }
+
+// TestUpdateKeepsKind checks that a program added before it had a file keeps
+// the kind it was first installed as, so it's never there twice.
+func TestUpdateKeepsKind(t *testing.T) {
+	w := packageWorld(t, "", "install")
+	w.vars["PATH"] = w.dirs().Bin
+	app := func(id int64, v string, pre bool) githubtest.Release {
+		return githubtest.Release{ID: id, TagName: "v" + v, Prerelease: pre, PublishedAt: testNow.Add(time.Duration(id) * time.Minute), Assets: []githubtest.Asset{
+			{ID: id * 10, Name: "app-" + v + "-x86_64.AppImage", Data: elfHeader(true)}}}
+	}
+	repo := githubtest.Repo{ID: 77, Owner: "o", Name: "app", Releases: []githubtest.Release{app(1, "1.0-beta.1", true)}}
+	w.gh.AddRepo(repo)
+	if code, stderr := w.answer("n\n", "add", "o/app"); code != exitOK {
+		t.Fatalf("add = %d, %q", code, stderr)
+	}
+	repo.Releases = append([]githubtest.Release{app(2, "1.0", false)}, repo.Releases...)
+	w.gh.AddRepo(repo)
+	if code, stderr := w.answer("y\nn\n", "update", "app"); code != exitOK {
+		t.Fatalf("update = %d, %q", code, stderr)
+	}
+	if _, st := w.installed("app"); st.Command == "" {
+		t.Fatalf("not installed: %+v", st)
+	}
+	r := app(3, "1.1", false)
+	r.Assets = append(r.Assets, githubtest.Asset{ID: 31, Name: "app-1.1.x86_64.rpm", Data: []byte("app\t(none):1.1-1\tx86_64\n")})
+	repo.Releases = append([]githubtest.Release{r}, repo.Releases...)
+	w.gh.AddRepo(repo)
+	code, stderr := w.answer("", "update", "app")
+	body, st := w.installed("app")
+	if body != "" && w.packages() != "" {
+		t.Errorf("update = %d, %q: both the AppImage in ~/.local/bin and the package %q are installed; recorded command %q, package %q", code, stderr, w.packages(), st.Command, st.Package)
+	}
+}
+
+// TestUpdatePackageNumbering checks that a package relup didn't install is
+// compared with the version inside the new one, not with the tag.
+func TestUpdatePackageNumbering(t *testing.T) {
+	w := packageWorld(t, "app\t(none):2025.9-1\tx86_64\n", "refuse")
+	rel := func(id int64, tag, v string) githubtest.Release {
+		return githubtest.Release{ID: id, TagName: tag, PublishedAt: testNow.Add(time.Duration(id) * time.Minute), Assets: []githubtest.Asset{
+			{ID: id * 10, Name: "app.x86_64.rpm", Data: []byte("app\t(none):" + v + "-1\tx86_64\n")}}}
+	}
+	w.gh.AddRepo(githubtest.Repo{ID: 77, Owner: "o", Name: "app", Releases: []githubtest.Release{rel(1, "v5.2", "2026.1")}})
+	w.answer("y\n", "add", "o/app") // 2025.9 is there already; no to dnf
+	w.put(filepath.Join(w.home, "dnf"), "install")
+	code, stderr := w.answer("", "update", "app")
+	if db := w.packages(); !strings.Contains(db, "2026.1") {
+		t.Errorf("update = %d, %q, installed %q; want 2026.1", code, stderr, db)
+	}
+}

@@ -107,7 +107,7 @@ func TestFormats(t *testing.T) {
 				`"single_file":false,"file_pattern":"","inside":"","menu":"","report_only":false,"pinned":"","skipped":[]}]}`},
 		{"state.json", State{Format: StateFormat, Programs: []ProgramState{{}}},
 			`{"format":1,"programs":[{"name":"","version":"","released":"0001-01-01T00:00:00Z","installed":"0001-01-01T00:00:00Z",` +
-				`"sha256":"","no_digest":false,"package":"","package_version":"","command":"","folder":{"path":"","files":[]},"old":[],"menu":{"path":"","icon":""}}]}`},
+				`"sha256":"","no_digest":false,"file":"","package":"","package_version":"","command":"","folder":{"path":"","files":[]},"old":[],"menu":{"path":"","icon":""}}]}`},
 	} {
 		got, err := json.Marshal(tt.value)
 		if err != nil || string(got) != tt.want {

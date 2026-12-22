@@ -31,11 +31,13 @@ const (
 
 // An updating program is one program of an update run.
 type updating struct {
-	p     store.Program
-	n     newProgram
-	have  store.ProgramState // what's installed; empty for nothing
-	ready core.Ready
-	out   outcome
+	p    store.Program
+	n    newProgram
+	have store.ProgramState // what's installed; empty for nothing
+	// record is what relup recorded, whether it's still installed or not.
+	record store.ProgramState
+	ready  core.Ready
+	out    outcome
 }
 
 func (u *updating) installed() bool { return u.have.Name != "" }
@@ -136,6 +138,7 @@ func (a *app) withPrograms(ctx context.Context, args []string, work func(*update
 	var us []*updating
 	for _, p := range programs {
 		u := &updating{p: p}
+		u.record, _ = st.Program(p.Name)
 		us = append(us, u)
 		if u.have, err = core.InstalledNow(ctx, sys, st, p.Name); err != nil {
 			r.failed(u, err)
@@ -266,6 +269,9 @@ func (r *updateRun) decide(ctx context.Context, u *updating, c core.Check) {
 	case c.CantCompare && u.have.Package == "": // a package's file tells
 		r.say("%s: %s and %s can't be compared.\n", u.p.Name, u.have.Version, u.n.best.Version)
 		r.end(u, outUnclear, exitOK)
+	case c.InstalledNewer && u.have.Package != "" && u.have.SHA256 == "" && r.person:
+		// Not from a release relup installed: its version and the tag may be
+		// numbered differently, so the package's file tells.
 	case !c.Update && !c.CantCompare:
 		r.end(u, outCurrent, exitOK)
 	}
@@ -288,7 +294,9 @@ func (r *updateRun) chooseFile(ctx context.Context, u *updating) {
 		return
 	}
 	u.n.asset = asset
-	if u.n.best.File.File == "" && !r.exact { // the user chose: remembered for later releases
+	// Remembered for later releases: what the user chose, but for one version
+	// that is pinned, and the kind of file a program first gets.
+	if u.n.best.File.File == "" && !r.exact || u.p.FilePattern == "" {
 		pattern := core.FilePattern(asset.Name, u.n.best.Version, r.t)
 		if err := r.changeProgram(r.lock, u.p.Name, func(p *store.Program) { p.FilePattern = pattern }); err != nil {
 			r.failed(u, err)

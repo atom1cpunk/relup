@@ -206,6 +206,23 @@ func inIconFolder(name string) bool {
 // it would use.
 var ErrMenuTaken = errors.New("there is a menu entry with this name already")
 
+func entryPath(d store.Dirs, tool, name string) string {
+	return filepath.Join(d.DataHome, "applications", tool+"-"+name+".desktop")
+}
+
+// CheckMenu returns ErrMenuTaken when the menu entry for the program called
+// name, started by command, would replace one that isn't relup's. One that
+// starts the same command is relup's: from before the program was removed
+// from its list.
+func CheckMenu(d store.Dirs, tool, name, command string) error {
+	path := entryPath(d, tool, name)
+	text, err := os.ReadFile(path) //nolint:gosec // G304: a menu entry by relup's own naming
+	if errors.Is(err, fs.ErrNotExist) || strings.Contains(string(text), "\nExec="+escape(quoteExec(command))) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrMenuTaken, path)
+}
+
 // PlaceMenu writes the menu entry of the program called name, which command
 // starts, and its icon; before is what relup wrote for it earlier, which it
 // replaces. tool is relup's own name.
@@ -213,14 +230,11 @@ func PlaceMenu(d store.Dirs, tool, name, command string, m Menu, before store.Me
 	fail := func(err error) (store.MenuEntry, error) {
 		return before, fmt.Errorf("adding %s to the menu: %w", name, err)
 	}
-	folder := filepath.Join(d.DataHome, "applications")
-	now := store.MenuEntry{Path: filepath.Join(folder, tool+"-"+name+".desktop")}
-	text, err := os.ReadFile(now.Path)
-	// One that starts the same command is relup's too: from before the
-	// program was removed from its list and added again.
-	ours := before.Path == now.Path || strings.Contains(string(text), "\nExec="+escape(quoteExec(command)))
-	if !errors.Is(err, fs.ErrNotExist) && !ours {
-		return fail(fmt.Errorf("%w: %s", ErrMenuTaken, now.Path))
+	now := store.MenuEntry{Path: entryPath(d, tool, name)}
+	if before.Path != now.Path {
+		if err := CheckMenu(d, tool, name, command); err != nil {
+			return fail(err)
+		}
 	}
 	if m.Icon != nil {
 		now.Icon = filepath.Join(d.Data, "icons", name+m.IconExt)
@@ -231,7 +245,7 @@ func PlaceMenu(d store.Dirs, tool, name, command string, m Menu, before store.Me
 			return fail(err)
 		}
 	}
-	if err := store.MkdirPrivate(folder); err != nil {
+	if err := store.MkdirPrivate(filepath.Dir(now.Path)); err != nil {
 		return fail(err)
 	}
 	if err := store.WriteFile(now.Path, []byte(entryText(name, command, now.Icon, m))); err != nil {
@@ -250,10 +264,10 @@ func RenameMenu(d store.Dirs, tool, name, was, command string, e store.MenuEntry
 	fail := func(err error) (store.MenuEntry, error) {
 		return e, fmt.Errorf("renaming the menu entry %s: %w", e.Path, err)
 	}
-	now := store.MenuEntry{Path: filepath.Join(d.DataHome, "applications", tool+"-"+name+".desktop")}
-	if _, err := os.Lstat(now.Path); !errors.Is(err, fs.ErrNotExist) {
-		return fail(fmt.Errorf("%w: %s", ErrMenuTaken, now.Path))
+	if err := CheckMenu(d, tool, name, command); err != nil {
+		return fail(err)
 	}
+	now := store.MenuEntry{Path: entryPath(d, tool, name)}
 	text, err := os.ReadFile(e.Path)
 	if err != nil {
 		return fail(err)

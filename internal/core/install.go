@@ -100,7 +100,7 @@ func (in *Installer) Prepare(ctx context.Context, s *github.Session, p store.Pro
 		return Ready{}, err
 	}
 	r := Ready{Program: a.Name, file: file, state: store.ProgramState{
-		Version: c.Version, Released: c.Release.Published, Installed: in.now, SHA256: sum, NoDigest: a.Digest == "",
+		Version: c.Version, Released: c.Release.Published, Installed: in.now, SHA256: sum, NoDigest: a.Digest == "", File: a.Name,
 	}}
 	switch KindOfFile(a.Name) {
 	case Package:
@@ -379,7 +379,7 @@ func (in *Installer) FindExisting(ctx context.Context, p store.Program, releases
 
 // Adopt records the file FindExisting recognised as the installed program.
 func (in *Installer) Adopt(p store.Program, c Candidate) error {
-	st := store.ProgramState{Name: p.Name, Version: c.Version, Released: c.Release.Published, Installed: in.now, Command: filepath.Join(in.dirs.Bin, p.Name)}
+	st := store.ProgramState{Name: p.Name, Version: c.Version, Released: c.Release.Published, Installed: in.now, Command: filepath.Join(in.dirs.Bin, p.Name), File: c.File.File}
 	for _, a := range c.Release.Assets {
 		if a.Name == c.File.File {
 			st.SHA256 = strings.ToLower(strings.TrimPrefix(a.Digest, "sha256:"))

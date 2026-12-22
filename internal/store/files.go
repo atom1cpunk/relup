@@ -74,6 +74,7 @@ type ProgramState struct {
 	Installed time.Time `json:"installed"` // when relup installed it, or first saw it
 	SHA256    string    `json:"sha256"`    // of the downloaded file, in hex
 	NoDigest  bool      `json:"no_digest"` // GitHub had no digest to check it with
+	File      string    `json:"file"`      // that file's name
 	// Package is the name of the installed package, "" for a single file,
 	// and PackageVersion its version in the package database, as relup last
 	// saw it.

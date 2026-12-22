@@ -88,9 +88,9 @@ When an old program folder is removed, only the files relup put there are delete
 
 ### 3.6 Updating and removing
 
-- `update` takes named programs or all. It downloads and checks everything first, then installs single files, then packages. One failure doesn't stop the others. Without names, programs that aren't installed are left out; a named one is offered.
+- `update` takes named programs or all. It downloads and checks everything first, then installs single files, then packages. One failure doesn't stop the others. Without names, programs that aren't installed are left out; a named one is offered, unless it's pinned.
 - `remove` asks one question with two choices: uninstall, or stop tracking and leave everything as it is. Uninstalling deletes the program and the menu entry and icon relup added, or removes the package with `dnf remove`, `apt-get remove` or `pacman -R`. Nothing else is deleted or looked for. `--yes` uninstalls. A program running from its folder must be closed first.
-- `change` to a file of another kind, a package for a single file or the other way round, uninstalls the old one first, so there are never two.
+- `change` downloads and checks the new file before anything changes. From or to a package, it then uninstalls the old one before installing the new one, so there are never two.
 - `self-update` replaces relup with its newest release. `check` and `update` say when there is one; relup never updates itself unasked. The new version must run and say its version before it replaces the old one. Development builds don't update.
 
 ### 3.7 Commands
