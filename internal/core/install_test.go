@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -406,5 +407,21 @@ func TestInstallKeepsLibrary(t *testing.T) {
 	}
 	if st := w.state(); st.Folder.Path == "" {
 		t.Errorf("installed %s alone, folders %v; lib/libssl.so.1.1 was thrown away, want the folder kept", st.Command, w.apps())
+	}
+}
+
+// TestInstallStartScript checks a program started by a script that looks for
+// it next to itself.
+func TestInstallStartScript(t *testing.T) {
+	w := newInstallWorld(t, map[string][]byte{"app-1.0.tar": tarball(t,
+		"app/app", "#!/bin/sh\nexec \"$(dirname \"$0\")/app-bin\"\n",
+		"app/app-bin", "#!/bin/sh\necho started\n")})
+	command, err := w.install(t.Context(), "1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.CommandContext(t.Context(), command).CombinedOutput()
+	if err != nil || string(out) != "started\n" {
+		t.Errorf("running %s = %q, %v; want it to start", command, out, err)
 	}
 }

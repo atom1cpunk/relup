@@ -78,7 +78,7 @@ These rules prevent accidents. They aren't more security layers.
 
 **Single files.** One program or AppImage, as `~/.local/bin/<name>`. It must be a program for this processor, an AppImage, or a script with a `#!` line. A name that would hide an existing command is refused and another is asked for.
 
-**Archives** (`.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.zip`). If the program stands alone, only it is installed. If it needs its folder (Zen), the folder goes to `~/.local/share/relup/apps/<name>-<version>/` with a link in `~/.local/bin`. An update unpacks the new folder, switches the link, then removes the old one, or leaves it for a later run while the program is still running.
+**Archives** (`.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.zip`). If the program stands alone, only it is installed. If it needs its folder (Zen), the folder goes to `~/.local/share/relup/apps/<name>-<version>/` with a link in `~/.local/bin`; a program that is a script gets a two-line starter script instead, since through a link it may not find its own files. A `.tar.xz` is unpacked with the system's `xz`. An update unpacks the new folder, switches the link or starter, then removes the old one, or leaves it for a later run while the program is still running.
 
 **Menu entries** for graphical programs, offered once. relup writes its own entry from the name, icon and file types; it never copies the program's `.desktop` file as it is. An AppImage is asked to unpack its own entry and icon; one that can't gets a plain entry with no icon.
 
@@ -126,7 +126,7 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 
 ## 5. How it's built
 
-- Standard library first. Dependencies: `golang.org/x/term` and `x/sys`; `ulikunitz/xz` and `klauspost/compress` for archives; `go-cmp` in tests; a TUI library in phase 7. `go-crypto` goes.
+- Standard library first. Dependencies: `golang.org/x/term` and `x/sys`; `klauspost/compress` for `.tar.zst`; `go-cmp` in tests; a TUI library in phase 7. `go-crypto` goes.
 - The core never prints or reads. It asks and reports through one small interface, implemented by the commands, the TUI, and a fake in tests.
 - Tests use a fake GitHub server and fake package tools. Real installs are checked by hand with `LIVE-CHECKLIST.md`.
 
@@ -172,6 +172,5 @@ The first attempt spent phase 3 on signatures and keys. About 170 review finding
 ## 8. Open
 
 - The TUI's design, at the start of phase 7.
-- 4a, from the review: a program started by a script that looks for its files next to itself doesn't start through a link; a `.tar.xz` made with xz's x86 filter can't be unpacked by the xz library.
 - For 4c: "only report new versions" isn't saved yet, so `update` couldn't tell; old folders of a program that was running are removed only when that program is installed again.
 - Zen's rolling build is now tagged `twilight-1`, which looks like a version, so `add` offers it as a second program (seen 2026-12-22).

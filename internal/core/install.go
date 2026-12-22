@@ -84,6 +84,7 @@ type Ready struct {
 	// folder is the unpacked archive of a program that needs it, and inside
 	// the program's path in it.
 	folder, inside string
+	script         bool // that program is a script
 }
 
 // Prepare downloads the file a of the release c for the program p, checks
@@ -164,7 +165,7 @@ func (in *Installer) unpack(ctx context.Context, p store.Program, r *Ready) erro
 		return err
 	}
 	in.ui.Say(fmt.Sprintf("Unpacking %s…", p.Name)) // a large .tar.xz takes many seconds
-	if err := install.Unpack(ctx, r.file, dir); err != nil {
+	if err := install.Unpack(ctx, in.sys.Tools, r.file, dir); err != nil {
 		return err
 	}
 	found, err := install.Look(os.DirFS(dir), []string{p.Inside, p.Name, p.Repo}, in.goarch)
@@ -192,7 +193,14 @@ func (in *Installer) unpack(ctx context.Context, p store.Program, r *Ready) erro
 		return nil
 	}
 	r.file, r.folder, r.inside = "", dir, found.Program
-	return nil
+	f, err := os.Open(filepath.Join(dir, filepath.FromSlash(found.Program))) //nolint:gosec // G304: a file Look found in dir
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	kind, err := install.KindOf(f, in.goarch)
+	r.script = kind == install.Script
+	return err
 }
 
 // Place puts a prepared program in place of the version before it, if any,
@@ -213,7 +221,11 @@ func (in *Installer) Place(ctx context.Context, p store.Program, r Ready) (comma
 			if err != nil {
 				return err
 			}
-			st.Command, err = in.places.LinkCommand(filepath.Join(st.Folder.Path, filepath.FromSlash(r.inside)), p.Name)
+			start := in.places.LinkCommand
+			if r.script {
+				start = in.places.PlaceStarter
+			}
+			st.Command, err = start(filepath.Join(st.Folder.Path, filepath.FromSlash(r.inside)), p.Name)
 			if err != nil {
 				_, rmErr := in.places.RemoveFolder(st.Folder)
 				return errors.Join(err, rmErr)

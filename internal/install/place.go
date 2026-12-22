@@ -25,15 +25,28 @@ type Places struct {
 // either the old file or the new one, whole; a running program goes on with
 // the old one.
 func (p Places) PlaceFile(src, name string) (command string, err error) {
-	if err := os.MkdirAll(p.Bin, dirMode); err != nil { //nolint:gosec // G301: ~/.local/bin is an ordinary folder of the user's
-		return "", fmt.Errorf("installing %s: %w", name, err)
-	}
-	command = filepath.Join(p.Bin, name)
 	in, err := os.Open(src) //nolint:gosec // G304: the checked download
 	if err != nil {
 		return "", fmt.Errorf("installing %s: %w", name, err)
 	}
 	defer func() { _ = in.Close() }()
+	return p.placeCommand(in, name)
+}
+
+// PlaceStarter makes the command name a small script that starts the script
+// at target, replacing what has that name, and returns its path. A link
+// won't do for a script: it's told the link's path as its own, and may look
+// for its program there.
+func (p Places) PlaceStarter(target, name string) (command string, err error) {
+	quoted := "'" + strings.ReplaceAll(target, "'", `'\''`) + "'"
+	return p.placeCommand(strings.NewReader("#!/bin/sh\nexec "+quoted+` "$@"`+"\n"), name)
+}
+
+func (p Places) placeCommand(in io.Reader, name string) (command string, err error) {
+	if err := os.MkdirAll(p.Bin, dirMode); err != nil { //nolint:gosec // G301: ~/.local/bin is an ordinary folder of the user's
+		return "", fmt.Errorf("installing %s: %w", name, err)
+	}
+	command = filepath.Join(p.Bin, name)
 	tmp, err := os.CreateTemp(p.Bin, "."+name+".tmp-*")
 	if err != nil {
 		return "", fmt.Errorf("installing %s: %w", name, err)
@@ -66,7 +79,7 @@ func (p Places) PlaceFile(src, name string) (command string, err error) {
 // PlaceFolder installs the unpacked archive in the folder unpacked, which
 // must be on the same disk as p.Apps, as <name>-<version>, or with a number
 // after it when that's taken. program is its program's path in the folder.
-// Nothing runs it yet: LinkCommand does that.
+// Nothing runs it yet: LinkCommand or PlaceStarter does that.
 func (p Places) PlaceFolder(unpacked, program, name, version string) (store.Folder, error) {
 	fail := func(err error) (store.Folder, error) {
 		return store.Folder{}, fmt.Errorf("installing %s: %w", name, err)

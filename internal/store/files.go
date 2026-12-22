@@ -73,8 +73,9 @@ type ProgramState struct {
 	// saw it.
 	Package        string `json:"package"`
 	PackageVersion string `json:"package_version"`
-	// Command is the program's path in Dirs.Bin: the program itself, or a
-	// link to it when it needs its Folder. "" for a package.
+	// Command is the program's path in Dirs.Bin: the program itself, or
+	// what starts it when it needs its Folder: a link, or a small script
+	// when the program is a script too. "" for a package.
 	Command string `json:"command"`
 	Folder  Folder `json:"folder"`
 	// Old are the folders of earlier versions that couldn't be removed when

@@ -3,6 +3,7 @@ package install
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -191,5 +192,22 @@ func TestRunningThroughLink(t *testing.T) {
 	}
 	if !Running(proc, filepath.Join(share, "relup", "apps", "zen-1")) {
 		t.Error("Running() = false for a running program whose folder is reached through a link, want true")
+	}
+}
+
+// TestPlaceStarter starts a script that looks for its program next to
+// itself, from a folder with a quote in its name.
+func TestPlaceStarter(t *testing.T) {
+	p := places(t)
+	folder := filepath.Join(p.Apps, "it's $x")
+	target := write(t, filepath.Join(folder, "app"), "#!/bin/sh\nexec \"$(dirname \"$0\")/app-bin\" \"$@\"\n", 0o755)
+	write(t, filepath.Join(folder, "app-bin"), "#!/bin/sh\nprintf '%s,' \"$@\"\n", 0o755)
+	command, err := p.PlaceStarter(target, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.CommandContext(t.Context(), command, "one two", "3").CombinedOutput()
+	if err != nil || string(out) != "one two,3," {
+		t.Errorf("the command = %q, %v; want the program started with both arguments", out, err)
 	}
 }

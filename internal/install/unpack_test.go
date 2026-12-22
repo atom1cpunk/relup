@@ -12,12 +12,34 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/klauspost/compress/zstd"
-	"github.com/ulikunitz/xz"
+
+	"github.com/atom1cpunk/relup/internal/system"
 )
+
+// tools are the system's own: xz is one of them.
+var tools = system.NewTools("/")
+
+// xzOf compresses data with the system's xz and the options args.
+func xzOf(t *testing.T, data []byte, args ...string) []byte {
+	t.Helper()
+	path, err := tools.Path("xz")
+	if err != nil {
+		t.Skip(err)
+	}
+	cmd := exec.CommandContext(t.Context(), path, append(args, "--stdout")...)
+	cmd.Stdin = bytes.NewReader(data)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
 
 // An entry is one entry of a test archive.
 type entry struct {
@@ -155,7 +177,7 @@ func TestUnpack(t *testing.T) {
 	}
 	plain := tarOf(t, entries)
 	gz := compress(t, plain, func(w io.Writer) (io.WriteCloser, error) { return gzip.NewWriter(w), nil })
-	xzd := compress(t, plain, func(w io.Writer) (io.WriteCloser, error) { return xz.NewWriter(w) })
+	xzd := xzOf(t, plain)
 	zst := compress(t, plain, func(w io.Writer) (io.WriteCloser, error) { return zstd.NewWriter(w) })
 	bz2, err := os.ReadFile("testdata/app.tar.bz2")
 	if err != nil {
@@ -165,12 +187,12 @@ func TestUnpack(t *testing.T) {
 		ending string
 		data   []byte
 	}{
-		{".tar", plain}, {".tar.gz", gz}, {".tgz", gz}, {".tar.xz", xzd}, {".txz", xzd},
+		{".tar", plain}, {".tar.gz", gz}, {".tgz", gz}, {".tar.xz", xzd}, {".txz", xzd}, {".tar.xz", xzOf(t, plain, "--x86", "--lzma2=preset=6")},
 		{".tar.zst", zst}, {".tzst", zst}, {".zip", zipOf(t, entries)}, {".tar.bz2", bz2}, {".tbz2", bz2},
 	} {
 		t.Run(tt.ending, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := Unpack(t.Context(), save(t, tt.ending, tt.data), dir); err != nil {
+			if err := Unpack(t.Context(), tools, save(t, tt.ending, tt.data), dir); err != nil {
 				t.Fatalf("Unpack() = %v", err)
 			}
 			if diff := cmp.Diff(want, tree(t, dir)); diff != "" {
@@ -219,7 +241,7 @@ func TestUnpackOutside(t *testing.T) {
 				if ending == ".zip" {
 					data = zipOf
 				}
-				if err := Unpack(t.Context(), save(t, ending, data(t, tt.entries(outside))), dir); err == nil {
+				if err := Unpack(t.Context(), tools, save(t, ending, data(t, tt.entries(outside))), dir); err == nil {
 					t.Error("Unpack() = nil, want an error")
 				}
 				left, err := os.ReadDir(outside)
@@ -238,12 +260,37 @@ func TestUnpackBroken(t *testing.T) {
 	plain := tarOf(t, []entry{{name: "run", mode: 0o755, body: body}})
 	gz := compress(t, plain, func(w io.Writer) (io.WriteCloser, error) { return gzip.NewWriter(w), nil })
 	for ending, data := range map[string][]byte{".tar": plain, ".tar.gz": gz, ".zip": zipOf(t, []entry{{name: "run", mode: 0o755, body: body}})} {
-		if err := Unpack(t.Context(), save(t, ending, data[:len(data)/2]), t.TempDir()); err == nil {
+		if err := Unpack(t.Context(), tools, save(t, ending, data[:len(data)/2]), t.TempDir()); err == nil {
 			t.Errorf("Unpack(half of a %s) = nil, want an error", ending)
 		}
 	}
-	if err := Unpack(t.Context(), save(t, ".rar", plain), t.TempDir()); err == nil {
+	if err := Unpack(t.Context(), tools, save(t, ".rar", plain), t.TempDir()); err == nil {
 		t.Error("Unpack(a .rar) = nil, want an error")
+	}
+}
+
+// TestUnpackXzFails checks what's said for a damaged .tar.xz, and without
+// xz; and that an archive refused halfway doesn't wait for xz.
+func TestUnpackXzFails(t *testing.T) {
+	good := xzOf(t, tarOf(t, []entry{{name: "run", mode: 0o755, body: "x"}}))
+	damaged := bytes.Clone(good)
+	damaged[len(damaged)-1] ^= 1 // the end, after the tar's own
+	outside := xzOf(t, tarOf(t, []entry{{name: "../planted", mode: 0o755, body: "x"}, {name: "big", mode: 0o644, body: strings.Repeat("x", 8<<20)}}))
+	for _, tt := range []struct {
+		name  string
+		tools *system.Tools
+		data  []byte
+		want  string
+	}{
+		{"damaged", tools, damaged, "xz"},
+		{"cut short", tools, good[:len(good)/2], "xz"},
+		{"no xz", system.NewTools("/", t.TempDir()), good, "xz isn't installed"},
+		{"leading outside", tools, outside, "outside the archive's folder"},
+	} {
+		start := time.Now()
+		if err := Unpack(t.Context(), tt.tools, save(t, ".tar.xz", tt.data), t.TempDir()); err == nil || !strings.Contains(err.Error(), tt.want) || time.Since(start) > 5*time.Second {
+			t.Errorf("%s: Unpack() = %v in %v, want %q", tt.name, err, time.Since(start), tt.want)
+		}
 	}
 }
 
@@ -252,9 +299,9 @@ func TestUnpackStopped(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(stop)
 	entries := []entry{{name: "run", mode: 0o755, body: "x"}}
-	for ending, data := range map[string][]byte{".tar": tarOf(t, entries), ".zip": zipOf(t, entries)} {
+	for ending, data := range map[string][]byte{".tar": tarOf(t, entries), ".tar.xz": xzOf(t, tarOf(t, entries)), ".zip": zipOf(t, entries)} {
 		dir := t.TempDir()
-		if err := Unpack(ctx, save(t, ending, data), dir); !errors.Is(err, stop) {
+		if err := Unpack(ctx, tools, save(t, ending, data), dir); !errors.Is(err, stop) {
 			t.Errorf("Unpack(%s) after a stop = %v, want the stop's cause", ending, err)
 		}
 		if got := tree(t, dir); len(got) != 0 {
@@ -276,7 +323,7 @@ func FuzzUnpack(f *testing.F) {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		_ = Unpack(t.Context(), save(t, ending, data), dir)
+		_ = Unpack(t.Context(), tools, save(t, ending, data), dir)
 		if left, err := os.ReadDir(outside); err != nil || len(left) != 1 {
 			t.Errorf("outside the folder: %v, %v", left, err)
 		}
@@ -303,7 +350,7 @@ func TestUnpackSparse(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), "tar", "-cSzf", path, "-C", src, "app").CombinedOutput(); err != nil {
 		t.Skipf("no tar that writes sparse files: %v %s", err, out)
 	}
-	if err := Unpack(t.Context(), path, t.TempDir()); err != nil {
+	if err := Unpack(t.Context(), tools, path, t.TempDir()); err != nil {
 		t.Errorf("Unpack() = %v", err)
 	}
 }

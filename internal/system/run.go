@@ -2,9 +2,12 @@ package system
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -98,6 +101,47 @@ func (t *Tools) Output(ctx context.Context, name string, args []string, okCodes 
 		return nil, code, &RunError{Tool: name, Code: code, Stderr: lastLine(errOut.Bytes()), Err: err}
 	}
 	return out.Bytes(), code, nil
+}
+
+// Filter runs the tool name with args on in, and hands its standard output
+// to read. The tool's failure is the error when there is one: read then saw
+// only part of the output. When ctx ends, the tool is stopped as in Output.
+func (t *Tools) Filter(ctx context.Context, name string, args []string, in *os.File, read func(io.Reader) error) error {
+	path, err := t.Path(name)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // G204: a system tool by absolute path
+	cmd.Env = t.Env()
+	cmd.Dir = "/"
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = stopWait
+	var errOut bytes.Buffer
+	cmd.Stdin, cmd.Stderr = in, &errOut
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return &RunError{Tool: name, Code: -1, Err: err}
+	}
+	readErr := read(out)
+	if readErr == nil {
+		_, readErr = io.Copy(io.Discard, out) // to the end, where the tool finds what's damaged
+	} else if !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		cancel() // the rest isn't wanted
+	}
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		return cmp.Or(readErr, context.Cause(ctx))
+	}
+	if err != nil {
+		return &RunError{Tool: name, Code: cmd.ProcessState.ExitCode(), Stderr: lastLine(errOut.Bytes()), Err: err}
+	}
+	return readErr
 }
 
 func lastLine(b []byte) string {

@@ -18,7 +18,8 @@ import (
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
-	"github.com/ulikunitz/xz"
+
+	"github.com/atom1cpunk/relup/internal/system"
 )
 
 // Modes of what's unpacked and installed. An archive's own modes count only
@@ -37,8 +38,9 @@ const maxLink = 4096
 // an archive with a name that leads outside it, directly or through a link
 // it made, fails. So does one with anything but files, folders and links.
 // After an error dir holds what was unpacked so far. A stop (ctx canceled)
-// ends it with the stop's cause.
-func Unpack(ctx context.Context, path, dir string) error {
+// ends it with the stop's cause. A .tar.xz needs the system's xz, from tools:
+// it's three times as fast as the Go library, which can't read every kind.
+func Unpack(ctx context.Context, tools *system.Tools, path, dir string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return fmt.Errorf("unpacking: %w", err)
@@ -50,9 +52,12 @@ func Unpack(ctx context.Context, path, dir string) error {
 	}
 	defer func() { _ = f.Close() }()
 	src := stoppable{ctx, f}
-	if strings.HasSuffix(path, ".zip") {
+	switch {
+	case strings.HasSuffix(path, ".zip"):
 		err = unzip(src, root)
-	} else {
+	case strings.HasSuffix(path, ".tar.xz"), strings.HasSuffix(path, ".txz"):
+		err = tools.Filter(ctx, "xz", []string{"--decompress", "--stdout"}, f, func(r io.Reader) error { return untar(r, root) })
+	default:
 		err = untarFile(src, path, root)
 	}
 	if ctx.Err() != nil {
@@ -106,12 +111,6 @@ func untarFile(src io.Reader, path string, root *os.Root) error {
 		return untar(r, root)
 	case hasEnding(".tar.bz2", ".tbz2"):
 		return untar(bzip2.NewReader(in), root)
-	case hasEnding(".tar.xz", ".txz"):
-		r, err := xz.NewReader(in)
-		if err != nil {
-			return err
-		}
-		return untar(r, root)
 	case hasEnding(".tar.zst", ".tzst"):
 		r, err := zstd.NewReader(in, zstd.WithDecoderConcurrency(1))
 		if err != nil {
