@@ -190,8 +190,6 @@ func checkStatus(c core.Check, err error, now time.Time) (string, string) {
 	ch := c.Search.Choice
 	var status, word string
 	switch {
-	case len(ch.Unclear) > 0:
-		status, word = fmt.Sprintf("versions %s and %s can't be compared", ch.Unclear[0].Version, ch.Unclear[1].Version), "unclear"
 	case !ch.Found() && c.Search.GaveUp:
 		status, word = fmt.Sprintf("no file for this system in the last %d releases", core.MaxPages*github.PerPage), "none"
 	case !ch.Found():
@@ -234,7 +232,7 @@ func checkNotes(a *app, c core.Check) []string {
 }
 
 // cmdInfo shows everything about one program, or without one, the system
-// check (10a; basic until later phases add installs and keys).
+// check (10a; basic until later phases add installs).
 func cmdInfo(_ context.Context, a *app, args []string) int {
 	if len(args) == 0 {
 		return a.systemInfo()

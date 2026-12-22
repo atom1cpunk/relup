@@ -24,9 +24,9 @@ func TestParseArgs(t *testing.T) {
 
 		// Every global flag, after the command.
 		{
-			[]string{"check", "--yes", "--quiet", "--no-color", "--debug", "--help", "--version"},
+			[]string{"check", "--yes", "--quiet", "--no-color", "--help", "--version"},
 			[]string{"check"},
-			globalFlags{yes: true, quiet: true, noColor: true, debug: true, help: true, version: true},
+			globalFlags{yes: true, quiet: true, noColor: true, help: true, version: true},
 		},
 		{[]string{"check", "-h"}, []string{"check"}, globalFlags{help: true}},
 		{[]string{"check", "--yes=false"}, []string{"check"}, globalFlags{}},

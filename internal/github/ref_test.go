@@ -3,8 +3,6 @@ package github
 import (
 	"strings"
 	"testing"
-
-	"github.com/google/go-cmp/cmp"
 )
 
 func TestParseRef(t *testing.T) {
@@ -84,27 +82,6 @@ func TestParseReleasesDrafts(t *testing.T) {
 	releases, n, err := parseReleases(body)
 	if err != nil || n != 2 || len(releases) != 1 || releases[0].Tag != "v1" {
 		t.Errorf("parseReleases(%s) = %+v, %d, %v; want v1 only, 2 listed", body, releases, n, err)
-	}
-}
-
-// TestParseReleasesUploadTime checks that a file without an upload time
-// is left out: the date rules (6b.6) judge the later of the release's
-// publication and each file's upload, so a missing one would fail open.
-func TestParseReleasesUploadTime(t *testing.T) {
-	body := []byte(`[{"id":1,"tag_name":"v1","published_at":"2026-01-01T00:00:00Z","assets":[` +
-		`{"id":2,"name":"app","created_at":"2026-01-03T00:00:00Z"},` +
-		`{"id":3,"name":"app.sig"},` +
-		`{"id":4,"name":"app.asc","created_at":null}]}]`)
-	releases, _, err := parseReleases(body)
-	if err != nil || len(releases) != 1 {
-		t.Fatalf("parseReleases(%s) = %+v, %v", body, releases, err)
-	}
-	if got := releases[0].Assets; len(got) != 1 || got[0].Name != "app" || got[0].Uploaded.IsZero() {
-		t.Errorf("parseReleases() files = %+v, want only app, with its upload time", got)
-	}
-	// The files left out are named, for the details.
-	if diff := cmp.Diff([]string{"app.sig", "app.asc"}, releases[0].LeftOut); diff != "" {
-		t.Errorf("parseReleases() left out the wrong files (-want +got):\n%s", diff)
 	}
 }
 

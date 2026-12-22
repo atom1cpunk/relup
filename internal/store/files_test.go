@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -104,10 +103,10 @@ func TestFormats(t *testing.T) {
 		want  string
 	}{
 		{"config.json", Config{Format: ConfigFormat, Programs: []Program{{}}},
-			`{"format":4,"programs":[{"name":"","repo_id":0,"owner":"","repo":"","product":"","prefixes":[],"prereleases":false,` +
-				`"single_file":false,"file_pattern":"","trusted_key":"","key_owner":"","key_from":"","key_link":"","declined_keys":[]}]}`},
+			`{"format":1,"programs":[{"name":"","repo_id":0,"owner":"","repo":"","product":"","prefixes":[],"prereleases":false,` +
+				`"single_file":false,"file_pattern":""}]}`},
 		{"state.json", State{Format: StateFormat, Programs: []ProgramState{{}}},
-			`{"format":2,"programs":[{"name":"","key":""}]}`},
+			`{"format":1,"programs":[{"name":""}]}`},
 	} {
 		got, err := json.Marshal(tt.value)
 		if err != nil || string(got) != tt.want {
@@ -308,28 +307,21 @@ func TestLoadTooLarge(t *testing.T) {
 	}
 }
 
-// TestStateKey checks that a program's trusted key is kept in state.json
-// byte for byte, and that a state file of the previous format, which had
-// no programs, is read and upgraded.
-func TestStateKey(t *testing.T) {
+// TestUpdateState checks that a program's record is saved and read back.
+func TestUpdateState(t *testing.T) {
 	d, l := testDirs(t)
-	writeRaw(t, d.StateFile(), `{"format": 1}`)
-	key := []byte{0xc6, 0x33, 0x04, 0x00, 0xff}
 	if err := l.UpdateState(d, func(s *State) error {
-		s.Program("keepassxc").Key = key
-		s.Program("zen") // added empty
+		s.Programs = append(s.Programs, ProgramState{Name: "zen"})
 		return nil
 	}); err != nil {
 		t.Fatalf("UpdateState() returned error %v", err)
 	}
 	s, status, err := LoadState(d)
-	if err != nil || status != Loaded || s.Format != StateFormat {
+	if err != nil || status != Loaded {
 		t.Fatalf("LoadState() = %+v, %v, %v", s, status, err)
 	}
-	if got := s.Program("keepassxc").Key; !bytes.Equal(got, key) {
-		t.Errorf("the stored key = % x, want % x", got, key)
-	}
-	if len(s.Programs) != 2 || len(s.Program("zen").Key) != 0 {
-		t.Errorf("the programs = %+v, want keepassxc and an empty zen", s.Programs)
+	want := State{Format: StateFormat, Programs: []ProgramState{{Name: "zen"}}}
+	if diff := cmp.Diff(want, s); diff != "" {
+		t.Errorf("LoadState() differs (-want +got):\n%s", diff)
 	}
 }

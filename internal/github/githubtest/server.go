@@ -53,7 +53,6 @@ type Release struct {
 	Body        string
 	Draft       bool // never listed: GitHub shows drafts only to the project
 	Prerelease  bool
-	Immutable   bool
 	PublishedAt time.Time
 	Assets      []Asset
 }
@@ -69,10 +68,6 @@ type Asset struct {
 	// NoDigest leaves out the "digest" field, as for files uploaded before
 	// GitHub added digests (GO-PLAN.md, 6c.4).
 	NoDigest bool
-	// UploadedAt is its "created_at"; zero means the release's
-	// PublishedAt. Files are often uploaded after a release is published
-	// (GO-PLAN.md, 6b.6).
-	UploadedAt time.Time
 }
 
 // SignatureMarker is in the query of every redirect to the asset server,
@@ -558,11 +553,7 @@ func (s *Server) releaseJSON(repo Repo, rel Release) map[string]any {
 			"url":                  s.URL + AssetPath(repo.ID, a.ID),
 			"browser_download_url": fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/%s", repo.Owner, repo.Name, rel.TagName, a.Name),
 		}
-		uploaded := a.UploadedAt
-		if uploaded.IsZero() {
-			uploaded = rel.PublishedAt
-		}
-		asset["created_at"] = uploaded.UTC().Format(time.RFC3339)
+		asset["created_at"] = rel.PublishedAt.UTC().Format(time.RFC3339)
 		if !a.NoDigest {
 			sum := sha256.Sum256(a.Data)
 			asset["digest"] = "sha256:" + hex.EncodeToString(sum[:])
@@ -576,7 +567,6 @@ func (s *Server) releaseJSON(repo Repo, rel Release) map[string]any {
 		"body":         rel.Body,
 		"draft":        rel.Draft,
 		"prerelease":   rel.Prerelease,
-		"immutable":    rel.Immutable,
 		"published_at": rel.PublishedAt.UTC().Format(time.RFC3339),
 		"html_url":     fmt.Sprintf("https://github.com/%s/%s/releases/tag/%s", repo.Owner, repo.Name, rel.TagName),
 		"assets":       assets,

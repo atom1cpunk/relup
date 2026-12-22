@@ -26,7 +26,6 @@ import (
 type Hosts struct {
 	API       string   // GitHub's API; the token goes here and nowhere else
 	Downloads []string // the asset hosts GitHub's API redirects release files to
-	KeyServer string   // keys.openpgp.org
 }
 
 // GitHub returns the real hosts. The asset hosts are
@@ -37,7 +36,6 @@ func GitHub() Hosts {
 	return Hosts{
 		API:       "api.github.com",
 		Downloads: []string{"release-assets.githubusercontent.com", "objects.githubusercontent.com"},
-		KeyServer: "keys.openpgp.org",
 	}
 }
 
@@ -47,8 +45,6 @@ const (
 	headerTimeout  = 30 * time.Second // from sending a request to its answer's headers
 	idleTimeout    = 60 * time.Second // a body that sends nothing for this long is stopped
 	maxAPISize     = 32 << 20         // an API answer: 100 releases with their files fit many times
-	maxKeySize     = 8 << 20          // a key file, signatures included
-	maxSmallSize   = 4 << 20          // a checksum list or a signature from a release
 )
 
 // GitHub's documented Accept header, sent with every API request: GitHub's
@@ -73,14 +69,12 @@ type Options struct {
 
 // A Client makes relup's requests.
 type Client struct {
-	hosts        Hosts
-	base         http.RoundTripper
-	token        string
-	userAgent    string
-	idle         time.Duration
-	maxAPISize   int64
-	maxKeySize   int64
-	maxSmallSize int64
+	hosts      Hosts
+	base       http.RoundTripper
+	token      string
+	userAgent  string
+	idle       time.Duration
+	maxAPISize int64
 }
 
 // New returns a Client.
@@ -103,14 +97,12 @@ func New(o Options) *Client {
 		idle = idleTimeout
 	}
 	return &Client{
-		hosts:        o.Hosts,
-		base:         base,
-		token:        o.Token,
-		userAgent:    o.UserAgent,
-		idle:         idle,
-		maxAPISize:   maxAPISize,
-		maxKeySize:   maxKeySize,
-		maxSmallSize: maxSmallSize,
+		hosts:      o.Hosts,
+		base:       base,
+		token:      o.Token,
+		userAgent:  o.UserAgent,
+		idle:       idle,
+		maxAPISize: maxAPISize,
 	}
 }
 
@@ -125,10 +117,8 @@ func (c *Client) WithoutToken() *Client {
 // tokenTransport attaches the token at the lowest level that sends
 // requests, to every request (redirects included) that goes to exactly
 // https://<API host>, and removes any Authorization header from every other:
-// Go's client would otherwise copy it onto redirects (15.9). It is given
-// the token only for API calls, never for another kind of request (a key
-// link redirected to the API host). It also removes the Referer
-// Go's client sets on redirects: the previous link, query and all.
+// Go's client would otherwise copy it onto redirects. It also removes the
+// Referer Go's client sets on redirects: the previous link, query and all.
 type tokenTransport struct {
 	base    http.RoundTripper
 	apiHost string
@@ -209,16 +199,15 @@ var ErrTooLarge = errors.New("larger than allowed")
 // size GitHub listed: a failed download, never a file over a limit.
 var ErrLargerThanDeclared = errors.New("larger than its listed size")
 
-// A row is one kind of request: the hosts it may start at, the hosts its
-// redirects may lead to, and whether it may carry the token.
+// A row is one kind of request: the hosts it may start at, and the hosts
+// its redirects may lead to.
 type row struct {
 	start, redirect func(host string) bool
-	token           bool
 }
 
 func (c *Client) apiRow() row {
 	api := func(h string) bool { return h == c.hosts.API }
-	return row{start: api, redirect: api, token: true}
+	return row{start: api, redirect: api}
 }
 
 // downloadRow is for a release file: it starts at the API, by the file's
@@ -226,19 +215,7 @@ func (c *Client) apiRow() row {
 func (c *Client) downloadRow() row {
 	api := func(h string) bool { return h == c.hosts.API }
 	dl := func(h string) bool { return slices.Contains(c.hosts.Downloads, h) }
-	return row{start: api, redirect: dl, token: true}
-}
-
-func (c *Client) keyServerRow() row {
-	ks := func(h string) bool { return h == c.hosts.KeyServer }
-	return row{start: ks, redirect: ks}
-}
-
-// keyLinkRow is for a key link the user gave: it may start and redirect
-// anywhere, over HTTPS.
-func keyLinkRow() row {
-	any := func(string) bool { return true }
-	return row{start: any, redirect: any}
+	return row{start: api, redirect: dl}
 }
 
 // get sends a GET for u along r's rules, with the idle limit on the answer's
@@ -257,10 +234,7 @@ func (c *Client) get(ctx context.Context, r row, u *url.URL, header http.Header)
 	if c.userAgent != "" {
 		req.Header.Set("User-Agent", c.userAgent)
 	}
-	tr := &tokenTransport{base: c.base, apiHost: c.hosts.API, idle: c.idle, stall: func() { cancel(ErrStalled) }}
-	if r.token {
-		tr.token = c.token
-	}
+	tr := &tokenTransport{base: c.base, apiHost: c.hosts.API, token: c.token, idle: c.idle, stall: func() { cancel(ErrStalled) }}
 	client := &http.Client{
 		Transport: tr,
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
@@ -353,17 +327,6 @@ func (b *idleBody) Close() error {
 	err := b.body.Close()
 	b.cancel(nil)
 	return err
-}
-
-// Redact returns link as relup shows and logs it: without its query,
-// fragment or user name, which may hold a secret; "a link" if it can't be
-// read.
-func Redact(link string) string {
-	u, err := url.Parse(link)
-	if err != nil {
-		return "a link"
-	}
-	return redact(u)
 }
 
 // redact returns u without its query, fragment or user information: what
@@ -460,41 +423,6 @@ func (c *Client) API(ctx context.Context, path string, header http.Header) (*API
 		return nil, fmt.Errorf("reading %s: %w", redact(u), err)
 	}
 	return &APIResponse{Status: resp.StatusCode, Header: resp.Header, Body: body}, nil
-}
-
-// KeyServer fetches path (with its query) from the keyserver.
-func (c *Client) KeyServer(ctx context.Context, path string) ([]byte, error) {
-	u, err := url.Parse("https://" + c.hosts.KeyServer + path)
-	if err != nil {
-		return nil, fmt.Errorf("a keyserver path %q: %v", path, err)
-	}
-	return c.key(ctx, c.keyServerRow(), u)
-}
-
-// KeyLink fetches a key from a link the user gave for one program: HTTPS
-// only, redirects too, to any host (15.9).
-func (c *Client) KeyLink(ctx context.Context, link string) ([]byte, error) {
-	u, err := url.Parse(link)
-	if err != nil {
-		return nil, errors.New("a key link that can't be read") // the parse error would quote it, query and all
-	}
-	return c.key(ctx, keyLinkRow(), u)
-}
-
-func (c *Client) key(ctx context.Context, r row, u *url.URL) ([]byte, error) {
-	resp, err := c.get(ctx, r, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, &StatusError{URL: redact(resp.Request.URL), Status: resp.StatusCode, Header: resp.Header}
-	}
-	body, err := readLimited(resp.Body, c.maxKeySize)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", redact(u), err)
-	}
-	return body, nil
 }
 
 // readLimited reads r whole, failing with ErrTooLarge past limit bytes.

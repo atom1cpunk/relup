@@ -42,21 +42,13 @@ type Release struct {
 	Tag, Name  string
 	Body       string
 	Prerelease bool
-	Immutable  bool
 	// Published is when the release was published; zero if GitHub didn't
-	// say (only drafts, which are left out), which the date rules (6b.6)
-	// must treat as unknown: never as the oldest date, as ordering
-	// releases (core's choosing) may.
+	// say (only drafts, which are left out).
 	Published time.Time
 	// Owner and Repo are the repository's current names, read from the
 	// release's address (4a); empty if it couldn't be read.
 	Owner, Repo string
 	Assets      []Asset
-	// LeftOut names the files left out of Assets because GitHub gave no
-	// upload time for them: the date rules (6b.6) can't judge them. The
-	// verification details name them (6c.9), since a left-out file may
-	// be the one that would have been chosen.
-	LeftOut []string
 }
 
 // An Asset is a file of a release.
@@ -67,10 +59,6 @@ type Asset struct {
 	Name   string
 	Size   int64
 	Digest string // "sha256:…"; empty for files uploaded before GitHub kept digests
-	// Uploaded is when the file was uploaded, often after the release
-	// was published (GO-PLAN.md, 6b.6); never zero: a file GitHub gives
-	// no upload time for is left out of its release.
-	Uploaded time.Time
 }
 
 // From says where an answer came from.
@@ -305,8 +293,8 @@ var ErrAssetGone = errors.New("removed or uploaded again since GitHub listed it"
 // assetPath is a release file's address in GitHub's API, by the
 // repository's ID and the file's. GitHub answers it only for that
 // repository's file, and a file uploaded again has a new ID, so what
-// downloads is always the file whose upload time, size and digest relup
-// read (6b.6), however old the answer it read them from.
+// downloads is always the file whose size and digest relup read, however
+// old the answer it read them from.
 func assetPath(repoID, assetID int64) string {
 	return fmt.Sprintf("/repositories/%d/releases/assets/%d", repoID, assetID)
 }
@@ -321,22 +309,6 @@ func (s *Session) DownloadFile(ctx context.Context, repoID int64, a Asset, dir, 
 	return s.download(ctx, repoID, a, func(f *fetch.Client, path string) error {
 		return f.DownloadFile(ctx, path, a.Size, dir, name)
 	})
-}
-
-// DownloadSmall downloads a, a small file such as a checksum list or a
-// signature, into memory, by fetch.Client.DownloadSmall's rules and
-// DownloadFile's.
-func (s *Session) DownloadSmall(ctx context.Context, repoID int64, a Asset) ([]byte, error) {
-	var data []byte
-	err := s.download(ctx, repoID, a, func(f *fetch.Client, path string) error {
-		var err error
-		data, err = f.DownloadSmall(ctx, path, a.Size)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return data, nil
 }
 
 // download runs one download through send.
@@ -487,15 +459,13 @@ type releaseJSON struct {
 	Body        string    `json:"body"`
 	Draft       bool      `json:"draft"`
 	Prerelease  bool      `json:"prerelease"`
-	Immutable   bool      `json:"immutable"`
 	PublishedAt time.Time `json:"published_at"`
 	HTMLURL     string    `json:"html_url"`
 	Assets      []struct {
-		ID        int64     `json:"id"`
-		Name      string    `json:"name"`
-		Size      int64     `json:"size"`
-		Digest    string    `json:"digest"`
-		CreatedAt time.Time `json:"created_at"`
+		ID     int64  `json:"id"`
+		Name   string `json:"name"`
+		Size   int64  `json:"size"`
+		Digest string `json:"digest"`
 	} `json:"assets"`
 }
 
@@ -512,17 +482,11 @@ func parseReleases(body []byte) (releases []Release, n int, err error) {
 		}
 		rel := Release{
 			ID: r.ID, Tag: r.TagName, Name: r.Name, Body: r.Body,
-			Prerelease: r.Prerelease, Immutable: r.Immutable, Published: r.PublishedAt,
+			Prerelease: r.Prerelease, Published: r.PublishedAt,
 		}
 		rel.Owner, rel.Repo, _ = OwnerFromURL(r.HTMLURL)
 		for _, a := range r.Assets {
-			if a.CreatedAt.IsZero() {
-				// No upload time: the date rules (6b.6) can't judge the
-				// file, so it's left out, as if not uploaded, and named.
-				rel.LeftOut = append(rel.LeftOut, a.Name)
-				continue
-			}
-			rel.Assets = append(rel.Assets, Asset{ID: a.ID, Name: a.Name, Size: a.Size, Digest: a.Digest, Uploaded: a.CreatedAt})
+			rel.Assets = append(rel.Assets, Asset{ID: a.ID, Name: a.Name, Size: a.Size, Digest: a.Digest})
 		}
 		releases = append(releases, rel)
 	}

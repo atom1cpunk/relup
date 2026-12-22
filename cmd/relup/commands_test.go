@@ -446,7 +446,7 @@ func TestOutputCleaned(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	data := `{"format": 3, "programs": [{"name": "zen", "repo_id": 1, "owner": "zen-browser", "repo": "desktop", "product": "\u202eauth-", "file_pattern": "zen-{version}\u202e.AppImage"}]}`
+	data := `{"format": 1, "programs": [{"name": "zen", "repo_id": 1, "owner": "zen-browser", "repo": "desktop", "product": "\u202eauth-", "file_pattern": "zen-{version}\u202e.AppImage"}]}`
 	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +488,7 @@ func TestDamagedConfig(t *testing.T) {
 	path := w.dirs().ConfigFile()
 	damage := func() {
 		t.Helper()
-		if err := os.WriteFile(path, []byte(`{"format": 2, "programs": [`), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte(`{"format": 1, "programs": [`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -786,10 +786,9 @@ func TestAddNameTaken(t *testing.T) {
 	}
 }
 
-// TestRemoveForgetsRecord checks 12a.4: removing a program removes its
-// record in state.json too, so a later program given its name inherits
-// nothing, and a trusted key needs the person to agree to forget it,
-// which --yes never answers.
+// TestRemoveForgetsRecord checks that removing a program removes its record
+// in state.json too, and only its own, so a later program given its name
+// inherits nothing.
 func TestRemoveForgetsRecord(t *testing.T) {
 	w := newWorld(t)
 	w.run("add", "keepassxreboot/keepassxc")
@@ -798,33 +797,15 @@ func TestRemoveForgetsRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = l.UpdateConfig(d, func(c *store.Config) error {
-		c.Programs[0].TrustedKey = "0123456789ABCDEF0123456789ABCDEF01234567"
+	err = l.UpdateState(d, func(s *store.State) error {
+		s.Programs = []store.ProgramState{{Name: "keepassxc"}, {Name: "other"}}
 		return nil
 	})
-	if err == nil {
-		err = l.UpdateState(d, func(s *store.State) error {
-			s.Program("keepassxc").Key = []byte("key")
-			s.Program("other").Key = []byte("other key")
-			return nil
-		})
-	}
 	if err := errors.Join(err, l.Release()); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, stderr := w.run("remove", "--yes", "keepassxc"); code != exitSkipped || !strings.Contains(stderr, "needs a person") {
-		t.Errorf("remove --yes of a program with a trusted key, nobody to ask = %d, %q; want exit 3", code, stderr)
-	}
-	w.person, w.stdin = true, "\n"
-	if code, _, stderr := w.run("remove", "--yes", "keepassxc"); code != exitOK || !strings.Contains(stderr, "Forget keepassxc's signing key 0123456789ABCDEF0123456789ABCDEF01234567? [y/N] ") || !strings.Contains(stderr, "Cancelled.") {
-		t.Errorf("remove --yes, forgetting the key declined = %d, %q; want asked, cancelled", code, stderr)
-	}
-	if n := len(w.config().Programs); n != 1 {
-		t.Fatalf("a cancelled remove left %d programs, want 1", n)
-	}
-	w.stdin = "y\n"
 	if code, _, stderr := w.run("remove", "--yes", "keepassxc"); code != exitOK || !strings.Contains(stderr, "Stopped tracking keepassxc.") {
-		t.Errorf("remove --yes, forgetting the key = %d, %q", code, stderr)
+		t.Errorf("remove --yes = %d, %q", code, stderr)
 	}
 	s, _, err := store.LoadState(d)
 	if err != nil {
@@ -858,37 +839,6 @@ func TestAddStoppedQuietly(t *testing.T) {
 	}
 	if r := w.gh.Requests(); len(r) < 2 || r[0].Status != http.StatusUnauthorized {
 		t.Errorf("requests before the stop = %+v; want the token rejected first", r)
-	}
-}
-
-// TestRemoveSavedKeyWithoutTrustedKey checks that a key saved in a
-// program's record needs the forget-key question even when config.json
-// names no trusted key (after config.json was reset, 2a): removing and
-// adding again never gets round a key (12a.4).
-func TestRemoveSavedKeyWithoutTrustedKey(t *testing.T) {
-	w := newWorld(t)
-	w.run("add", "keepassxreboot/keepassxc")
-	d := w.dirs()
-	l, err := store.AcquireLock(t.Context(), d.LockFile(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = l.UpdateState(d, func(s *store.State) error {
-		s.Program("keepassxc").Key = []byte("key")
-		return nil
-	})
-	if err := errors.Join(err, l.Release()); err != nil {
-		t.Fatal(err)
-	}
-	if code, _, stderr := w.run("remove", "--yes", "keepassxc"); code != exitSkipped || !strings.Contains(stderr, "needs a person") {
-		t.Errorf("remove --yes of a program with a saved key, nobody to ask = %d, %q; want exit 3", code, stderr)
-	}
-	w.person, w.stdin = true, "y\n"
-	if code, _, stderr := w.run("remove", "keepassxc"); code != exitOK || !strings.Contains(stderr, "Forget keepassxc's saved signing key? [y/N] ") || !strings.Contains(stderr, "Cancelled.") {
-		t.Errorf("remove, the forget-key question unanswered = %d, %q; want asked, cancelled", code, stderr)
-	}
-	if s, _, err := store.LoadState(d); err != nil || len(s.Programs) != 1 {
-		t.Errorf("after a cancelled remove, state.json = %+v, %v; want the record kept", s.Programs, err)
 	}
 }
 

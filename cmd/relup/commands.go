@@ -33,7 +33,6 @@ func allCommands() []command {
 		{name: "skip", args: "<program> <version>", summary: "skip one version of a program", minArgs: 2, maxArgs: 2},
 		{name: "change", args: "<program>", summary: "change a program's choices", minArgs: 1, maxArgs: 1},
 		{name: "info", args: "[program]", summary: "everything about a program; without one, the system check", maxArgs: 1},
-		{name: "log", args: "[program]", summary: "the history of changes", maxArgs: 1},
 		{name: "token", args: "<set | remove>", summary: "set or remove the GitHub token", minArgs: 1, maxArgs: 1, actions: []string{"set", "remove"}},
 		{name: "self-update", summary: "update relup itself", maxArgs: 0},
 	}
@@ -67,10 +66,9 @@ func (c command) usageLine() string {
 
 // flagsHelp describes the flags every command takes (globalFlags).
 const flagsHelp = `Flags:
-      --yes       answer yes to ordinary questions (never to security questions)
+      --yes       answer yes to ordinary questions
       --quiet     show only errors and the final summary
       --no-color  no colour (as does the NO_COLOR environment variable)
-      --debug     record why relup decided what it did, in the run's log
   -h, --help      show help
       --version   show ` + name + `'s version
 `

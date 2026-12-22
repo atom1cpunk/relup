@@ -15,8 +15,8 @@ import (
 // Go's JSON reader would otherwise let an older build drop fields it
 // doesn't know.
 const (
-	ConfigFormat = 4
-	StateFormat  = 2
+	ConfigFormat = 1
+	StateFormat  = 1
 )
 
 // Config is config.json: the user's choices (2b).
@@ -43,24 +43,6 @@ type Program struct {
 	// FilePattern is the chosen file's name with the version left
 	// variable (4d.6).
 	FilePattern string `json:"file_pattern"`
-	// TrustedKey is the fingerprint of the primary key the user trusted
-	// for the program's signatures, in upper-case hex; "" for none (6b.4).
-	// Its public key, kept current, is in state.json.
-	TrustedKey string `json:"trusted_key"`
-	// KeyOwner is the trusted key's owner as shown when the user trusted
-	// it, one whose email keys.openpgp.org confirmed if there was one:
-	// "signed by …" keeps naming it.
-	KeyOwner string `json:"key_owner"`
-	// KeyFrom is where the trusted key first came from: "keyserver",
-	// "link" or "release"; the refresh asks it again (6b.10).
-	KeyFrom string `json:"key_from"`
-	// KeyLink is the link the user gave for the program's key, used only
-	// for that key: first use and each refresh (15.9); "" for none.
-	KeyLink string `json:"key_link"`
-	// DeclinedKeys are the fingerprints of the keys the user declined to
-	// trust, in upper-case hex: the question returns only for another key
-	// (6b.3). Two keys sign during a key change, so each may be declined.
-	DeclinedKeys []string `json:"declined_keys"`
 }
 
 // State is state.json: what relup did (2b).
@@ -72,22 +54,6 @@ type State struct {
 // A ProgramState is what relup keeps about one program, by its name.
 type ProgramState struct {
 	Name string `json:"name"`
-	// Key is the trusted key's public packets, refreshed and merged
-	// (6b.4, 6b.10); empty while no key is trusted. Saved at once when a
-	// refresh brings something new, whatever comes of the install.
-	Key []byte `json:"key"`
-}
-
-// Program returns the state of the program called name, adding an empty
-// one if there's none yet.
-func (s *State) Program(name string) *ProgramState {
-	for i := range s.Programs {
-		if s.Programs[i].Name == name {
-			return &s.Programs[i]
-		}
-	}
-	s.Programs = append(s.Programs, ProgramState{Name: name})
-	return &s.Programs[len(s.Programs)-1]
 }
 
 // Status says how a file was found.

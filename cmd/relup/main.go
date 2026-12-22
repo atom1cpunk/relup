@@ -47,7 +47,6 @@ func main() {
 		person:       person,
 		tty:          tty,
 		terminal:     term.IsTerminal(int(os.Stdout.Fd())), //nolint:gosec // G115: a file descriptor fits in an int
-		columns:      stderrColumns,
 		now:          time.Now,
 		goarch:       runtime.GOARCH,
 		fetchOptions: fetch.Options{Hosts: fetch.GitHub()},
@@ -56,16 +55,6 @@ func main() {
 		lockWait:     scriptLockWait,
 	})
 	os.Exit(stopExitCode(ctx, code))
-}
-
-// stderrColumns returns how many columns stderr's terminal has, 0 if it
-// can't tell.
-func stderrColumns() int {
-	w, _, err := term.GetSize(int(os.Stderr.Fd())) //nolint:gosec // G115: a file descriptor fits in an int
-	if err != nil {
-		return 0
-	}
-	return w
 }
 
 // readHidden reads a line from the terminal f without showing it. Echo goes
@@ -112,11 +101,10 @@ type env struct {
 	root           bool // running as root (either user ID 0)
 	getenv         func(string) string
 	home           string
-	inTerminal     bool       // stdin is a terminal: a secret typed there is never shown (3a)
-	tty            io.Writer  // that terminal, when stderr isn't one: where the token prompt goes; else nil
-	person         bool       // stdin and stderr are terminals: someone sees questions and can answer (9b.1)
-	terminal       bool       // stdout is a terminal: tables rather than tab-separated lines (10b)
-	columns        func() int // how wide stderr's terminal is now, 0 if unknown; nil in tests: 80
+	inTerminal     bool      // stdin is a terminal: a secret typed there is never shown (3a)
+	tty            io.Writer // that terminal, when stderr isn't one: where the token prompt goes; else nil
+	person         bool      // stdin and stderr are terminals: someone sees questions and can answer (9b.1)
+	terminal       bool      // stdout is a terminal: tables rather than tab-separated lines (10b)
 	now            func() time.Time
 	goarch         string
 	fetchOptions   fetch.Options // the hosts (and in tests the fake's certificate); the token is added per run

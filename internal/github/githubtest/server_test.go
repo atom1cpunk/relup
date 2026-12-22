@@ -65,7 +65,7 @@ func keepass() Repo {
 		Releases: []Release{
 			{ID: 3, TagName: "2.8.1", Draft: true},
 			{
-				ID: 2, TagName: "2.8.0", Immutable: true,
+				ID: 2, TagName: "2.8.0",
 				PublishedAt: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
 				Assets: []Asset{
 					{ID: 20, Name: "KeePassXC-2.8.0-x86_64.AppImage", Data: []byte("appimage")},
@@ -110,10 +110,9 @@ func TestRepo(t *testing.T) {
 }
 
 type releaseJSON struct {
-	TagName   string `json:"tag_name"`
-	Immutable bool   `json:"immutable"`
-	HTMLURL   string `json:"html_url"`
-	Assets    []struct {
+	TagName string `json:"tag_name"`
+	HTMLURL string `json:"html_url"`
+	Assets  []struct {
 		Name   string `json:"name"`
 		Size   int    `json:"size"`
 		Digest string `json:"digest"`
@@ -128,8 +127,8 @@ func TestReleases(t *testing.T) {
 		t.Fatalf("the releases are %+v, want 2.8.0 and 2.7.10 (no draft)", got)
 	}
 	r := got[0]
-	if !r.Immutable || r.HTMLURL != "https://github.com/keepassxreboot/keepassxc/releases/tag/2.8.0" {
-		t.Errorf("release 2.8.0 = %+v, want immutable, with its github.com address", r)
+	if r.HTMLURL != "https://github.com/keepassxreboot/keepassxc/releases/tag/2.8.0" {
+		t.Errorf("release 2.8.0 = %+v, want its github.com address", r)
 	}
 	sum := sha256.Sum256([]byte("appimage"))
 	if a, want := r.Assets[0], "sha256:"+hex.EncodeToString(sum[:]); a.Size != 8 || a.Digest != want {

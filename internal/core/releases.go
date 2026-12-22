@@ -228,9 +228,6 @@ type ReleaseChoice struct {
 	// Best is the release to offer: the highest version with a file. Its
 	// Release is zero when nothing on the page matched.
 	Best Candidate
-	// Unclear holds two versions that can't be compared reliably (5b.6):
-	// relup says so and asks, never guesses.
-	Unclear []Candidate
 	// Reset is a release published long after Best with a lower version:
 	// the numbering may have been reset (5b.7): ask, unless the user
 	// confirmed it before.
@@ -243,7 +240,8 @@ func (c ReleaseChoice) Found() bool { return c.Best.Version != "" }
 // ChooseRelease chooses from one page of releases (5a.5): the highest
 // version among the product's releases that match (a file for this system,
 // by match), pre-releases only when followed, skipped versions left out;
-// the same version twice: the newer release. match returns the release's
+// the same version twice, or versions that can't be compared ("1.27b"
+// and "1.27.1b"): the newer release. match returns the release's
 // file.
 func ChooseRelease(page []github.Release, o ReleaseOptions, match func(r github.Release, ver string) FileChoice) ReleaseChoice {
 	var cands []Candidate
@@ -263,9 +261,10 @@ func ChooseRelease(page []github.Release, o ReleaseOptions, match func(r github.
 	best := cands[0]
 	for _, c := range cands[1:] {
 		cmp, ok := version.Compare(c.Version, best.Version)
+		if !ok {
+			cmp = 0
+		}
 		switch {
-		case !ok:
-			return ReleaseChoice{Unclear: []Candidate{best, c}}
 		case cmp > 0, cmp == 0 && c.Release.Published.After(best.Release.Published):
 			best = c
 		}

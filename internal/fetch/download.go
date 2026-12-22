@@ -1,7 +1,6 @@
 package fetch
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -96,25 +95,6 @@ func (c *Client) DownloadFile(ctx context.Context, path string, size int64, dir,
 		}
 	}()
 	return c.download(ctx, u, size, f)
-}
-
-// DownloadSmall downloads a small release file at path, such as a checksum
-// list or a signature, into memory, by the same rules as DownloadFile. A
-// declared size over the limit for small files (15.5) fails with
-// ErrTooLarge before anything is downloaded.
-func (c *Client) DownloadSmall(ctx context.Context, path string, size int64) ([]byte, error) {
-	u, err := c.downloadURL(path, size)
-	if err != nil {
-		return nil, err
-	}
-	if size > c.maxSmallSize {
-		return nil, fmt.Errorf("downloading %s: %d bytes declared, at most %d for a checksum list or signature: %w", redact(u), size, c.maxSmallSize, ErrTooLarge)
-	}
-	var buf bytes.Buffer
-	if err := c.download(ctx, u, size, &buf); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
 
 // downloadURL returns a release file's API path as a link, after checking

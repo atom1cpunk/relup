@@ -182,7 +182,6 @@ func TestChooseRelease(t *testing.T) {
 		page      []github.Release
 		opts      ReleaseOptions
 		want      string // the chosen version
-		unclear   bool
 		resetFrom string // the release that suggests a reset
 	}{
 		{
@@ -228,9 +227,9 @@ func TestChooseRelease(t *testing.T) {
 			page: []github.Release{rel("v2.0", "", 10, "other"), rel("nightly", "", 30, "app")},
 		},
 		{
-			name:    "versions that can't be compared: ask",
-			page:    []github.Release{rel("v1.25b", "", 20, "app"), rel("v1.25.1", "", 10, "app")},
-			unclear: true,
+			name: "versions that can't be compared: the newer release (Zen)",
+			page: []github.Release{rel("1.27b", "", 10, "app"), rel("1.27.1b", "", 20, "app"), rel("1.26b", "", 5, "app")},
+			want: "1.27.1b",
 		},
 		{
 			name:      "a numbering reset",
@@ -242,8 +241,8 @@ func TestChooseRelease(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := ChooseRelease(tt.page, tt.opts, matchAny)
-			if got.Best.Version != tt.want || (len(got.Unclear) > 0) != tt.unclear {
-				t.Errorf("ChooseRelease() = %q (unclear %v), want %q (unclear %v)", got.Best.Version, got.Unclear, tt.want, tt.unclear)
+			if got.Best.Version != tt.want {
+				t.Errorf("ChooseRelease() = %q, want %q", got.Best.Version, tt.want)
 			}
 			reset := ""
 			if got.Reset != nil {

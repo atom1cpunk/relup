@@ -1,10 +1,14 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,6 +135,41 @@ func TestDownloadFails(t *testing.T) {
 		if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
 			t.Errorf("a failed Download(%s) left %v", a.Name, entries)
 		}
+	}
+}
+
+// TestDownloadDigest checks that a file is accepted only when its SHA-256 is
+// the digest GitHub lists, whatever its size, and that a refused one is
+// deleted. Without a digest, as on older releases, it's accepted.
+func TestDownloadDigest(t *testing.T) {
+	_, f, assets := downloadFake(t)
+	sum := sha256.Sum256([]byte("appimage"))
+	right := "sha256:" + hex.EncodeToString(sum[:])
+	other := sha256.Sum256([]byte("appimagE")) // the same size
+	tests := []struct {
+		name, digest string
+		want         error
+	}{
+		{"GitHub's digest", right, nil},
+		{"in capitals", strings.ToUpper(right), nil},
+		{"none", "", nil},
+		{"another file's", "sha256:" + hex.EncodeToString(other[:]), ErrDigest},
+		{"another kind of digest", "sha512:" + hex.EncodeToString(sum[:]), ErrDigest},
+		{"cut short", right[:len(right)-1], ErrDigest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := assets[0]
+			a.Digest = tt.digest
+			tmp := t.TempDir()
+			path, err := Download(t.Context(), f, tmp, 1, a)
+			if !errors.Is(err, tt.want) || (err == nil) != (path != "") {
+				t.Fatalf("Download() with digest %q = %q, %v; want error %v", tt.digest, path, err, tt.want)
+			}
+			if entries, _ := os.ReadDir(tmp); err != nil && len(entries) != 0 {
+				t.Errorf("a refused download left %v", entries)
+			}
+		})
 	}
 }
 

@@ -136,8 +136,6 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	ch := search.Choice
 	var summary string
 	switch {
-	case len(ch.Unclear) > 0:
-		return a.fail("%s: versions %s and %s can't be compared", full, ch.Unclear[0].Version, ch.Unclear[1].Version)
 	case !ch.Found() && !p.Prereleases && product.OnlyPrereleases:
 		summary = "nothing to install until a release that isn't a pre-release"
 	case !ch.Found():
@@ -239,13 +237,10 @@ func (a *app) answered(err error) (code int, done bool) {
 }
 
 // cmdRemove stops tracking a program (12a). Nothing relup installed exists
-// yet in phase 2, so only its config entry and its record in state.json go
-// (12a.4: a later program given the same name inherits nothing). A
-// confirmation first, whose default is no: a script needs --yes, or it
-// stops with exit 3 rather than taking the default. A program with a
-// trusted key, or a key saved in its record, also gets the security
-// question about forgetting it (12a.4, 6b.7), which --yes never answers:
-// removing and adding a program again must never get round a key.
+// yet, so only its config entry and its record in state.json go: a later
+// program given the same name inherits nothing. A confirmation first, whose
+// default is no: a script needs --yes, or it stops with exit 3 rather than
+// taking the default.
 func cmdRemove(ctx context.Context, a *app, args []string) int {
 	l, err := a.lock(ctx)
 	if err != nil {
@@ -256,7 +251,7 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 	if code, done := a.answered(err); done {
 		return code
 	}
-	st, err := a.changingState(ctx, l)
+	_, err = a.changingState(ctx, l) // stops for a newer or damaged file before the question
 	if code, done := a.answered(err); done {
 		return code
 	}
@@ -265,12 +260,6 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 		return a.fail("%v", err)
 	}
 	p := cfg.Programs[i]
-	var savedKey []byte
-	for _, r := range st.Programs {
-		if r.Name == p.Name {
-			savedKey = r.Key
-		}
-	}
 	if !a.person && !a.flags.yes {
 		message(a.stderr, name+": removing needs a person to confirm it, or --yes\n")
 		return exitSkipped
@@ -278,16 +267,6 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 	yes, err := a.confirm(ctx, "Stop tracking "+p.Name+"?")
 	if code, done := a.answered(err); done {
 		return code
-	}
-	if yes && (p.TrustedKey != "" || len(savedKey) > 0) {
-		q := "Forget " + p.Name + "'s saved signing key?"
-		if p.TrustedKey != "" {
-			q = "Forget " + p.Name + "'s signing key " + p.TrustedKey + "?"
-		}
-		yes, err = a.confirmAlways(ctx, q)
-		if code, done := a.answered(err); done {
-			return code
-		}
 	}
 	if !yes {
 		a.say("Cancelled.\n")

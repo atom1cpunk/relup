@@ -169,7 +169,7 @@ func FindRelease(ctx context.Context, s *github.Session, repoID int64, o Release
 			res.FirstPage = releases
 		}
 		res.Choice = ChooseRelease(releases, o, match)
-		if res.Choice.Found() || len(res.Choice.Unclear) > 0 {
+		if res.Choice.Found() {
 			return res, nil
 		}
 		if !more {
