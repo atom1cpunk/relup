@@ -18,6 +18,13 @@ import (
 // none is shown for a field with no value.
 const none = "-"
 
+func orNone(s string) string {
+	if s == "" {
+		return none
+	}
+	return s
+}
+
 // table writes rows: aligned under a header in a terminal; otherwise one
 // tab-separated line per row, no header. Every cell is cleaned: much of it
 // comes from GitHub.
@@ -67,11 +74,16 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 	if err != nil {
 		return a.fail("%v", err)
 	}
+	st, err := a.loadState()
+	if err != nil {
+		return a.fail("%v", err)
+	}
 	s, _ := a.session(false, 0)
 	var rows [][]string
 	var problems []string
 	for _, p := range cfg.Programs {
-		c, err := core.CheckProgram(ctx, s, p, t, "")
+		installed, _ := st.Program(p.Name)
+		c, err := core.CheckProgram(ctx, s, p, t, installed)
 		newest, checked := none, none
 		if err == nil && c.Search.Choice.Found() {
 			newest = c.Search.Choice.Best.Version
@@ -81,7 +93,7 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 		} else if !errors.Is(err, github.ErrNotChecked) {
 			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
 		}
-		rows = append(rows, []string{p.Name, p.Owner + "/" + p.Repo, none, newest, checked})
+		rows = append(rows, []string{p.Name, p.Owner + "/" + p.Repo, orNone(installed.Version), newest, checked})
 	}
 	if code := a.table([]string{"PROGRAM", "REPOSITORY", "INSTALLED", "NEWEST", "CHECKED"}, rows); code != exitOK {
 		return code
@@ -129,12 +141,17 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 	if err != nil {
 		return a.fail("%v", err)
 	}
+	st, err := a.loadState()
+	if err != nil {
+		return a.fail("%v", err)
+	}
 	s, hasToken := a.session(true, 0)
 	var rows [][]string
 	var notes, problems []string
 	exit := exitOK
 	for _, p := range cfg.Programs {
-		c, err := core.CheckProgram(ctx, s, p, t, "")
+		installed, _ := st.Program(p.Name)
+		c, err := core.CheckProgram(ctx, s, p, t, installed)
 		if ctx.Err() != nil {
 			return exitFailure // stopped: main's exit code says how
 		}
@@ -149,9 +166,9 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 			newest = v
 		}
 		if a.terminal {
-			rows = append(rows, []string{p.Name, none, newest, status})
+			rows = append(rows, []string{p.Name, orNone(installed.Version), newest, status})
 		} else {
-			rows = append(rows, []string{p.Name, none, newest, word})
+			rows = append(rows, []string{p.Name, orNone(installed.Version), newest, word})
 			// The table's status says this in a terminal.
 			if err != nil {
 				problems = append(problems, p.Name+": "+status)
@@ -231,7 +248,7 @@ func checkNotes(a *app, c core.Check) []string {
 }
 
 // cmdInfo shows everything about one program, or without one, the system
-// check (basic until later phases add installs).
+// check.
 func cmdInfo(_ context.Context, a *app, args []string) int {
 	if len(args) == 0 {
 		return a.systemInfo()
@@ -245,6 +262,10 @@ func cmdInfo(_ context.Context, a *app, args []string) int {
 		return a.fail("%v", err)
 	}
 	p := cfg.Programs[i]
+	st, err := a.loadState()
+	if err != nil {
+		return a.fail("%v", err)
+	}
 	product := p.Product
 	if product == "" {
 		product = "plain version tags"
@@ -260,7 +281,21 @@ func cmdInfo(_ context.Context, a *app, args []string) int {
 		{"Pre-releases", yesNo(p.Prereleases)},
 		{"File", file},
 		{"Single file", yesNo(p.SingleFile)},
-		{"Installed", "unknown"},
+	}
+	in, ok := st.Program(p.Name)
+	if !ok {
+		return a.pairs(append(rows, []string{"Installed", "unknown"}))
+	}
+	digest := "matches GitHub's digest"
+	if in.NoDigest {
+		digest = "no digest"
+	}
+	rows = append(rows,
+		[]string{"Installed", in.Version + ", " + a.when(in.Installed)},
+		[]string{"Command", in.Command},
+		[]string{"Download", digest})
+	if in.Folder.Path != "" {
+		rows = append(rows, []string{"Folder", in.Folder.Path})
 	}
 	return a.pairs(rows)
 }

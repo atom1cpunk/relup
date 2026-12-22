@@ -141,7 +141,8 @@ func checkFake(t *testing.T, releases []githubtest.Release) (*githubtest.Server,
 	s := githubtest.NewServer(t)
 	s.AddRepo(githubtest.Repo{ID: 1, Owner: "keepassxreboot", Name: "keepassxc", Releases: releases})
 	u, _ := url.Parse(s.URL)
-	f := fetch.New(fetch.Options{Hosts: fetch.Hosts{API: u.Host}, RootCAs: s.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs})
+	assets, _ := url.Parse(s.AssetsURL)
+	f := fetch.New(fetch.Options{Hosts: fetch.Hosts{API: u.Host, Downloads: []string{assets.Host}}, RootCAs: s.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs})
 	return s, github.NewSession(f, store.NewCache(filepath.Join(t.TempDir(), "cache")), time.Now(), 0)
 }
 
@@ -165,16 +166,20 @@ func TestCheckProgram(t *testing.T) {
 
 	tests := []struct {
 		installed                  string
+		released                   time.Time
 		update, newer, cantCompare bool
 	}{
-		{"", false, false, false},
-		{"2.7.10", true, false, false},
-		{"2.8.0", false, false, false},
-		{"2.9.0", false, true, false},
-		{"2.8b", false, false, true},
+		{"", time.Time{}, false, false, false},
+		{"2.7.10", day(5), true, false, false},
+		{"2.8.0", day(10), false, false, false},
+		{"2.9.0", day(5), false, true, false},
+		// Not comparable: by date, when it's known.
+		{"2.8b", day(9), true, false, false},
+		{"2.8b", day(11), false, false, false},
+		{"2.8b", time.Time{}, false, false, true},
 	}
 	for _, tt := range tests {
-		c, err := CheckProgram(t.Context(), s, p, fedora45, tt.installed)
+		c, err := CheckProgram(t.Context(), s, p, fedora45, store.ProgramState{Version: tt.installed, Released: tt.released})
 		if err != nil {
 			t.Fatalf("CheckProgram() returned error %v", err)
 		}
@@ -194,7 +199,7 @@ func TestCheckProgramGivesUp(t *testing.T) {
 		releases = append(releases, ghRelease(int64(1000-i), "1.0."+strconv.Itoa(301-i), 500-i, "app.dmg"))
 	}
 	fake, s := checkFake(t, releases)
-	c, err := CheckProgram(t.Context(), s, store.Program{Name: "app", RepoID: 1, Owner: "keepassxreboot", Repo: "keepassxc"}, fedora45, "")
+	c, err := CheckProgram(t.Context(), s, store.Program{Name: "app", RepoID: 1, Owner: "keepassxreboot", Repo: "keepassxc"}, fedora45, store.ProgramState{})
 	if err != nil || !c.Search.GaveUp || c.Search.Choice.Found() {
 		t.Errorf("CheckProgram() over 301 releases with no file = %+v, %v; want it to give up", c.Search, err)
 	}
@@ -205,7 +210,7 @@ func TestCheckProgramGivesUp(t *testing.T) {
 
 func TestCheckProgramMoved(t *testing.T) {
 	_, s := checkFake(t, []githubtest.Release{ghRelease(1, "2.8.0", 10, "KeePassXC-2.8.0-x86_64.AppImage")})
-	c, err := CheckProgram(t.Context(), s, store.Program{Name: "keepassxc", RepoID: 1, Owner: "keepassx", Repo: "keepassxc"}, fedora45, "")
+	c, err := CheckProgram(t.Context(), s, store.Program{Name: "keepassxc", RepoID: 1, Owner: "keepassx", Repo: "keepassxc"}, fedora45, store.ProgramState{})
 	if err != nil || c.MovedTo != "keepassxreboot/keepassxc" {
 		t.Errorf("CheckProgram() of a transferred repository = moved %q, %v; want keepassxreboot/keepassxc", c.MovedTo, err)
 	}

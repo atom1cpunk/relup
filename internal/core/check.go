@@ -194,8 +194,7 @@ func Matcher(p store.Program, t Target) func(github.Release, string) FileChoice 
 // A Check is what checking one program found.
 type Check struct {
 	Program store.Program
-	// Installed is the installed version; "" when unknown (until
-	// installs are recorded).
+	// Installed is the installed version; "" when nothing is recorded.
 	Installed string
 	Search    Search
 	// Update: a newer version than the installed one.
@@ -203,8 +202,8 @@ type Check struct {
 	// InstalledNewer: the installed version is newer than any release;
 	// never downgraded.
 	InstalledNewer bool
-	// CantCompare: the installed and newest versions can't be compared
-	// reliably.
+	// CantCompare: the installed and newest versions can't be compared, and
+	// neither can their dates: the installed one's isn't known.
 	CantCompare bool
 	// MovedTo is the repository's new owner/name, read from its releases'
 	// addresses, when it changed.
@@ -215,9 +214,10 @@ type Check struct {
 	Misses int
 }
 
-// CheckProgram checks one program against GitHub's releases.
-func CheckProgram(ctx context.Context, s *github.Session, p store.Program, t Target, installed string) (Check, error) {
-	c := Check{Program: p, Installed: installed}
+// CheckProgram checks one program against GitHub's releases. installed is
+// what relup recorded about it, empty for nothing.
+func CheckProgram(ctx context.Context, s *github.Session, p store.Program, t Target, installed store.ProgramState) (Check, error) {
+	c := Check{Program: p, Installed: installed.Version}
 	opts := ReleaseOptions{Prefix: p.Product, Prereleases: p.Prereleases}
 	match := Matcher(p, t)
 	search, err := FindRelease(ctx, s, p.RepoID, opts, match)
@@ -238,11 +238,13 @@ func CheckProgram(ctx context.Context, s *github.Session, p store.Program, t Tar
 		c.RenamedProduct = &prod
 	}
 	c.Misses = MissesSinceMatch(search.FirstPage, opts, match)
-	if newest := search.Choice.Best.Version; newest != "" && installed != "" {
-		cmp, ok := version.Compare(newest, installed)
+	if newest := search.Choice.Best; newest.Version != "" && installed.Version != "" {
+		cmp, ok := version.Compare(newest.Version, installed.Version)
 		switch {
-		case !ok:
+		case !ok && installed.Released.IsZero():
 			c.CantCompare = true
+		case !ok:
+			c.Update = newest.Release.Published.After(installed.Released)
 		case cmp > 0:
 			c.Update = true
 		case cmp < 0:

@@ -13,6 +13,8 @@ type Dirs struct {
 	Config string // $XDG_CONFIG_HOME/<name>: config.json
 	State  string // $XDG_STATE_HOME/<name>: state.json, the lock
 	Cache  string // $XDG_CACHE_HOME/<name>: GitHub answers, the runs' temp folders
+	Data   string // $XDG_DATA_HOME/<name>: programs that need their folder
+	Bin    string // ~/.local/bin, which has no variable: the commands
 	// DataHome is $XDG_DATA_HOME itself, not a folder of relup's own: menu
 	// entries and icons go where desktops look for them.
 	DataHome string
@@ -36,6 +38,8 @@ func XDGDirs(getenv func(string) string, home, name string) (Dirs, error) {
 		Config:   filepath.Join(base("XDG_CONFIG_HOME", ".config"), name),
 		State:    filepath.Join(base("XDG_STATE_HOME", ".local", "state"), name),
 		Cache:    filepath.Join(base("XDG_CACHE_HOME", ".cache"), name),
+		Data:     filepath.Join(base("XDG_DATA_HOME", ".local", "share"), name),
+		Bin:      filepath.Join(home, ".local", "bin"),
 		DataHome: base("XDG_DATA_HOME", ".local", "share"),
 	}, nil
 }
@@ -54,6 +58,14 @@ func (d Dirs) GitHubCache() string { return filepath.Join(d.Cache, "github") }
 
 // LockFile returns the lock's path.
 func (d Dirs) LockFile() string { return filepath.Join(d.State, "lock") }
+
+// Apps returns the folder of programs that need theirs.
+func (d Dirs) Apps() string { return filepath.Join(d.Data, "apps") }
+
+// UnpackRoot returns the folder that holds the runs' folders for unpacking:
+// on the same disk as Apps, so an unpacked program is moved there in one
+// step.
+func (d Dirs) UnpackRoot() string { return filepath.Join(d.Data, "tmp") }
 
 // TempRoot returns the folder that holds the runs' temp folders.
 func (d Dirs) TempRoot() string { return filepath.Join(d.Cache, "tmp") }

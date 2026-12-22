@@ -70,6 +70,7 @@ func (w *world) runCtx(ctx context.Context, stdin io.Reader, args ...string) (in
 	w.t.Helper()
 	var stdout, stderr bytes.Buffer
 	u, _ := url.Parse(w.gh.URL)
+	assets, _ := url.Parse(w.gh.AssetsURL)
 	e := env{
 		stdout:     &stdout,
 		stderr:     &stderr,
@@ -83,7 +84,7 @@ func (w *world) runCtx(ctx context.Context, stdin io.Reader, args ...string) (in
 		now:        func() time.Time { return testNow },
 		goarch:     "amd64",
 		fetchOptions: fetch.Options{
-			Hosts:   fetch.Hosts{API: u.Host},
+			Hosts:   fetch.Hosts{API: u.Host, Downloads: []string{assets.Host}},
 			RootCAs: w.gh.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
 		},
 		detect: func() (*system.System, error) {
@@ -250,11 +251,12 @@ func TestCheckTerminal(t *testing.T) {
 	w.run("add", "keepassxreboot/keepassxc")
 	var stdout, stderr bytes.Buffer
 	u, _ := url.Parse(w.gh.URL)
+	assets, _ := url.Parse(w.gh.AssetsURL)
 	e := env{
 		stdout: &stdout, stderr: &stderr, stdin: strings.NewReader(""), version: testRelease,
 		getenv: func(string) string { return "" }, home: w.home, terminal: true,
 		now: func() time.Time { return testNow }, goarch: "amd64",
-		fetchOptions: fetch.Options{Hosts: fetch.Hosts{API: u.Host}, RootCAs: w.gh.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs},
+		fetchOptions: fetch.Options{Hosts: fetch.Hosts{API: u.Host, Downloads: []string{assets.Host}}, RootCAs: w.gh.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs},
 		detect: func() (*system.System, error) {
 			return &system.System{OS: system.OSRelease{ID: "fedora", VersionID: "45"}, Format: system.RPM, Arch: "x86_64"}, nil
 		},

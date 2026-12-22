@@ -169,6 +169,19 @@ func (a *app) loadConfig() (store.Config, error) {
 	return c, err
 }
 
+// loadState reads state.json for a read-only command, as loadConfig reads
+// config.json.
+func (a *app) loadState() (store.State, error) {
+	s, status, err := store.LoadState(a.dirs)
+	if status == store.Damaged {
+		return s, fmt.Errorf("%v; the next '%s add' or '%s remove' in a terminal offers to restore or reset it", err, name, name)
+	}
+	if status == store.Newer {
+		err = nil // read as well as this build can
+	}
+	return s, err
+}
+
 // changingConfig reads config.json for a changing command, holding the
 // lock. A file written by a newer relup stops the command here, before it
 // asks anything (a *store.NewerError). A damaged file needs a person,

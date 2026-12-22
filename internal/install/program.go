@@ -147,7 +147,7 @@ func Look(folder fs.FS, names []string, goarch string) (Contents, error) {
 		}
 		program = programs[0]
 	}
-	return Contents{Program: program, Alone: Alone(files, program)}, nil
+	return Contents{Program: program, Alone: alone(files, program)}, nil
 }
 
 // listFiles returns the files in folder, those nearest the top first.
@@ -214,10 +214,15 @@ func named(programs, names []string) string {
 	return ""
 }
 
-// Alone reports whether program works without the archive's other files:
-// they're all of a kind no program needs to run. Anything unknown means it
-// needs its folder, which always works.
-func Alone(files []string, program string) bool {
+// Alone reports whether program works without the unpacked archive's other
+// files: they're all of a kind no program needs to run. Anything unknown
+// means it needs its folder, which always works.
+func Alone(folder fs.FS, program string) (bool, error) {
+	files, err := listFiles(folder)
+	return alone(files, program), err
+}
+
+func alone(files []string, program string) bool {
 	for _, name := range files {
 		if name != program && !isExtra(name) {
 			return false

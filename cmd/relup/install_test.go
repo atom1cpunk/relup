@@ -1,0 +1,166 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/atom1cpunk/relup/internal/github/githubtest"
+	"github.com/atom1cpunk/relup/internal/store"
+)
+
+const script1, script2 = "#!/bin/sh\necho 1\n", "#!/bin/sh\necho 2\n"
+
+// installWorld is a world with a program published as a single file.
+func installWorld(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.gh.AddRepo(githubtest.Repo{ID: 9, Owner: "o", Name: "tool", Releases: []githubtest.Release{
+		{ID: 92, TagName: "v2.0", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 920, Name: "tool-linux-amd64", Data: []byte(script2)}}},
+		{ID: 91, TagName: "v1.0", PublishedAt: testNow.Add(-24 * time.Hour), Assets: []githubtest.Asset{{ID: 910, Name: "tool-linux-amd64", Data: []byte(script1)}}},
+	}})
+	w.gh.AddRepo(githubtest.Repo{ID: 8, Owner: "o", Name: "old", Releases: []githubtest.Release{
+		{ID: 81, TagName: "v1.0", PublishedAt: testNow, Assets: []githubtest.Asset{{ID: 810, Name: "old-linux-amd64", Data: []byte(script1), NoDigest: true}}},
+	}})
+	w.gh.AddRepo(githubtest.Repo{ID: 7, Owner: "o", Name: "page", Releases: []githubtest.Release{
+		{ID: 71, TagName: "v1.0", PublishedAt: testNow, Assets: []githubtest.Asset{{ID: 710, Name: "page-linux-amd64", Data: []byte("<html>")}}},
+	}})
+	w.vars["PATH"] = w.dirs().Bin
+	return w
+}
+
+// put writes a file in the home folder that can be run, and returns its path.
+func (w *world) put(path, body string) string {
+	w.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
+		w.t.Fatal(err)
+	}
+	return path
+}
+
+func (w *world) installed(program string) (body string, st store.ProgramState) {
+	w.t.Helper()
+	s, _, err := store.LoadState(w.dirs())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(w.dirs().Bin, program))
+	st, _ = s.Program(program)
+	return string(data), st
+}
+
+func TestAddInstalls(t *testing.T) {
+	tests := []struct {
+		name        string
+		repo        string
+		there       string // what has the command's name already
+		person      bool
+		yes         bool
+		stdin       string
+		wantCode    int
+		wantBody    string
+		wantVersion string
+		wantStderr  string
+	}{
+		{"a person says yes", "o/tool", "", true, false, "y\n", exitOK, script2, "2.0", "Installed tool 2.0 as "},
+		{"a person says no", "o/tool", "", true, false, "\n", exitOK, "", "", "Install tool 2.0 now?"},
+		{"--yes", "o/tool", "", false, true, "", exitOK, script2, "2.0", "Installed tool 2.0 as "},
+		{"a script", "o/tool", "", false, false, "", exitOK, "", "", "Added tool"},
+		{"no digest", "o/old", "", false, true, "", exitOK, script1, "1.0", "(no digest)"},
+		{"not a program", "o/page", "", false, true, "", exitFailure, "", "", "it isn't a program"},
+		{"the newest is there", "o/tool", script2, true, false, "", exitOK, script2, "2.0", "tool 2.0 is already installed"},
+		{"an older one is there, updated", "o/tool", script1, false, true, "", exitOK, script2, "2.0", "tool 1.0 is already installed"},
+		{"an older one is there, kept", "o/tool", script1, true, false, "n\n", exitOK, script1, "1.0", "tool 1.0 is already installed"},
+		{"the user's own file, replaced", "o/tool", "mine", true, false, "y\ny\n", exitOK, script2, "2.0", "Replace it?"},
+		{"the user's own file, kept", "o/tool", "mine", true, false, "y\n\n", exitOK, "mine", "", "Not installed."},
+		{"the user's own file, --yes still asks", "o/tool", "mine", true, true, "n\n", exitOK, "mine", "", "Replace it?"},
+		{"the user's own file, nobody to ask", "o/tool", "mine", false, true, "", exitSkipped, "mine", "", "needs a person"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := installWorld(t)
+			w.person, w.stdin = tt.person, tt.stdin
+			program := strings.TrimPrefix(tt.repo, "o/")
+			if tt.there != "" {
+				w.put(filepath.Join(w.dirs().Bin, program), tt.there)
+			}
+			args := []string{"add", tt.repo}
+			if tt.yes {
+				args = append(args, "--yes")
+			}
+			code, _, stderr := w.run(args...)
+			if code != tt.wantCode || !strings.Contains(stderr, tt.wantStderr) {
+				t.Errorf("add = %d, %q; want %d and %q", code, stderr, tt.wantCode, tt.wantStderr)
+			}
+			body, st := w.installed(program)
+			if body != tt.wantBody || st.Version != tt.wantVersion {
+				t.Errorf("installed %q, recorded %q; want %q, %q", body, st.Version, tt.wantBody, tt.wantVersion)
+			}
+			if n := len(w.config().Programs); n != 1 {
+				t.Errorf("%d programs tracked, want 1", n)
+			}
+		})
+	}
+}
+
+// TestAddHiding checks that a program is never installed under a name that
+// would hide another command.
+func TestAddHiding(t *testing.T) {
+	setup := func(t *testing.T) *world {
+		w := installWorld(t)
+		usr := filepath.Join(t.TempDir(), "usr")
+		w.put(filepath.Join(usr, "tool"), "the distribution's")
+		w.put(filepath.Join(usr, "other"), "another")
+		w.vars["PATH"] = w.dirs().Bin + ":" + usr
+		return w
+	}
+	t.Run("--yes only reports", func(t *testing.T) {
+		w := setup(t)
+		code, _, stderr := w.run("add", "o/tool", "--yes")
+		if body, _ := w.installed("tool"); code != exitOK || body != "" || !strings.Contains(stderr, "Only report new versions") {
+			t.Errorf("add = %d, %q, installed %q; want it only tracked", code, stderr, body)
+		}
+	})
+	t.Run("a person takes another name", func(t *testing.T) {
+		w := setup(t)
+		w.person, w.stdin = true, "2\nother\nmytool\ny\n"
+		code, _, stderr := w.run("add", "o/tool")
+		if body, st := w.installed("mytool"); code != exitOK || body != script2 || st.Version != "2.0" || !strings.Contains(stderr, "That would hide") {
+			t.Errorf("add = %d, %q, installed %q; want it as mytool", code, stderr, body)
+		}
+		if got := w.config().Programs[0].Name; got != "mytool" {
+			t.Errorf("tracked as %q, want mytool", got)
+		}
+	})
+}
+
+// TestInstalledShown checks list, check, info and remove with a program
+// installed.
+func TestInstalledShown(t *testing.T) {
+	w := installWorld(t)
+	w.put(filepath.Join(w.dirs().Bin, "tool"), script1)
+	if code, _, stderr := w.run("add", "o/tool"); code != exitOK {
+		t.Fatalf("add = %d, %q", code, stderr)
+	}
+	if code, out, _ := w.run("check"); code != exitUpdates || out != "tool\t1.0\t2.0\tupdate\n" {
+		t.Errorf("check = %d, %q; want an update", code, out)
+	}
+	if code, out, _ := w.run("list"); code != exitOK || !strings.HasPrefix(out, "tool\to/tool\t1.0\t2.0\t") {
+		t.Errorf("list = %d, %q; want the installed version", code, out)
+	}
+	command := filepath.Join(w.dirs().Bin, "tool")
+	if code, out, _ := w.run("info", "tool"); code != exitOK || !strings.Contains(out, "Installed\t1.0") || !strings.Contains(out, "Command\t"+command) {
+		t.Errorf("info = %d, %q; want what's installed", code, out)
+	}
+	if code, _, stderr := w.run("remove", "tool", "--yes"); code != exitOK || !strings.Contains(stderr, "The program is still at "+command) {
+		t.Errorf("remove = %d, %q; want where the program is", code, stderr)
+	}
+	if body, _ := w.installed("tool"); body != script1 {
+		t.Errorf("after remove the program is %q, want it left", body)
+	}
+}

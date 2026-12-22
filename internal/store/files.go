@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // Format versions of relup's files. From the first release
@@ -43,6 +44,9 @@ type Program struct {
 	// FilePattern is the chosen file's name with the version left
 	// variable.
 	FilePattern string `json:"file_pattern"`
+	// Inside is the file name of the program in the archive, when the user
+	// chose it.
+	Inside string `json:"inside"`
 }
 
 // State is state.json: what relup did.
@@ -53,7 +57,57 @@ type State struct {
 
 // A ProgramState is what relup keeps about one program, by its name.
 type ProgramState struct {
-	Name string `json:"name"`
+	Name    string `json:"name"`
+	Version string `json:"version"` // of the release installed
+	// Released is when that release was published: versions that can't be
+	// compared go by it.
+	Released  time.Time `json:"released"`
+	Installed time.Time `json:"installed"` // when relup installed it, or first saw it
+	SHA256    string    `json:"sha256"`    // of the downloaded file, in hex
+	NoDigest  bool      `json:"no_digest"` // GitHub had no digest to check it with
+	// Command is the program's path in Dirs.Bin: the program itself, or a
+	// link to it when it needs its Folder.
+	Command string `json:"command"`
+	Folder  Folder `json:"folder"`
+	// Old are the folders of earlier versions that were still running when
+	// they were replaced.
+	Old []Folder `json:"old"`
+}
+
+// A Folder is a program's folder in Dirs.Apps, and what relup put there.
+type Folder struct {
+	Path  string `json:"path"` // "" for none
+	Files []File `json:"files"`
+}
+
+// A File is a file relup put in a program's folder, as it was then: one
+// that differs now was changed by the program or the user.
+type File struct {
+	Path    string    `json:"path"` // in the folder, slash-separated
+	Size    int64     `json:"size"`
+	ModTime time.Time `json:"mod_time"`
+	Link    string    `json:"link"` // a symbolic link's target
+}
+
+// Program returns what relup keeps about the program called name.
+func (s State) Program(name string) (ProgramState, bool) {
+	for _, p := range s.Programs {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return ProgramState{}, false
+}
+
+// SetProgram replaces what relup keeps about the program called p.Name.
+func (s *State) SetProgram(p ProgramState) {
+	for i := range s.Programs {
+		if s.Programs[i].Name == p.Name {
+			s.Programs[i] = p
+			return
+		}
+	}
+	s.Programs = append(s.Programs, p)
 }
 
 // Status says how a file was found.

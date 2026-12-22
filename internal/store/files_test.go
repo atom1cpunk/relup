@@ -104,9 +104,10 @@ func TestFormats(t *testing.T) {
 	}{
 		{"config.json", Config{Format: ConfigFormat, Programs: []Program{{}}},
 			`{"format":1,"programs":[{"name":"","repo_id":0,"owner":"","repo":"","product":"","prefixes":[],"prereleases":false,` +
-				`"single_file":false,"file_pattern":""}]}`},
+				`"single_file":false,"file_pattern":"","inside":""}]}`},
 		{"state.json", State{Format: StateFormat, Programs: []ProgramState{{}}},
-			`{"format":1,"programs":[{"name":""}]}`},
+			`{"format":1,"programs":[{"name":"","version":"","released":"0001-01-01T00:00:00Z","installed":"0001-01-01T00:00:00Z",` +
+				`"sha256":"","no_digest":false,"command":"","folder":{"path":"","files":[]},"old":[]}]}`},
 	} {
 		got, err := json.Marshal(tt.value)
 		if err != nil || string(got) != tt.want {
@@ -321,7 +322,7 @@ func TestUpdateState(t *testing.T) {
 		t.Fatalf("LoadState() = %+v, %v, %v", s, status, err)
 	}
 	want := State{Format: StateFormat, Programs: []ProgramState{{Name: "zen"}}}
-	if diff := cmp.Diff(want, s); diff != "" {
+	if diff := cmp.Diff(want, s, cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("LoadState() differs (-want +got):\n%s", diff)
 	}
 }

@@ -14,8 +14,8 @@ import (
 	"github.com/atom1cpunk/relup/internal/store"
 )
 
-// cmdAdd adds a program from a github.com link or owner/repo (no
-// search yet, no install). It asks about the product or the file only when
+// cmdAdd adds a program from a github.com link or owner/repo (no search
+// yet), and offers to install it (packages come later). It asks about the product or the file only when
 // it's unclear, and without a person that's exit 3.
 func cmdAdd(ctx context.Context, a *app, args []string) int {
 	owner, repoName, ok := github.ParseRef(args[0])
@@ -32,6 +32,10 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	}
 	defer func() { _ = l.Release() }()
 	cfg, err := a.changingConfig(ctx, l)
+	if code, done := a.answered(err); done {
+		return code
+	}
+	_, err = a.changingState(ctx, l) // stops for a newer or damaged file before any question
 	if code, done := a.answered(err); done {
 		return code
 	}
@@ -134,6 +138,7 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	}
 	ch := search.Choice
 	var summary string
+	var asset github.Asset
 	switch {
 	case !ch.Found() && !p.Prereleases && product.OnlyPrereleases:
 		summary = "nothing to install until a release that isn't a pre-release"
@@ -148,6 +153,11 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 			}
 			file = ch.Best.File.Ask[i]
 		}
+		for _, as := range ch.Best.Release.Assets {
+			if as.Name == file {
+				asset = as
+			}
+		}
 		p.FilePattern = core.FilePattern(file, ch.Best.Version, t)
 		summary = fmt.Sprintf("%s, %s", ch.Best.Version, safetext.Line(file))
 	}
@@ -155,6 +165,14 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	p.Name, err = a.programName(ctx, cfg, repo, p.Product, len(choosable) > 1 || tracked != "")
 	if code, done := a.answered(err); done {
 		return code
+	}
+	single := asset.Name != "" && core.KindOfFile(asset.Name) != core.Package
+	reportOnly := false
+	if single {
+		p.Name, reportOnly, err = a.commandName(ctx, cfg, p.Name)
+		if code, done := a.answered(err); done {
+			return code
+		}
 	}
 	err = l.UpdateConfig(a.dirs, func(c *store.Config) error {
 		if other := trackedAs(*c, p.RepoID, p.Product); other != "" {
@@ -170,7 +188,10 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 		return a.fail("%v", err)
 	}
 	a.say("Added %s (%s): %s.\n", p.Name, full, summary)
-	return exitOK
+	if !single || reportOnly {
+		return exitOK
+	}
+	return a.offerInstall(ctx, l, s, p, ch.Best, asset, search.FirstPage)
 }
 
 // programName returns the new program's name (core.ProgramName). When the
@@ -235,9 +256,9 @@ func (a *app) answered(err error) (code int, done bool) {
 	return a.fail("%v", err), true
 }
 
-// cmdRemove stops tracking a program. Nothing relup installed exists
-// yet, so only its config entry and its record in state.json go: a later
-// program given the same name inherits nothing. A confirmation first, whose
+// cmdRemove stops tracking a program: its config entry and its record in
+// state.json go, so a later program given the same name inherits nothing.
+// What's installed stays. A confirmation first, whose
 // default is no: a script needs --yes, or it stops with exit 3 rather than
 // taking the default.
 func cmdRemove(ctx context.Context, a *app, args []string) int {
@@ -250,7 +271,7 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 	if code, done := a.answered(err); done {
 		return code
 	}
-	_, err = a.changingState(ctx, l) // stops for a newer or damaged file before the question
+	st, err := a.changingState(ctx, l) // stops for a newer or damaged file before the question
 	if code, done := a.answered(err); done {
 		return code
 	}
@@ -299,6 +320,9 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 		return exitOK
 	}
 	a.say("Stopped tracking %s.\n", p.Name)
+	if in, ok := st.Program(p.Name); ok {
+		a.say("The program is still at %s.\n", in.Command)
+	}
 	return exitOK
 }
 

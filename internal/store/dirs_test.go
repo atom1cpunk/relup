@@ -11,6 +11,8 @@ func TestXDGDirs(t *testing.T) {
 		Config:   "/home/u/.config/relup",
 		State:    "/home/u/.local/state/relup",
 		Cache:    "/home/u/.cache/relup",
+		Data:     "/home/u/.local/share/relup",
+		Bin:      "/home/u/.local/bin",
 		DataHome: "/home/u/.local/share",
 	}
 	tests := []struct {
@@ -27,7 +29,7 @@ func TestXDGDirs(t *testing.T) {
 				"XDG_CACHE_HOME":  "/x/cache",
 				"XDG_DATA_HOME":   "/x/data",
 			},
-			Dirs{Config: "/x/config/relup", State: "/x/state/relup", Cache: "/x/cache/relup", DataHome: "/x/data"},
+			Dirs{Config: "/x/config/relup", State: "/x/state/relup", Cache: "/x/cache/relup", Data: "/x/data/relup", Bin: defaults.Bin, DataHome: "/x/data"},
 		},
 		{
 			"relative paths are ignored",
@@ -47,7 +49,7 @@ func TestXDGDirs(t *testing.T) {
 		{
 			"paths are cleaned",
 			map[string]string{"XDG_CONFIG_HOME": "/x//config/", "XDG_DATA_HOME": "/x/data/../share"},
-			Dirs{Config: "/x/config/relup", State: defaults.State, Cache: defaults.Cache, DataHome: "/x/share"},
+			Dirs{Config: "/x/config/relup", State: defaults.State, Cache: defaults.Cache, Data: "/x/share/relup", Bin: defaults.Bin, DataHome: "/x/share"},
 		},
 	}
 	for _, tt := range tests {

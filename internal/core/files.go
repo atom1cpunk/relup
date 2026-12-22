@@ -37,6 +37,12 @@ func (k Kind) String() string {
 	return "none"
 }
 
+// KindOfFile returns the kind a release file's name says it is.
+func KindOfFile(name string) Kind {
+	kind, _, _ := kindOf(strings.ToLower(name))
+	return kind
+}
+
 // A Target is the system files are chosen for.
 type Target struct {
 	Format system.Format

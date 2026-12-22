@@ -10,22 +10,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
+
+	"github.com/atom1cpunk/relup/internal/store"
 )
 
 // Places are the folders programs go to.
 type Places struct {
 	Bin  string // ~/.local/bin: single files, and links to programs in folders
 	Apps string // relup's folder for programs that need theirs
-}
-
-// A File is a file relup put in a program's folder, as it was then: one
-// that differs now was changed by the program or the user.
-type File struct {
-	Path    string    `json:"path"` // in the folder, slash-separated
-	Size    int64     `json:"size"`
-	ModTime time.Time `json:"mod_time"`
-	Link    string    `json:"link,omitempty"` // a symbolic link's target
 }
 
 // PlaceFile installs the program at src as the command name, replacing what
@@ -74,11 +66,10 @@ func (p Places) PlaceFile(src, name string) (command string, err error) {
 // PlaceFolder installs the unpacked archive in the folder unpacked, which
 // must be on the same disk as p.Apps, as <name>-<version>, or with a number
 // after it when that's taken. program is its program's path in the folder.
-// Nothing runs it yet: LinkCommand does that. It returns the new folder and
-// the files in it.
-func (p Places) PlaceFolder(unpacked, program, name, version string) (folder string, files []File, err error) {
-	fail := func(err error) (string, []File, error) {
-		return "", nil, fmt.Errorf("installing %s: %w", name, err)
+// Nothing runs it yet: LinkCommand does that.
+func (p Places) PlaceFolder(unpacked, program, name, version string) (store.Folder, error) {
+	fail := func(err error) (store.Folder, error) {
+		return store.Folder{}, fmt.Errorf("installing %s: %w", name, err)
 	}
 	root, err := os.OpenRoot(unpacked)
 	if err != nil {
@@ -89,14 +80,14 @@ func (p Places) PlaceFolder(unpacked, program, name, version string) (folder str
 	if err := root.Chmod(filepath.FromSlash(program), programMode); err != nil {
 		return fail(err)
 	}
-	files, err = list(root.FS())
+	files, err := list(root.FS())
 	if err != nil {
 		return fail(err)
 	}
 	if err := os.MkdirAll(p.Apps, dirMode); err != nil { //nolint:gosec // G301: programs, like those in ~/.local/bin
 		return fail(err)
 	}
-	folder = filepath.Join(p.Apps, name+"-"+version)
+	folder := filepath.Join(p.Apps, name+"-"+version)
 	for n := 2; ; n++ {
 		if _, err := os.Lstat(folder); errors.Is(err, fs.ErrNotExist) {
 			break
@@ -108,7 +99,7 @@ func (p Places) PlaceFolder(unpacked, program, name, version string) (folder str
 	if err := os.Rename(unpacked, folder); err != nil {
 		return fail(err)
 	}
-	return folder, files, nil
+	return store.Folder{Path: folder, Files: files}, nil
 }
 
 // LinkCommand makes the command name a link to the program at target,
@@ -135,8 +126,8 @@ func (p Places) LinkCommand(target, name string) (command string, err error) {
 }
 
 // list returns the files and links in a folder.
-func list(folder fs.FS) ([]File, error) {
-	var files []File
+func list(folder fs.FS) ([]store.File, error) {
+	var files []store.File
 	err := fs.WalkDir(folder, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -145,7 +136,7 @@ func list(folder fs.FS) ([]File, error) {
 		if err != nil {
 			return err
 		}
-		f := File{Path: name, Size: info.Size(), ModTime: info.ModTime().UTC()}
+		f := store.File{Path: name, Size: info.Size(), ModTime: info.ModTime().UTC()}
 		if d.Type()&fs.ModeSymlink != 0 {
 			if f.Link, err = fs.ReadLink(folder, name); err != nil {
 				return err
@@ -160,7 +151,8 @@ func list(folder fs.FS) ([]File, error) {
 // RemoveFolder removes a program's folder: the files relup put there, and
 // the folders that leaves empty. What was added or changed since stays, and
 // left is true. A folder that is gone already is no error.
-func (p Places) RemoveFolder(folder string, files []File) (left bool, err error) {
+func (p Places) RemoveFolder(f store.Folder) (left bool, err error) {
+	folder := f.Path
 	if filepath.Dir(folder) != filepath.Clean(p.Apps) {
 		return false, fmt.Errorf("removing %s: it isn't in %s", folder, p.Apps)
 	}
@@ -176,8 +168,8 @@ func (p Places) RemoveFolder(folder string, files []File) (left bool, err error)
 	if err != nil {
 		return false, fmt.Errorf("removing %s: %w", folder, err)
 	}
-	ours := map[string]File{}
-	for _, f := range files {
+	ours := map[string]store.File{}
+	for _, f := range f.Files {
 		ours[f.Path] = f
 	}
 	for _, f := range now {

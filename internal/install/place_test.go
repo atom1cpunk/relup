@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/atom1cpunk/relup/internal/store"
 )
 
 func write(t *testing.T, path, body string, mode fs.FileMode) string {
@@ -80,9 +82,10 @@ func unpacked(t *testing.T, p Places) string {
 func TestPlaceFolder(t *testing.T) {
 	p := places(t)
 	for _, want := range []string{"zen-1.27b", "zen-1.27b-2"} {
-		folder, files, err := p.PlaceFolder(unpacked(t, p), "zen/zen", "zen", "1.27b")
-		if err != nil || folder != filepath.Join(p.Apps, want) || len(files) != 3 {
-			t.Fatalf("PlaceFolder() = %q, %v, %v; want %s and three files", folder, files, err, want)
+		f, err := p.PlaceFolder(unpacked(t, p), "zen/zen", "zen", "1.27b")
+		folder := f.Path
+		if err != nil || folder != filepath.Join(p.Apps, want) || len(f.Files) != 3 {
+			t.Fatalf("PlaceFolder() = %v, %v; want %s and three files", f, err, want)
 		}
 		command, err := p.LinkCommand(filepath.Join(folder, "zen", "zen"), "zen")
 		if err != nil {
@@ -123,12 +126,12 @@ func TestRemoveFolder(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := places(t)
-			folder, files, err := p.PlaceFolder(unpacked(t, p), "zen/zen", "zen", "1")
+			folder, err := p.PlaceFolder(unpacked(t, p), "zen/zen", "zen", "1")
 			if err != nil {
 				t.Fatal(err)
 			}
-			tt.change(t, folder)
-			left, err := p.RemoveFolder(folder, files)
+			tt.change(t, folder.Path)
+			left, err := p.RemoveFolder(folder)
 			if err != nil || left != (len(tt.want) > 0) {
 				t.Errorf("RemoveFolder() = %v, %v; want %v", left, err, len(tt.want) > 0)
 			}
@@ -145,7 +148,7 @@ func TestRemoveFolderElsewhere(t *testing.T) {
 	p := places(t)
 	mine := t.TempDir()
 	for _, folder := range []string{mine, p.Apps, filepath.Join(p.Apps, "..", "x"), ""} {
-		if _, err := p.RemoveFolder(folder, nil); err == nil {
+		if _, err := p.RemoveFolder(store.Folder{Path: folder}); err == nil {
 			t.Errorf("RemoveFolder(%q) = nil error, want it refused", folder)
 		}
 	}
