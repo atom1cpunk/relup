@@ -24,7 +24,7 @@ relup's own updates follow the same rule.
 These rules prevent accidents. They aren't more security layers.
 
 1. relup never runs as root. Only the package tool does, through `sudo`, `doas` or `run0`; relup never sees the password.
-2. relup never overwrites or deletes the user's settings or data: not when installing, updating or removing. The program itself may be replaced.
+2. relup never overwrites or deletes the user's settings for a program, with one exception: when the user uninstalls it, relup cleans them up (§3.6). The program itself may be replaced.
 3. Names and versions from GitHub are checked before they become part of a path or command: letters, digits, `.`, `_`, `+` and `-` only, not starting with `-` or `.`.
 4. An archive is unpacked inside its own folder (`os.Root`); one that tries to write outside it is refused.
 5. Control characters are removed from GitHub's text before it's shown.
@@ -79,14 +79,19 @@ These rules prevent accidents. They aren't more security layers.
 
 **Menu entries** for graphical programs, offered once. relup writes its own entry from the name, icon and file types; it never copies the program's `.desktop` file as it is. An AppImage gets a plain entry with no icon.
 
-**The user's settings.** Settings in the home folder are never touched. For system settings that a package installed and the user changed, the package tool's own rules apply, and relup never passes a flag that overrides them. Some programs keep settings in their own folder: when relup removes an old program folder, it deletes only the files it put there, unchanged since; anything else stays, and relup says where.
+**The user's settings.** Installing and updating never touch settings in the home folder. For system settings that a package installed and the user changed, the package tool's own rules apply, and relup never passes a flag that overrides them. Some programs keep settings in their own folder: when an update removes the old program folder, it deletes only the files it put there, unchanged since; anything else stays, and relup says where.
 
 **A program that updated itself** is still the tracked program: relup updates or removes it without asking.
 
 ### 3.6 Updating and removing
 
 - `update` takes named programs or all. It downloads and checks everything first, then installs single files, then packages. One failure doesn't stop the others.
-- `remove` deletes exactly what relup recorded, or removes the package through its tool, never with `purge`. It can also stop tracking and leave the program installed. The user's settings and data stay (§2).
+- `remove` asks one question with two choices: uninstall, or stop tracking and leave everything as it is.
+- **Uninstalling cleans up:** the program and everything relup recorded for it, then its settings, saved data and cache.
+  - **In the home folder:** the folders in `~/.config`, `~/.local/share`, `~/.local/state` and `~/.cache` named exactly after the program (its command, package, repository or app ID). Names are the only clue, so the question lists each folder with its size, and only what was listed is deleted. The user can keep them.
+  - **System settings of a package:** `apt-get purge`, `pacman -Rn`; `dnf` removes them itself, except ones the user changed, which it saves as `.rpmsave`.
+  - Files the user saved elsewhere, such as documents, are never looked for. If another copy of the program is still installed, its settings stay.
+  - With `--yes`, the program goes and the settings stay, listed in the summary, since nobody has checked the list.
 - `self-update` replaces relup with its newest release. relup says when there is one and never updates itself unasked. Development builds don't update.
 
 ### 3.7 Commands
@@ -117,7 +122,7 @@ Current releases only: Fedora, Debian stable, Ubuntu (LTS and newest), Linux Min
 
 ## 4. Later, not in 0.5.0
 
-Crash recovery records; a history and debug logs; checks for missing libraries, FUSE and the Ubuntu sandbox; listing a removed program's leftover data; icons from AppImages; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures. A second source besides GitHub: not planned.
+Crash recovery records; a history and debug logs; checks for missing libraries, FUSE and the Ubuntu sandbox; icons from AppImages; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures. A second source besides GitHub: not planned.
 
 What leaving them out costs: after a crash or power cut in the middle of an install, relup may not have recorded a file it had just put in place; it then treats it as already installed (§3.3). An AppImage that needs a missing library installs but doesn't start.
 

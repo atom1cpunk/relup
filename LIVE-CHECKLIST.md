@@ -30,8 +30,8 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [4] Updating Zen while it runs → it keeps running; the old folder goes in a later run.
 - [ ] [4] Ctrl-C while a program is put in place → it finishes, then stops; exit `130`; `relup list` is right.
 - [ ] [4] `relup update --yes < /dev/null | cat` → single files updated, packages reported as skipped, exit `3`.
-- [ ] [4] `relup remove` for each kind → everything relup installed is gone, nothing else.
-- [ ] [4] Change a setting in each kind of program, then update it → the setting is still there. Remove it → its settings files are still there.
+- [ ] [4] `relup remove` for each kind → the question lists the settings folders; after a yes, the program and those folders are gone, nothing else. With "stop tracking", everything stays.
+- [ ] [4] Change a setting in each kind of program, then update it → the setting is still there.
 - [ ] [4] A settings file added inside a folder program's folder, then an update → the file is kept, and relup says where.
 - [ ] [4] `relup self-update` from the previous pre-release → the new version runs.
 
