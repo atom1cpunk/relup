@@ -243,6 +243,39 @@ func PlaceMenu(d store.Dirs, tool, name, command string, m Menu, before store.Me
 	return now, nil
 }
 
+// RenameMenu moves the menu entry e, which starts the command was, to the
+// program's new name and command, with its icon. tool is relup's own name.
+// The rest of the entry stays as it is.
+func RenameMenu(d store.Dirs, tool, name, was, command string, e store.MenuEntry) (store.MenuEntry, error) {
+	fail := func(err error) (store.MenuEntry, error) {
+		return e, fmt.Errorf("renaming the menu entry %s: %w", e.Path, err)
+	}
+	now := store.MenuEntry{Path: filepath.Join(d.DataHome, "applications", tool+"-"+name+".desktop")}
+	if _, err := os.Lstat(now.Path); !errors.Is(err, fs.ErrNotExist) {
+		return fail(fmt.Errorf("%w: %s", ErrMenuTaken, now.Path))
+	}
+	text, err := os.ReadFile(e.Path)
+	if err != nil {
+		return fail(err)
+	}
+	entry := strings.Replace(string(text), "\nExec="+escape(quoteExec(was)), "\nExec="+escape(quoteExec(command)), 1)
+	if e.Icon != "" {
+		now.Icon = filepath.Join(d.Data, "icons", name+filepath.Ext(e.Icon))
+		icon, err := os.ReadFile(e.Icon)
+		if err != nil {
+			return fail(err)
+		}
+		if err := store.WriteFile(now.Icon, icon); err != nil {
+			return fail(err)
+		}
+		entry = strings.Replace(entry, "\nIcon="+escape(e.Icon)+"\n", "\nIcon="+escape(now.Icon)+"\n", 1)
+	}
+	if err := store.WriteFile(now.Path, []byte(entry)); err != nil {
+		return fail(err)
+	}
+	return now, RemoveMenu(d, e)
+}
+
 // RemoveMenu removes the menu entry and icon relup wrote; those that are gone
 // already are no error.
 func RemoveMenu(d store.Dirs, e store.MenuEntry) error {

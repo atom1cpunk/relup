@@ -47,8 +47,9 @@ type updateRun struct {
 	in    *core.Installer
 	s     *github.Session
 	t     core.Target
+	cfg   store.Config
 	named bool // the user named the programs
-	pin   bool // for pin: an older version may replace a newer one
+	exact bool // the version goes in even when it's there or a newer one is
 	exit  int
 }
 
@@ -127,7 +128,7 @@ func (a *app) withPrograms(ctx context.Context, args []string, work func(*update
 			a.tokenNotes(s, hasToken)
 		}
 	}()
-	r := &updateRun{app: a, lock: l, in: in, s: s, t: t, named: len(args) > 0}
+	r := &updateRun{app: a, lock: l, in: in, s: s, t: t, cfg: cfg, named: len(args) > 0}
 	var us []*updating
 	for _, p := range programs {
 		u := &updating{p: p}
@@ -283,7 +284,7 @@ func (r *updateRun) chooseFile(ctx context.Context, u *updating) {
 		return
 	}
 	u.n.asset = asset
-	if u.n.best.File.File == "" && !r.pin { // the user chose: remembered for later releases
+	if u.n.best.File.File == "" && !r.exact { // the user chose: remembered for later releases
 		pattern := core.FilePattern(asset.Name, u.n.best.Version, r.t)
 		if err := r.changeProgram(r.lock, u.p.Name, func(p *store.Program) { p.FilePattern = pattern }); err != nil {
 			r.failed(u, err)
@@ -379,7 +380,7 @@ func (r *updateRun) comparePackage(ctx context.Context, u *updating) {
 	if ctx.Err() != nil {
 		return
 	}
-	if err == nil && (check == core.PackageSame || check == core.PackageNewer && !r.pin) {
+	if err == nil && (check == core.PackageSame || check == core.PackageNewer && !r.exact) {
 		err = r.in.RecordPackage(u.p, u.ready, have)
 		r.end(u, outCurrent, exitOK)
 	}
@@ -423,7 +424,7 @@ func (r *updateRun) ownName(u *updating) error {
 // command's name. If not, u has ended.
 func (r *updateRun) mayPlace(ctx context.Context, u *updating) bool {
 	if hidden := r.hiddenBy(u.p.Name); hidden != "" {
-		r.failed(u, fmt.Errorf("it would hide %s", hidden))
+		r.failed(u, fmt.Errorf("it would hide %s; '%s change %s' gives it another name", hidden, name, u.p.Name))
 		return false
 	}
 	there, err := r.in.FindExisting(ctx, u.p, u.n.recent)
@@ -449,7 +450,7 @@ func (r *updateRun) mayPlace(ctx context.Context, u *updating) bool {
 		return false
 	}
 	u.n.from = there.From.Version
-	if there.From.Release.ID == u.n.best.Release.ID || !r.pin && !there.From.OlderThan(u.n.best) {
+	if there.From.Release.ID == u.n.best.Release.ID || !r.exact && !there.From.OlderThan(u.n.best) {
 		r.end(u, outCurrent, exitOK)
 		return false
 	}

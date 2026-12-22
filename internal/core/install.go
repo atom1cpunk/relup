@@ -273,12 +273,16 @@ func (in *Installer) placeMenu(ctx context.Context, p store.Program, r Ready, st
 		in.ui.Say(err.Error())
 		return nil
 	}
-	if in.sys.Tools != nil {
-		// So the file types the entry names open with it. Desktops without
-		// the tool look for themselves.
-		_, _, _ = in.sys.Tools.Output(ctx, "update-desktop-database", []string{filepath.Dir(st.Menu.Path)})
-	}
+	in.refreshMenu(ctx, st.Menu)
 	return nil
+}
+
+// refreshMenu tells the desktop that the menu entry e changed, so the file
+// types it names open with it. Desktops without the tool look for themselves.
+func (in *Installer) refreshMenu(ctx context.Context, e store.MenuEntry) {
+	if e.Path != "" && in.sys.Tools != nil {
+		_, _, _ = in.sys.Tools.Output(ctx, "update-desktop-database", []string{filepath.Dir(e.Path)})
+	}
 }
 
 // The user's answers about a menu entry (store.Program.Menu).

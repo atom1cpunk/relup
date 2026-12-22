@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 
 	"github.com/atom1cpunk/relup/internal/install"
@@ -25,15 +24,7 @@ var errNothingToSave = errors.New("nothing to save")
 func Untrack(l *store.Lock, d store.Dirs, p store.Program) (gone bool, err error) {
 	// The record first: if saving it fails, the program is still tracked
 	// and removing it again finishes the job.
-	err = l.UpdateState(d, func(s *store.State) error {
-		before := len(s.Programs)
-		s.Programs = slices.DeleteFunc(s.Programs, func(ps store.ProgramState) bool { return ps.Name == p.Name })
-		if len(s.Programs) == before {
-			return errNothingToSave
-		}
-		return nil
-	})
-	if err != nil && !errors.Is(err, errNothingToSave) {
+	if err := forgetRecord(l, d, p.Name); err != nil {
 		return false, err
 	}
 	err = l.UpdateConfig(d, func(c *store.Config) error {
@@ -47,13 +38,44 @@ func Untrack(l *store.Lock, d store.Dirs, p store.Program) (gone bool, err error
 	return gone, err
 }
 
+// forgetRecord removes what relup recorded about the program called name.
+func forgetRecord(l *store.Lock, d store.Dirs, name string) error {
+	err := l.UpdateState(d, func(s *store.State) error {
+		before := len(s.Programs)
+		s.Programs = slices.DeleteFunc(s.Programs, func(ps store.ProgramState) bool { return ps.Name == name })
+		if len(s.Programs) == before {
+			return errNothingToSave
+		}
+		return nil
+	})
+	if errors.Is(err, errNothingToSave) {
+		return nil
+	}
+	return err
+}
+
 // Uninstall removes the program p, recorded as st, and the menu entry and
 // icon relup added, or its package with the package tool; then it forgets
 // p. When something can't be removed p is still tracked, and uninstalling it
 // again goes on from there.
 func (in *Installer) Uninstall(ctx context.Context, p store.Program, st store.ProgramState) error {
+	return in.uninstall(ctx, p, st, func() error {
+		_, err := Untrack(in.lock, in.dirs, p)
+		return err
+	})
+}
+
+// UninstallTracked is Uninstall for a program that stays tracked: only its
+// record goes.
+func (in *Installer) UninstallTracked(ctx context.Context, p store.Program, st store.ProgramState) error {
+	return in.uninstall(ctx, p, st, func() error { return forgetRecord(in.lock, in.dirs, p.Name) })
+}
+
+// uninstall removes a program, then runs forget, which a stop never comes
+// before.
+func (in *Installer) uninstall(ctx context.Context, p store.Program, st store.ProgramState, forget func() error) error {
 	if st.Package != "" {
-		return in.uninstallPackage(ctx, p, st)
+		return in.uninstallPackage(ctx, p, st, forget)
 	}
 	folders := slices.Clone(st.Old)
 	if st.Folder.Path != "" {
@@ -69,10 +91,7 @@ func (in *Installer) Uninstall(ctx context.Context, p store.Program, st store.Pr
 		if err := install.RemoveMenu(in.dirs, st.Menu); err != nil {
 			return err
 		}
-		if st.Menu.Path != "" && in.sys.Tools != nil {
-			// As in placeMenu.
-			_, _, _ = in.sys.Tools.Output(ctx, "update-desktop-database", []string{filepath.Dir(st.Menu.Path)})
-		}
+		in.refreshMenu(ctx, st.Menu)
 		if st.Command != "" {
 			left, err := in.places.RemoveCommand(st.Command, st.Folder.Path)
 			if err != nil {
@@ -91,14 +110,13 @@ func (in *Installer) Uninstall(ctx context.Context, p store.Program, st store.Pr
 				in.ui.Say(fmt.Sprintf("%s: files that were added or changed since are still in %s", p.Name, f.Path))
 			}
 		}
-		_, err := Untrack(in.lock, in.dirs, p)
-		return err
+		return forget()
 	})
 }
 
 // uninstallPackage gives a package to the package tool to remove. Whether
 // it's gone is the package database's to say.
-func (in *Installer) uninstallPackage(ctx context.Context, p store.Program, st store.ProgramState) error {
+func (in *Installer) uninstallPackage(ctx context.Context, p store.Program, st store.ProgramState, forget func() error) error {
 	return ChangeStep(ctx, nil, func(ctx context.Context) error {
 		have, err := installedPackage(ctx, in.sys, st.Package)
 		if err != nil {
@@ -116,7 +134,6 @@ func (in *Installer) uninstallPackage(ctx context.Context, p store.Program, st s
 				return fmt.Errorf("%s wasn't removed: %w", p.Name, toolErr)
 			}
 		}
-		_, err = Untrack(in.lock, in.dirs, p)
-		return err
+		return forget()
 	})
 }

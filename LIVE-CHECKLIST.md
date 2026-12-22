@@ -26,6 +26,7 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 ## Updating and removing
 
 - [ ] [4] Pin an older version, unpin, `relup update` → the newest is installed. One single file, one folder program, one rpm.
+- [ ] [4] `relup change <program>`, the file, from an rpm to an AppImage and back → only the new one is installed. The name → its command and menu entry have it.
 - [ ] [4] `relup skip <program> <version>` → that version isn't offered.
 - [ ] [4] Updating Zen while it runs → it keeps running; the old folder goes in a later run.
 - [ ] [4] Ctrl-C while a program is put in place → it finishes, then stops; exit `130`; `relup list` is right.

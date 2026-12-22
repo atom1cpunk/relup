@@ -22,7 +22,7 @@ func cmdPin(ctx context.Context, a *app, args []string) int {
 		}
 	}
 	return a.withPrograms(ctx, args[:1], func(r *updateRun, us []*updating) int {
-		r.pin = true
+		r.exact = true
 		u := us[0]
 		switch {
 		case u.out != outPending: // it failed

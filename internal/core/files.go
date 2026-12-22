@@ -78,6 +78,35 @@ func (c FileChoice) Found() bool { return c.File != "" || len(c.Ask) > 0 }
 // and musl (static, needs no libraries), are taken. version is the
 // release's version, which file names carry in many spellings.
 func ChooseFile(names []string, version string, t Target, o FileOptions) FileChoice {
+	for _, kind := range kindsFor(t, o) {
+		if cands := usable(names, kind, t); len(cands) > 0 {
+			return pick(cands, kind, version)
+		}
+	}
+	return FileChoice{}
+}
+
+// FilesFor returns every file of a release that relup can install on this
+// system, for the user to choose from: ChooseFile's candidates of all kinds.
+func FilesFor(names []string, t Target) []string {
+	var files []string
+	for _, kind := range kindsFor(t, FileOptions{}) {
+		files = append(files, fileNames(usable(names, kind, t))...)
+	}
+	return files
+}
+
+// kindsFor returns the kinds of file for this system, the preferred first.
+func kindsFor(t Target, o FileOptions) []Kind {
+	kinds := []Kind{Plain, AppImage, Archive}
+	if !o.SingleFile && t.Format != system.None {
+		kinds = slices.Insert(kinds, 0, Package)
+	}
+	return kinds
+}
+
+// usable returns the files of one kind that suit this system.
+func usable(names []string, kind Kind, t Target) []fileFacts {
 	linuxNamed := false
 	var files []fileFacts
 	for _, name := range names {
@@ -87,32 +116,18 @@ func ChooseFile(names []string, version string, t Target, o FileOptions) FileCho
 		}
 		files = append(files, f)
 	}
-	kinds := []Kind{Plain, AppImage, Archive}
-	if !o.SingleFile && t.Format != system.None {
-		kinds = slices.Insert(kinds, 0, Package)
-	}
-	for _, kind := range kinds {
-		var cands []fileFacts
-		for _, f := range files {
-			if f.kind != kind || f.otherArch || f.distro == tagOther {
-				continue
-			}
-			if kind == Package && f.format != t.Format {
-				continue
-			}
-			// An archive or program naming no system counts only when no
-			// file in the release names Linux; a zip only when it does
-			// (they are mostly for Windows).
-			if (kind == Plain || kind == Archive) && !f.linux && (linuxNamed || f.zip) {
-				continue
-			}
-			cands = append(cands, f)
+	return slices.DeleteFunc(files, func(f fileFacts) bool {
+		if f.kind != kind || f.otherArch || f.distro == tagOther {
+			return true
 		}
-		if len(cands) > 0 {
-			return pick(cands, kind, version)
+		if kind == Package && f.format != t.Format {
+			return true
 		}
-	}
-	return FileChoice{}
+		// An archive or program naming no system counts only when no
+		// file in the release names Linux; a zip only when it does
+		// (they are mostly for Windows).
+		return (kind == Plain || kind == Archive) && !f.linux && (linuxNamed || f.zip)
+	})
 }
 
 // pick chooses among one kind's files.

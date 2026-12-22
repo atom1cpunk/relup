@@ -362,6 +362,14 @@ func FindVersion(ctx context.Context, s *github.Session, p store.Program, t Targ
 	return Check{Program: p, Search: search, MovedTo: movedTo(p, search.FirstPage)}, err
 }
 
+// FindFiles finds the newest release of the program p that has files for this
+// system, whatever p's pattern says; its FileChoice asks about them all.
+func FindFiles(ctx context.Context, s *github.Session, p store.Program, t Target) (Check, error) {
+	all := func(r github.Release, _ string) FileChoice { return FileChoice{Ask: FilesFor(assetNames(r), t)} }
+	search, err := FindRelease(ctx, s, p.RepoID, ReleaseOptions{Prefix: p.Product, Prereleases: p.Prereleases, Skipped: p.Skipped}, all)
+	return Check{Program: p, Search: search, MovedTo: movedTo(p, search.FirstPage)}, err
+}
+
 // Age says how long ago t was, for "checked 20 min ago".
 func Age(now, t time.Time) string {
 	d := now.Sub(t)

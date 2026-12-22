@@ -148,34 +148,62 @@ func (p Places) LinkCommand(target, name string) (command string, err error) {
 // by now isn't relup's: it stays, and left is true. One that is gone already
 // is no error.
 func (p Places) RemoveCommand(command, folder string) (left bool, err error) {
-	if filepath.Dir(command) != filepath.Clean(p.Bin) {
-		return false, fmt.Errorf("removing %s: it isn't in %s", command, p.Bin)
-	}
-	info, err := os.Lstat(command)
+	ours, err := p.ours(command, folder)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
-		return false, err
-	}
-	ours := info.Mode().IsRegular()
-	switch {
-	case folder != "" && info.Mode()&fs.ModeSymlink != 0:
-		target, err := os.Readlink(command)
-		if err != nil {
-			return false, err
-		}
-		ours = strings.HasPrefix(target, folder+string(filepath.Separator))
-	case folder != "" && ours:
-		start := starterStart(folder + string(filepath.Separator))
-		if ours, err = startsWith(command, start); err != nil {
-			return false, err
-		}
+		return false, fmt.Errorf("removing %s: %w", command, err)
 	}
 	if !ours {
 		return true, nil
 	}
 	return false, os.Remove(command)
+}
+
+// RenameCommand gives a program's command another name, and returns its new
+// path; folder is as in RemoveCommand. It replaces nothing. A command that
+// is gone only gets its new path.
+func (p Places) RenameCommand(command, folder, name string) (string, error) {
+	renamed := filepath.Join(p.Bin, name)
+	if _, err := os.Lstat(renamed); !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%s is there already", renamed)
+	}
+	ours, err := p.ours(command, folder)
+	if errors.Is(err, fs.ErrNotExist) {
+		return renamed, nil
+	}
+	if err == nil && !ours {
+		err = errors.New("it was replaced by something else")
+	}
+	if err == nil {
+		err = os.Rename(command, renamed)
+	}
+	if err != nil {
+		return "", fmt.Errorf("renaming %s: %w", command, err)
+	}
+	return renamed, nil
+}
+
+// ours reports whether a command is still what relup put there; folder is as
+// in RemoveCommand. A program by itself may have updated itself, so any file
+// will do.
+func (p Places) ours(command, folder string) (bool, error) {
+	if filepath.Dir(command) != filepath.Clean(p.Bin) {
+		return false, fmt.Errorf("it isn't in %s", p.Bin)
+	}
+	info, err := os.Lstat(command)
+	if err != nil {
+		return false, err
+	}
+	switch {
+	case folder != "" && info.Mode()&fs.ModeSymlink != 0:
+		target, err := os.Readlink(command)
+		return strings.HasPrefix(target, folder+string(filepath.Separator)), err
+	case folder != "" && info.Mode().IsRegular():
+		return startsWith(command, starterStart(folder+string(filepath.Separator)))
+	}
+	return info.Mode().IsRegular(), nil
 }
 
 // startsWith reports whether the file at path starts with text.

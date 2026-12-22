@@ -256,6 +256,10 @@ func (a *app) sayInstalled(p store.Program, n newProgram, where string) {
 	if n.asset.Digest == "" {
 		digest = " (no digest)"
 	}
+	if n.from != "" && core.SameVersion(n.from, n.best.Version) {
+		a.say("Reinstalled %s %s from %s%s.\n", p.Name, n.best.Version, safetext.Line(n.asset.Name), digest)
+		return
+	}
 	if n.from != "" && (core.Candidate{Version: n.best.Version}).OlderThan(core.Candidate{Version: n.from}) {
 		a.say("Installed %s %s in place of %s%s.\n", p.Name, n.best.Version, n.from, digest)
 		return
