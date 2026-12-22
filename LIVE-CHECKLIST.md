@@ -7,8 +7,8 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [2] `relup add <link to a release page>` → that repository; the summary shows the chosen file.
 - [ ] [2] `relup add ente-io/ente` → asks which product, by readable names.
 - [ ] [2] `relup add nosuch/repo` → says it doesn't exist; with `--yes`, exit `3`.
-- [ ] [4] An rpm that's already installed (one from 0.4.x, one from Fedora's repositories) → asks once whether to track it; then `relup list` shows its version and `relup update` updates it.
-- [ ] [4] A program already in `~/.local/bin` → the same; its version is recognised when it matches a release, otherwise "unknown".
+- [ ] [4] An rpm that's already installed (one from 0.4.x, one from Fedora's repositories) → relup says it's installed and tracks it; `relup list` shows its version and `relup update` updates it.
+- [ ] [4] A program already in `~/.local/bin` → tracked, with its version, when it matches a release; otherwise relup asks before replacing it.
 - [ ] [4] A program Fedora packages but the project publishes only as a single file → relup says it can't update that copy and offers to only report new versions.
 - [ ] [5] `relup add keepassxc` → a list with no default; picking one goes on as with a link. With `--yes`, exit `3`.
 
@@ -31,7 +31,8 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [4] Ctrl-C while a program is put in place → it finishes, then stops; exit `130`; `relup list` is right.
 - [ ] [4] `relup update --yes < /dev/null | cat` → single files updated, packages reported as skipped, exit `3`.
 - [ ] [4] `relup remove` for each kind → everything relup installed is gone, nothing else.
-- [ ] [4] A program file changed by hand, then `relup remove <program> --yes` → not deleted; relup says why.
+- [ ] [4] Change a setting in each kind of program, then update it → the setting is still there. Remove it → its settings files are still there.
+- [ ] [4] A settings file added inside a folder program's folder, then an update → the file is kept, and relup says where.
 - [ ] [4] `relup self-update` from the previous pre-release → the new version runs.
 
 ## Checking and GitHub

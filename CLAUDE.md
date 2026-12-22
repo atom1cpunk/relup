@@ -51,5 +51,6 @@ relup installs the newest versions of programs straight from their GitHub releas
 ## Standing decisions (both versions)
 
 - **The one security goal** (the user's rule, 2026-12-22; it replaces "security work is top priority"): the program the user selects is the program relup retrieves from GitHub, nothing more (`GO-PLAN.md` §1). Don't propose signatures, keys or other safeguards beyond it.
+- **The user's settings are never overwritten or deleted** (the user's rule, 2026-12-22); the program itself may be replaced (`GO-PLAN.md` §2).
 - **No second release source** (GitLab etc.) for now (2026-11-30; confirmed for 0.5.0 in the feature review, 2026-12-13); don't propose one.
 - The 0.5.0 decisions (systems, packages, releases, UI) are in `GO-PLAN.md`; that is their one place.
