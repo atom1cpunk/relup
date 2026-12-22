@@ -213,7 +213,7 @@ func RenamedProduct(products []Product, chosen string, known []string) (Product,
 type ReleaseOptions struct {
 	Prefix      string
 	Prereleases bool     // follow pre-releases
-	Skipped     []string // versions skipped
+	Skipped     []string // versions never offered
 	// Version, when set, is the only version wanted: a pre-release or a
 	// skipped one too.
 	Version string

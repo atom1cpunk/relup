@@ -54,6 +54,8 @@ type Program struct {
 	ReportOnly bool `json:"report_only"`
 	// Pinned is the version the program is held at; "" for not held.
 	Pinned string `json:"pinned"`
+	// Skipped are the versions that are never offered.
+	Skipped []string `json:"skipped"`
 }
 
 // State is state.json: what relup did.

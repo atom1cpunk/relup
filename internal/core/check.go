@@ -301,7 +301,7 @@ type Check struct {
 // what relup recorded about it, empty for nothing.
 func CheckProgram(ctx context.Context, s *github.Session, p store.Program, t Target, installed store.ProgramState) (Check, error) {
 	c := Check{Program: p, Installed: installed.Version}
-	opts := ReleaseOptions{Prefix: p.Product, Prereleases: p.Prereleases}
+	opts := ReleaseOptions{Prefix: p.Product, Prereleases: p.Prereleases, Skipped: p.Skipped}
 	match := Matcher(p, t)
 	search, err := FindRelease(ctx, s, p.RepoID, opts, match)
 	c.Search = search

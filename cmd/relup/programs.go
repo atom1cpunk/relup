@@ -293,6 +293,7 @@ func cmdInfo(ctx context.Context, a *app, args []string) int {
 		{"Single file", yesNo(p.SingleFile)},
 		{"Only report new versions", yesNo(p.ReportOnly)},
 		{"Pinned", cmp.Or(p.Pinned, "no")},
+		{"Skipped", cmp.Or(strings.Join(p.Skipped, ", "), "none")},
 	}
 	_, sys, err := a.target()
 	if err != nil {

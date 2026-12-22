@@ -70,7 +70,7 @@ These rules prevent accidents. They aren't more security layers.
 - When two versions can't be compared (Zen's `1.27b` and `1.27.1b`), the later release date wins; there's no question.
 - An installed package is compared with the version inside the downloaded package, not with the tag: LocalSend's `1.19.1` calls its package `1.19.1+66`.
 - relup never downgrades by itself.
-- `pin` holds a version, or installs an older one and holds it. It can't stop the system's own updates from changing a package the distribution also provides. `skip` passes over one version.
+- `pin` holds a version, or installs an older one and holds it. It can't stop the system's own updates from changing a package the distribution also provides. `skip` passes over one version; pinning that version ends it.
 
 ### 3.5 Installing
 
@@ -151,7 +151,7 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 | 1. Foundation | done 2026-12-15 |
 | 2. Reading: `add`, `list`, `check`, `info`, `token` | done 2026-12-15 |
 | 3. Simplify (built 2026-12-22) | the signature and key code deleted, `--debug` and `log` dropped, code comments pointing at this plan; the digest check in place, with tests |
-| 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update, remove and pin (built 2026-12-22), skip, change; 4d self-update | **`v0.5.0-alpha.1`**, used daily |
+| 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update, remove, pin and skip (built 2026-12-22), change; 4d self-update | **`v0.5.0-alpha.1`**, used daily |
 | 5. Search by name | the next alpha |
 | 6. Debian, Ubuntu, Mint, Arch | the next alpha, checked on each |
 | 7. TUI: design agreed with the user first | **`v0.5.0-beta.1`** |

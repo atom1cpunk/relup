@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"github.com/atom1cpunk/relup/internal/core"
 	"github.com/atom1cpunk/relup/internal/safetext"
@@ -10,15 +12,14 @@ import (
 
 // cmdPin holds a program at the version that's installed, or installs the
 // one given, older or newer, and holds it there. A version that couldn't be
-// installed isn't pinned.
+// installed isn't pinned; one that was skipped no longer is.
 func cmdPin(ctx context.Context, a *app, args []string) int {
 	want := ""
 	if len(args) > 1 {
-		_, ver, _, ok := core.SplitTag(args[1])
-		if !ok {
-			return a.fail("%q isn't a version", safetext.Line(args[1]))
+		var err error
+		if want, err = versionArg(args[1]); err != nil {
+			return a.fail("%v", err)
 		}
-		want = ver
 	}
 	return a.withPrograms(ctx, args[:1], func(r *updateRun, us []*updating) int {
 		r.pin = true
@@ -48,12 +49,25 @@ func cmdPin(ctx context.Context, a *app, args []string) int {
 			want = u.n.best.Version
 		}
 		// After a stop too: the version is in place.
-		if err := a.changeProgram(r.lock, u.p.Name, func(p *store.Program) { p.Pinned = want }); err != nil {
+		if err := a.changeProgram(r.lock, u.p.Name, func(p *store.Program) {
+			p.Pinned = want
+			p.Skipped = slices.DeleteFunc(p.Skipped, func(s string) bool { return core.SameVersion(s, want) })
+		}); err != nil {
 			return a.fail("%v", err)
 		}
 		a.say("Pinned %s at %s.\n", u.p.Name, want)
 		return r.exit
 	})
+}
+
+// versionArg reads a version the user typed: it may be the release's whole
+// tag, "v1.2".
+func versionArg(arg string) (string, error) {
+	_, ver, _, ok := core.SplitTag(arg)
+	if !ok {
+		return "", fmt.Errorf("%q isn't a version", safetext.Line(arg))
+	}
+	return ver, nil
 }
 
 // findVersion leaves u pending when the version ver can be installed. It
@@ -110,4 +124,44 @@ func cmdUnpin(ctx context.Context, a *app, args []string) int {
 	}
 	a.say("Unpinned %s.\n", p.Name)
 	return exitOK
+}
+
+// cmdSkip passes over one version of a program: check and update act as if
+// it hadn't been released. It must be a release, so a mistyped version is
+// noticed; a saved answer will do, since nothing is installed.
+func cmdSkip(ctx context.Context, a *app, args []string) int {
+	ver, err := versionArg(args[1])
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	return a.withPrograms(ctx, args[:1], func(r *updateRun, us []*updating) int {
+		u := us[0]
+		if u.out != outPending { // it failed
+			return r.exit
+		}
+		if u.installed() && core.SameVersion(u.have.Version, ver) {
+			return a.fail("%s %s is installed already", u.p.Name, u.have.Version)
+		}
+		c, err := core.FindVersion(ctx, r.s, u.p, r.t, ver)
+		if ctx.Err() != nil {
+			return exitFailure // stopped: main's exit code says how
+		}
+		if err != nil {
+			return a.fail("%v", err)
+		}
+		if !c.Search.Choice.Found() {
+			return a.fail("%s: no release %s with a file for this system", u.p.Name, ver)
+		}
+		ver = c.Search.Choice.Best.Version
+		err = a.changeProgram(r.lock, u.p.Name, func(p *store.Program) {
+			if !slices.Contains(p.Skipped, ver) {
+				p.Skipped = append(p.Skipped, ver)
+			}
+		})
+		if err != nil {
+			return a.fail("%v", err)
+		}
+		a.say("Skipped %s %s.\n", u.p.Name, ver)
+		return exitOK
+	})
 }
