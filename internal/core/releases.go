@@ -229,8 +229,7 @@ type ReleaseChoice struct {
 	// Release is zero when nothing on the page matched.
 	Best Candidate
 	// Reset is a release published long after Best with a lower version,
-	// so the numbering may have been reset: ask, unless the user
-	// confirmed it before.
+	// so the numbering may have been reset: check says so.
 	Reset *Candidate
 }
 
@@ -258,14 +257,17 @@ func ChooseRelease(page []github.Release, o ReleaseOptions, match func(r github.
 	if len(cands) == 0 {
 		return choice
 	}
-	best := cands[0]
-	for _, c := range cands[1:] {
-		cmp, ok := version.Compare(c.Version, best.Version)
-		if !ok {
-			cmp = 0
-		}
-		switch {
-		case cmp > 0, cmp == 0 && c.Release.Published.After(best.Release.Published):
+	// A version a higher one beats is out, however new; what's left is one
+	// version, or several that can't be compared: the newest release wins.
+	beaten := func(c Candidate) bool {
+		return slices.ContainsFunc(cands, func(d Candidate) bool {
+			cmp, ok := version.Compare(d.Version, c.Version)
+			return ok && cmp > 0
+		})
+	}
+	var best Candidate
+	for _, c := range cands {
+		if !beaten(c) && (best.Version == "" || c.Release.Published.After(best.Release.Published)) {
 			best = c
 		}
 	}

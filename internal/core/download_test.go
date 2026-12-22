@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -170,6 +171,21 @@ func TestDownloadDigest(t *testing.T) {
 				t.Errorf("a refused download left %v", entries)
 			}
 		})
+	}
+}
+
+// TestSHA256FileStopped checks that a stop ends the check of a downloaded
+// file, with the stop's cause.
+func TestSHA256FileStopped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "download")
+	if err := os.WriteFile(path, []byte("app"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("stopped by interrupt")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(stop)
+	if sum, err := sha256File(ctx, path); !errors.Is(err, stop) || sum != "" {
+		t.Errorf("sha256File() after a stop = %q, %v; want the stop's cause", sum, err)
 	}
 }
 

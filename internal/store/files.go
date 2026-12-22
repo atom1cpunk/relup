@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 )
 
-// Format versions of relup's files. Each goes up whenever
-// a field is added, renamed or changes meaning, during development too:
+// Format versions of relup's files. From the first release
+// on, each goes up whenever a field is added, renamed or changes meaning:
 // Go's JSON reader would otherwise let an older build drop fields it
 // doesn't know.
 const (

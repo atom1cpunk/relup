@@ -65,7 +65,7 @@ func Download(ctx context.Context, s *github.Session, tmp string, repoID int64, 
 	if a.Digest == "" {
 		return path, nil
 	}
-	sum, err := sha256File(path)
+	sum, err := sha256File(ctx, path)
 	if err != nil {
 		return "", fmt.Errorf("checking %s: %w", a.Name, err)
 	}
@@ -75,16 +75,25 @@ func Download(ctx context.Context, s *github.Session, tmp string, repoID int64, 
 	return path, nil
 }
 
-// sha256File returns the SHA-256 of the file at path, in hex.
-func sha256File(path string) (string, error) {
+// sha256File returns the SHA-256 of the file at path, in hex. A stop (ctx
+// canceled) ends it with the stop's cause: a large file takes seconds.
+func sha256File(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path) //nolint:gosec // G304: a path relup chose
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+	for {
+		if ctx.Err() != nil {
+			return "", context.Cause(ctx)
+		}
+		_, err := io.CopyN(h, f, 1<<20)
+		if errors.Is(err, io.EOF) {
+			return hex.EncodeToString(h.Sum(nil)), nil
+		}
+		if err != nil {
+			return "", err
+		}
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }

@@ -255,6 +255,18 @@ func TestChooseRelease(t *testing.T) {
 	}
 }
 
+// TestChooseReleaseAnyOrder checks that a version is never chosen while a
+// higher one it can be compared with is on the page, whatever the order,
+// even with one between them that can't be compared with either.
+func TestChooseReleaseAnyOrder(t *testing.T) {
+	a, b, c := rel("1.25.2", "", 10, "app"), rel("1.25b", "", 20, "app"), rel("1.25.1", "", 30, "app")
+	for _, page := range [][]github.Release{{a, b, c}, {a, c, b}, {b, a, c}, {b, c, a}, {c, a, b}, {c, b, a}} {
+		if got := ChooseRelease(page, ReleaseOptions{}, matchAny).Best.Version; got != "1.25b" {
+			t.Errorf("ChooseRelease(%s, %s, %s) = %s, want 1.25b: 1.25.2 beats 1.25.1, and 1.25b is newer than 1.25.2", page[0].Tag, page[1].Tag, page[2].Tag, got)
+		}
+	}
+}
+
 func TestChooseReleaseTie(t *testing.T) {
 	older := rel("v2.0", "", 10, "app")
 	newer := rel("2.0.0", "", 12, "app")

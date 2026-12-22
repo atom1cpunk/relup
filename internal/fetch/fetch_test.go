@@ -404,7 +404,7 @@ func TestNetErrorCause(t *testing.T) {
 // client reads it before following the redirect, so the stall limit must
 // cover it too.
 func TestRedirectBodyStalls(t *testing.T) {
-	for _, target := range []string{"https://h.example/x", "http://h.example/x"} {
+	for _, target := range []string{"/allowed", "https://h.example/refused"} {
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Location", target)
 			w.Header().Set("Content-Length", "100")

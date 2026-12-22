@@ -11,7 +11,7 @@ import (
 // Directory specification.
 type Dirs struct {
 	Config string // $XDG_CONFIG_HOME/<name>: config.json
-	State  string // $XDG_STATE_HOME/<name>: state.json, the lock, history, logs
+	State  string // $XDG_STATE_HOME/<name>: state.json, the lock
 	Cache  string // $XDG_CACHE_HOME/<name>: GitHub answers, the runs' temp folders
 	// DataHome is $XDG_DATA_HOME itself, not a folder of relup's own: menu
 	// entries and icons go where desktops look for them.

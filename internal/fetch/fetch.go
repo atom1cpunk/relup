@@ -191,8 +191,7 @@ func (e *StatusError) Error() string {
 // ErrStalled reports a body that received nothing for the idle time.
 var ErrStalled = errors.New("no data received for too long")
 
-// ErrTooLarge reports an answer, or a file's declared size, over relup's
-// limit for it.
+// ErrTooLarge reports an answer over relup's limit for it.
 var ErrTooLarge = errors.New("larger than allowed")
 
 // ErrLargerThanDeclared reports a download that brought more than the

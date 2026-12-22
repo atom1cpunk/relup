@@ -37,8 +37,8 @@ func (f Format) String() string {
 	return "none"
 }
 
-// Arch returns the processor's name in the format's own spelling (
-// amd64 and arm64 for deb; x86_64 and aarch64 for rpm and Arch), from
+// Arch returns the processor's name in the format's own spelling
+// (amd64 and arm64 for deb; x86_64 and aarch64 for rpm and Arch), from
 // goarch (runtime.GOARCH); "" for a processor relup doesn't build for.
 func (f Format) Arch(goarch string) string {
 	switch goarch {
