@@ -159,7 +159,8 @@ func TestInstalledShown(t *testing.T) {
 	if code, out, _ := w.run("info", "tool"); code != exitOK || !strings.Contains(out, "Installed\t1.0") || !strings.Contains(out, "Command\t"+command) {
 		t.Errorf("info = %d, %q; want what's installed", code, out)
 	}
-	if code, _, stderr := w.run("remove", "tool", "--yes"); code != exitOK || !strings.Contains(stderr, "The program is still at "+command) {
+	w.person, w.stdin = true, "2\n"
+	if code, _, stderr := w.run("remove", "tool"); code != exitOK || !strings.Contains(stderr, "The program is still at "+command) {
 		t.Errorf("remove = %d, %q; want where the program is", code, stderr)
 	}
 	if body, _ := w.installed("tool"); body != script1 {

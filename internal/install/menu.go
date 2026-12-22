@@ -243,6 +243,26 @@ func PlaceMenu(d store.Dirs, tool, name, command string, m Menu, before store.Me
 	return now, nil
 }
 
+// RemoveMenu removes the menu entry and icon relup wrote; those that are gone
+// already are no error.
+func RemoveMenu(d store.Dirs, e store.MenuEntry) error {
+	for _, f := range []struct{ path, folder string }{
+		{e.Path, filepath.Join(d.DataHome, "applications")},
+		{e.Icon, filepath.Join(d.Data, "icons")},
+	} {
+		if f.path == "" {
+			continue
+		}
+		if filepath.Dir(f.path) != f.folder {
+			return fmt.Errorf("removing %s: it isn't in %s", f.path, f.folder)
+		}
+		if err := os.Remove(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 // entryText returns a desktop entry file.
 func entryText(name, command, icon string, m Menu) string {
 	var b strings.Builder

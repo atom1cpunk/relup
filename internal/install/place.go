@@ -38,8 +38,13 @@ func (p Places) PlaceFile(src, name string) (command string, err error) {
 // won't do for a script: it's told the link's path as its own, and may look
 // for its program there.
 func (p Places) PlaceStarter(target, name string) (command string, err error) {
-	quoted := "'" + strings.ReplaceAll(target, "'", `'\''`) + "'"
-	return p.placeCommand(strings.NewReader("#!/bin/sh\nexec "+quoted+` "$@"`+"\n"), name)
+	return p.placeCommand(strings.NewReader(starterStart(target)+"' \"$@\"\n"), name)
+}
+
+// starterStart returns the start of a starter script, up to the end of
+// target, which may be the folder its script is in.
+func starterStart(target string) string {
+	return "#!/bin/sh\nexec '" + strings.ReplaceAll(target, "'", `'\''`)
 }
 
 func (p Places) placeCommand(in io.Reader, name string) (command string, err error) {
@@ -136,6 +141,52 @@ func (p Places) LinkCommand(target, name string) (command string, err error) {
 		return "", fmt.Errorf("installing %s: %w", name, err)
 	}
 	return command, nil
+}
+
+// RemoveCommand removes a program's command. folder is the folder it starts a
+// program in, "" for a program by itself. A command that is something else
+// by now isn't relup's: it stays, and left is true. One that is gone already
+// is no error.
+func (p Places) RemoveCommand(command, folder string) (left bool, err error) {
+	if filepath.Dir(command) != filepath.Clean(p.Bin) {
+		return false, fmt.Errorf("removing %s: it isn't in %s", command, p.Bin)
+	}
+	info, err := os.Lstat(command)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	ours := info.Mode().IsRegular()
+	switch {
+	case folder != "" && info.Mode()&fs.ModeSymlink != 0:
+		target, err := os.Readlink(command)
+		if err != nil {
+			return false, err
+		}
+		ours = strings.HasPrefix(target, folder+string(filepath.Separator))
+	case folder != "" && ours:
+		start := starterStart(folder + string(filepath.Separator))
+		if ours, err = startsWith(command, start); err != nil {
+			return false, err
+		}
+	}
+	if !ours {
+		return true, nil
+	}
+	return false, os.Remove(command)
+}
+
+// startsWith reports whether the file at path starts with text.
+func startsWith(path, text string) (bool, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: a command in ~/.local/bin
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	got, err := io.ReadAll(io.LimitReader(f, int64(len(text))))
+	return string(got) == text, err
 }
 
 // list returns the files and links in a folder.

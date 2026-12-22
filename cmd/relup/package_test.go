@@ -27,6 +27,7 @@ esac`
 	fakeDNF = `db="$HOME/rpmdb"
 echo "dnf5 $1"
 [ "$(cat "$HOME/dnf")" = refuse ] && exit 1
+[ "$1" = remove ] && { grep -v "^${2%.*}	" "$db" > "$db.new"; mv "$db.new" "$db"; exit 0; }
 [ "$(cat "$HOME/dnf")" = "one by one" ] && [ $# -gt 2 ] && exit 1
 shift
 for file; do
@@ -147,7 +148,8 @@ func TestPackageChangedOutside(t *testing.T) {
 	if code, out, _ := w.run("info", "send"); code != exitOK || !strings.Contains(out, "Package\tsend_app 1.19.1+66-66.fc45\n") {
 		t.Errorf("info = %d, %q; want the package", code, out)
 	}
-	if code, _, stderr := w.run("remove", "send", "--yes"); code != exitOK || !strings.Contains(stderr, "The package send_app is still installed.") {
+	w.person, w.stdin = true, "2\n"
+	if code, _, stderr := w.run("remove", "send"); code != exitOK || !strings.Contains(stderr, "The package send_app is still installed.") {
 		t.Errorf("remove = %d, %q", code, stderr)
 	}
 }

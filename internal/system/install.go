@@ -70,7 +70,7 @@ type Terminal struct {
 }
 
 // ErrNoRoot reports a system without a tool that runs another as root.
-var ErrNoRoot = errors.New("installing packages needs sudo, doas or run0")
+var ErrNoRoot = errors.New("installing and removing packages needs sudo, doas or run0")
 
 // InstallPackages runs the package tool as root on package files, with the
 // terminal: it shows what it will do and asks. No option answers for the
@@ -88,6 +88,19 @@ func (s *System) InstallPackages(t Terminal, files ...string) error {
 		}
 	}
 	return s.asRoot(t, "dnf5", append([]string{"install"}, files...))
+}
+
+// RemovePackage runs the package tool as root to remove an installed
+// package, with the terminal, as InstallPackages does.
+func (s *System) RemovePackage(t Terminal, p Package) error {
+	if s.Format != RPM {
+		return fmt.Errorf("removing %s packages isn't built yet", s.Format)
+	}
+	if !validPackageName(p.Name) || !validPackageName(p.Arch) {
+		return fmt.Errorf("%q isn't a package", p.Name+"."+p.Arch)
+	}
+	// With the processor: a library may be installed for two.
+	return s.asRoot(t, "dnf5", []string{"remove", p.Name + "." + p.Arch})
 }
 
 func (s *System) asRoot(t Terminal, tool string, args []string) error {

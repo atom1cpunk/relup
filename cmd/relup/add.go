@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/atom1cpunk/relup/internal/core"
@@ -280,91 +279,6 @@ func (a *app) answered(err error) (code int, done bool) {
 	return a.fail("%v", err), true
 }
 
-// cmdRemove stops tracking a program: its config entry and its record in
-// state.json go, so a later program given the same name inherits nothing.
-// What's installed stays. A confirmation first, whose
-// default is no: a script needs --yes, or it stops with exit 3 rather than
-// taking the default.
-func cmdRemove(ctx context.Context, a *app, args []string) int {
-	l, err := a.lock(ctx)
-	if err != nil {
-		return a.fail("%v", err)
-	}
-	defer func() { _ = l.Release() }()
-	cfg, err := a.changingConfig(ctx, l)
-	if code, done := a.answered(err); done {
-		return code
-	}
-	st, err := a.changingState(ctx, l) // stops for a newer or damaged file before the question
-	if code, done := a.answered(err); done {
-		return code
-	}
-	i, err := core.FindProgram(cfg, args[0])
-	if err != nil {
-		return a.fail("%v", err)
-	}
-	p := cfg.Programs[i]
-	if !a.person && !a.flags.yes {
-		message(a.stderr, name+": removing needs a person to confirm it, or --yes\n")
-		return exitSkipped
-	}
-	yes, err := a.confirm(ctx, "Stop tracking "+p.Name+"?")
-	if code, done := a.answered(err); done {
-		return code
-	}
-	if !yes {
-		a.say("Cancelled.\n")
-		return exitOK
-	}
-	gone, err := a.untrack(l, p)
-	if err != nil {
-		return a.fail("%v", err)
-	}
-	if gone {
-		a.say("%s was already removed by another %s run.\n", p.Name, name)
-		return exitOK
-	}
-	a.say("Stopped tracking %s.\n", p.Name)
-	in, _ := st.Program(p.Name)
-	if in.Package != "" {
-		if _, sys, err := a.target(); err == nil {
-			in, _ = core.InstalledNow(ctx, sys, st, p.Name) // gone, or can't be asked: nothing is said
-		}
-	}
-	switch {
-	case in.Package != "":
-		a.say("The package %s is still installed.\n", in.Package)
-	case in.Command != "":
-		a.say("The program is still at %s.\n", in.Command)
-	}
-	return exitOK
-}
-
-// untrack forgets a program: its record and its choices. gone is true when
-// another run had removed it already.
-func (a *app) untrack(l *store.Lock, p store.Program) (gone bool, err error) {
-	// The record first: if saving it fails, the program is still tracked
-	// and removing it again finishes the job.
-	err = l.UpdateState(a.dirs, func(s *store.State) error {
-		before := len(s.Programs)
-		s.Programs = slices.DeleteFunc(s.Programs, func(ps store.ProgramState) bool { return ps.Name == p.Name })
-		if len(s.Programs) == before {
-			return errNothingToSave
-		}
-		return nil
-	})
-	if err != nil && !errors.Is(err, errNothingToSave) {
-		return false, err
-	}
-	err = l.UpdateConfig(a.dirs, func(c *store.Config) error {
-		before := len(c.Programs)
-		c.Programs = removeProgram(c.Programs, p)
-		gone = len(c.Programs) == before
-		return nil
-	})
-	return gone, err
-}
-
 // changeProgram changes the saved choices of the program called program.
 func (a *app) changeProgram(l *store.Lock, program string, change func(*store.Program)) error {
 	return l.UpdateConfig(a.dirs, func(c *store.Config) error {
@@ -380,17 +294,6 @@ func (a *app) changeProgram(l *store.Lock, program string, change func(*store.Pr
 // errNothingToSave ends a change that found nothing to change: nothing is
 // written.
 var errNothingToSave = errors.New("nothing to save")
-
-func removeProgram(ps []store.Program, p store.Program) []store.Program {
-	var out []store.Program
-	for _, q := range ps {
-		if q.Name == p.Name && q.RepoID == p.RepoID && q.Product == p.Product {
-			continue
-		}
-		out = append(out, q)
-	}
-	return out
-}
 
 // cmdToken sets or removes the GitHub token: never from the command
 // line; typed at a terminal without being shown (whatever stderr is), or

@@ -270,7 +270,7 @@ func (r *updateRun) moved(ctx context.Context, u *updating, to string) {
 			return
 		}
 		if i == 1 {
-			if _, err := r.untrack(r.lock, u.p); err != nil {
+			if _, err := core.Untrack(r.lock, r.dirs, u.p); err != nil {
 				r.failed(u, err)
 				return
 			}

@@ -27,7 +27,7 @@ func allCommands() []command {
 		{name: "list", summary: "show the programs relup follows", maxArgs: 0},
 		{name: "check", summary: "ask GitHub what's new; changes nothing", maxArgs: 0},
 		{name: "update", args: "[program...]", summary: "update the named programs, or all of them", maxArgs: -1},
-		{name: "remove", args: "<program>", summary: "remove a program and everything relup installed for it", minArgs: 1, maxArgs: 1},
+		{name: "remove", args: "<program>", summary: "uninstall a program, or only stop tracking it", minArgs: 1, maxArgs: 1},
 		{name: "pin", args: "<program> [version]", summary: "hold a program at its version, or at the one given", minArgs: 1, maxArgs: 2},
 		{name: "unpin", args: "<program>", summary: "release a pinned program", minArgs: 1, maxArgs: 1},
 		{name: "skip", args: "<program> <version>", summary: "skip one version of a program", minArgs: 2, maxArgs: 2},

@@ -119,3 +119,19 @@ func TestInstallPackagesLanguage(t *testing.T) {
 		t.Errorf("the package tool %q, want %q", got, want)
 	}
 }
+
+func TestRemovePackage(t *testing.T) {
+	record := filepath.Join(t.TempDir(), "ran")
+	s := &System{Format: RPM, Arch: "x86_64", Tools: fakeTools(t, map[string]string{"sudo": `shift; exec "$@"`, "dnf5": `echo "$*" >> ` + record})}
+	if err := s.RemovePackage(Terminal{}, Package{Name: "gum", Arch: "x86_64"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"--all", "g*", ""} {
+		if err := s.RemovePackage(Terminal{}, Package{Name: name, Arch: "x86_64"}); err == nil {
+			t.Errorf("RemovePackage(%q) = nil, want it refused", name)
+		}
+	}
+	if ran, _ := os.ReadFile(record); string(ran) != "remove gum.x86_64\n" {
+		t.Errorf("ran %q, want exactly remove gum.x86_64", ran)
+	}
+}
