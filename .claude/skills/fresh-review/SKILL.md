@@ -1,6 +1,6 @@
 ---
 name: fresh-review
-description: Run relup's xhigh code review of a Go stage in a fresh helper agent that has no memory of this conversation, then record the result. Use for every review CLAUDE.md "Checks" asks for (a stage before merging, a round of fixes, a redo of an old stage, a whole phase), never /code-review from the working session.
+description: Run relup's high-effort code review of a Go stage in a fresh helper agent that has no memory of this conversation, then record the result. Use for every review CLAUDE.md "Checks" asks for (a stage before merging, a round of fixes, a redo of an old stage, a whole phase), never /code-review from the working session.
 argument-hint: <range> [stage] [fixes]
 ---
 
@@ -19,9 +19,9 @@ Why a fresh helper: a reviewer forked from the working session shares the author
 
 ## 2. Launch the helper
 
-One `Agent` call, `subagent_type: general-purpose`, in the background, no `model` or `effort` override. The prompt, filled in:
+One `Agent` call, `subagent_type: general-purpose`, in the background, `effort: high` (the user's rule, 2026-12-21), no `model` override. The prompt, filled in:
 
-> You are reviewing code in the git repository at `<absolute path of the checkout>` (the Go rewrite of relup, on branch `go`). Read `CLAUDE.md` first, then run `/code-review xhigh <range>`. Change nothing: no edits, no commits, no branches, no `git stash` or `checkout`; put any scratch files in your scratchpad, never in the repository.
+> You are reviewing code in the git repository at `<absolute path of the checkout>` (the Go rewrite of relup, on branch `go`). Read `CLAUDE.md` first, then run `/code-review high <range>`. Change nothing: no edits, no commits, no branches, no `git stash` or `checkout`; put any scratch files in your scratchpad, never in the repository.
 >
 > The code is stage `<stage>`. Check it against `GO-PLAN.md`: `<the §9 entry and the §1 rule numbers>`. Check the code against the plan first, then against its comments. Treat every comment (doc comments, comments in the code and tests, commit messages) as an unverified claim: what it says the code does, or why something is safe, is true only once you've checked it in the code. Report bugs (where the code breaks a rule there or fails on some input) and, apart from them, gaps (a case the plan doesn't decide, a step no stage owns, a doc comment or plan text that says something the code doesn't do).
 >
