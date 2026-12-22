@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -45,13 +46,52 @@ func FindProgram(c store.Config, arg string) (int, error) {
 	return -1, fmt.Errorf("%s has %d programs: name one of %s", arg, len(names), strings.Join(names, ", "))
 }
 
-// ProgramName returns a short name for a new program: the repository's
-// name, lowercased, with the product's prefix for a repository with several
-// products ("ente-auth"). When that name is taken, or is reserved (relup's
+// NameInFile returns the program's name that a file's name starts with,
+// lowercased: "zen" for "zen-x86_64.AppImage", "ripgrep" for
+// "ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz". "" when it starts with
+// something else, such as a version or a system.
+func NameInFile(file string) string {
+	lower := strings.ToLower(file)
+	if kind, _, ending := kindOf(lower); kind != NoKind {
+		lower = strings.TrimSuffix(lower, strings.ToLower(ending))
+	}
+	end := 0
+	for start := 0; start < len(lower); {
+		length := strings.IndexAny(lower[start:], "-_. ")
+		if length < 0 {
+			length = len(lower) - start
+		}
+		word := lower[start : start+length]
+		if notInName(word) {
+			break
+		}
+		end = start + length
+		start = end + 1
+	}
+	return strings.Trim(lower[:end], "-_. ")
+}
+
+// versionWord matches a word of a file name that is part of a version.
+var versionWord = regexp.MustCompile(`^v?[0-9]+[a-z]?[0-9]*$`)
+
+// notInName reports whether a word of a file name says something about the
+// file rather than naming the program.
+func notInName(word string) bool {
+	switch word {
+	case "gnu", "musl", "glibc", "static", "unknown", "release", "latest", "stable", "portable", "bin", "appimage", "sh":
+		return true
+	}
+	return strings.HasPrefix(word, "linux") || versionWord.MatchString(word) || archOf(word) != "" || notLinux(word)
+}
+
+// ProgramName returns a short name for a new program: the program's own, as
+// its file is called (NameInFile), or else the repository's, lowercased,
+// with the product's prefix for a repository with several products
+// ("ente-auth"). When that name is taken, or is reserved (relup's
 // own command name), taken is that name and name is the first free
 // one with a number ("localsend-2"): add asks for another name, offering
 // it. Names keep to CheckName's characters.
-func ProgramName(c store.Config, repo github.Repo, product string, several bool, reserved string) (name, taken string) {
+func ProgramName(c store.Config, file string, repo github.Repo, product string, several bool, reserved string) (name, taken string) {
 	base := strings.ToLower(repo.Name)
 	if p := strings.ToLower(strings.Trim(product, " -_./@")); several && p != "" {
 		if strings.HasPrefix(p, base) {
@@ -59,6 +99,11 @@ func ProgramName(c store.Config, repo github.Repo, product string, several bool,
 		} else {
 			base += "-" + p
 		}
+	}
+	// With several products, a file called as the repository doesn't tell
+	// which one it is.
+	if own := NameInFile(file); own != "" && (!several || own != strings.ToLower(repo.Name)) {
+		base = own
 	}
 	base = strings.Map(func(r rune) rune {
 		if ('a' <= r && r <= 'z') || ('0' <= r && r <= '9') || strings.ContainsRune("._+-", r) {

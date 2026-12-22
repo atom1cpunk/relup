@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/atom1cpunk/relup/internal/github"
 	"github.com/atom1cpunk/relup/internal/safetext"
 	"github.com/atom1cpunk/relup/internal/store"
+	"github.com/atom1cpunk/relup/internal/system"
 )
 
 // coreUI is the app as the core's UI.
@@ -78,20 +80,52 @@ func (a *app) commandName(ctx context.Context, cfg store.Config, programName str
 	}
 }
 
-// offerInstall offers to install the newest release of a program that was
-// just added, a single file or an archive. A copy of one of its releases
-// that's there already is recorded first, as the installed version.
-func (a *app) offerInstall(ctx context.Context, l *store.Lock, s *github.Session, p store.Program, c core.Candidate, asset github.Asset, releases []github.Release) (code int) {
+// addFile adds a program that is a single file or an archive, and offers to
+// install it. An archive to be installed is downloaded before the program is
+// named and saved: only then is it known what its program is called.
+func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg store.Config, sys *system.System, p store.Program, n newProgram) (code int) {
 	in, err := core.NewInstaller(l, a.dirs, coreUI{a}, a.goarch, a.now())
 	if err != nil {
 		return a.fail("%v", err)
 	}
+	in.Tools = sys.Tools
 	defer func() {
 		if err := in.Close(); err != nil {
 			code = a.fail("%v", err)
 		}
 	}()
-	there, err := in.FindExisting(ctx, p, releases)
+	var ready core.Ready
+	file, install := n.asset.Name, false
+	archive := core.KindOfFile(file) == core.Archive
+	if archive {
+		p.Name, _ = core.ProgramName(cfg, file, n.repo, p.Product, n.several, name)
+		if install, code = a.wantInstall(ctx, p.Name, n.best.Version); code != exitOK {
+			return code
+		}
+		if install {
+			if ready, code = a.prepare(ctx, in, s, p, n.best, n.asset); code != exitOK || ready.Program == "" {
+				return code
+			}
+			file, p.Inside = ready.Program, ready.Chosen
+		}
+	}
+
+	p.Name, err = a.programName(ctx, cfg, n, file, p.Product)
+	if code, done := a.answered(err); done {
+		return code
+	}
+	reportOnly := false
+	if !archive || install {
+		p.Name, reportOnly, err = a.commandName(ctx, cfg, p.Name)
+		if code, done := a.answered(err); done {
+			return code
+		}
+	}
+	if code := a.track(l, p, n); code != exitOK || reportOnly || (archive && !install) {
+		return code
+	}
+
+	there, err := in.FindExisting(ctx, p, n.recent)
 	if ctx.Err() != nil {
 		return exitFailure
 	}
@@ -103,46 +137,95 @@ func (a *app) offerInstall(ctx context.Context, l *store.Lock, s *github.Session
 			return a.fail("%v", err)
 		}
 		a.say("%s %s is already installed; %s updates it from now on.\n", p.Name, there.From.Version, name)
-		if there.From.Release.ID == c.Release.ID {
+		if there.From.Release.ID == n.best.Release.ID {
 			return exitOK
 		}
 	}
-	yes, err := a.confirm(ctx, fmt.Sprintf("Install %s %s now?", p.Name, c.Version))
-	if code, done := a.answered(err); done {
-		return code
-	}
-	if !yes {
-		return exitOK
-	}
-	if there.Found && there.From.Version == "" {
-		path := filepath.Join(a.dirs.Bin, p.Name)
-		if !a.person {
-			message(a.stderr, fmt.Sprintf("%s: %s is there already, and replacing it needs a person to confirm it\n", name, path))
-			return exitSkipped
-		}
-		yes, err := a.confirmAlways(ctx, path+" is there already, and isn't from a recent release. Replace it?")
-		if code, done := a.answered(err); done {
+	if !archive {
+		if install, code = a.wantInstall(ctx, p.Name, n.best.Version); !install || code != exitOK {
 			return code
 		}
-		if !yes {
-			a.say("Not installed.\n")
-			return exitOK
+	}
+	if there.Found && there.From.Version == "" {
+		if replace, code := a.mayReplace(ctx, filepath.Join(a.dirs.Bin, p.Name)); !replace {
+			return code
 		}
 	}
-	return a.install(ctx, in, s, p, c, asset)
+	if !archive {
+		if ready, code = a.prepare(ctx, in, s, p, n.best, n.asset); code != exitOK || ready.Program == "" {
+			return code
+		}
+	}
+	return a.place(ctx, l, in, p, n, ready)
 }
 
-// install downloads, checks and installs a release of a program.
-func (a *app) install(ctx context.Context, in *core.Installer, s *github.Session, p store.Program, c core.Candidate, asset github.Asset) int {
+// wantInstall asks whether to install a program now. A code other than
+// exitOK ends the run.
+func (a *app) wantInstall(ctx context.Context, program, version string) (bool, int) {
+	yes, err := a.confirm(ctx, fmt.Sprintf("Install %s %s now?", program, version))
+	if errors.Is(err, errCancelled) {
+		return false, exitOK // Ctrl-D: the program is still added
+	}
+	code, _ := a.answered(err)
+	return yes, code
+}
+
+// mayReplace asks a person whether a file relup doesn't know may be
+// replaced; code is the exit code when it may not.
+func (a *app) mayReplace(ctx context.Context, path string) (replace bool, code int) {
+	if !a.person {
+		message(a.stderr, fmt.Sprintf("%s: %s is there already, and replacing it needs a person to confirm it\n", name, path))
+		return false, exitSkipped
+	}
+	yes, err := a.confirmAlways(ctx, path+" is there already, and isn't from a recent release. Replace it?")
+	if code, done := a.answered(err); done {
+		return false, code
+	}
+	if !yes {
+		a.say("Not installed.\n")
+	}
+	return yes, exitOK
+}
+
+// prepare downloads and checks a release of a program. The Ready program is
+// empty when the run ends here, with code.
+func (a *app) prepare(ctx context.Context, in *core.Installer, s *github.Session, p store.Program, c core.Candidate, asset github.Asset) (core.Ready, int) {
 	a.say("Downloading %s (%s)…\n", safetext.Line(asset.Name), sizeText(asset.Size))
 	ready, err := in.Prepare(ctx, s, p, c, asset)
 	if ctx.Err() != nil {
-		return exitFailure // stopped: main's exit code says how
+		return core.Ready{}, exitFailure // stopped: main's exit code says how
 	}
 	if code, done := a.answered(err); done {
-		return code
+		return core.Ready{}, code
 	}
-	command, err := in.Place(ctx, ready)
+	return ready, exitOK
+}
+
+// place offers a graphical program's menu entry, once, and puts the program
+// in place.
+func (a *app) place(ctx context.Context, l *store.Lock, in *core.Installer, p store.Program, n newProgram, ready core.Ready) int {
+	if ready.Graphical && p.Menu == "" && (a.person || a.flags.yes) {
+		yes, err := a.confirm(ctx, fmt.Sprintf("Add %s to the applications menu?", p.Name))
+		if code, done := a.answered(err); done {
+			return code
+		}
+		p.Menu = core.MenuNo
+		if yes {
+			p.Menu = core.MenuYes
+		}
+		err = l.UpdateConfig(a.dirs, func(c *store.Config) error {
+			for i := range c.Programs {
+				if c.Programs[i].Name == p.Name {
+					c.Programs[i].Menu = p.Menu
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return a.fail("%v", err)
+		}
+	}
+	command, err := in.Place(ctx, p, ready)
 	if err != nil {
 		if ctx.Err() != nil && command == "" {
 			return exitFailure
@@ -150,10 +233,10 @@ func (a *app) install(ctx context.Context, in *core.Installer, s *github.Session
 		return a.fail("%v", err)
 	}
 	digest := ""
-	if asset.Digest == "" {
+	if n.asset.Digest == "" {
 		digest = " (no digest)"
 	}
-	a.say("Installed %s %s as %s%s.\n", p.Name, c.Version, command, digest)
+	a.say("Installed %s %s as %s%s.\n", p.Name, n.best.Version, command, digest)
 	if !slices.Contains(filepath.SplitList(a.getenv("PATH")), a.dirs.Bin) {
 		a.say("%s isn't in your PATH, so your shell won't find it by name.\n", a.dirs.Bin)
 	}

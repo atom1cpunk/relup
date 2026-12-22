@@ -72,6 +72,8 @@ type installWorld struct {
 	ui   *fakeUI
 	proc string
 	p    store.Program
+	// ready is what the last install prepared.
+	ready Ready
 }
 
 func newInstallWorld(t *testing.T, files map[string][]byte) *installWorld {
@@ -142,7 +144,11 @@ func (w *installWorld) install(ctx context.Context, version string) (command str
 		if err != nil {
 			return "", err
 		}
-		return in.Place(ctx, ready)
+		if ready.Chosen != "" {
+			w.p.Inside = ready.Chosen
+		}
+		w.ready = ready
+		return in.Place(ctx, w.p, ready)
 	}
 	w.t.Fatalf("no release %s", version)
 	return "", nil
@@ -302,11 +308,7 @@ func TestInstallAsks(t *testing.T) {
 	if got := w.command(); got != elfProgram("2") || len(w.ui.asked) != 1 {
 		t.Errorf("the command is %q after %q; want the second program, asked once", got, w.ui.asked)
 	}
-	c, _, err := store.LoadConfig(w.dirs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.p, w.ui.asked = c.Programs[0], nil
+	w.ui.asked = nil
 	if _, err := w.install(t.Context(), "2.0"); err != nil || len(w.ui.asked) != 0 {
 		t.Errorf("the update = %v, asked %q; want no question", err, w.ui.asked)
 	}

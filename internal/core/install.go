@@ -14,6 +14,7 @@ import (
 	"github.com/atom1cpunk/relup/internal/github"
 	"github.com/atom1cpunk/relup/internal/install"
 	"github.com/atom1cpunk/relup/internal/store"
+	"github.com/atom1cpunk/relup/internal/system"
 )
 
 // A UI is how the core asks the user and reports to them: the commands, the
@@ -38,6 +39,8 @@ type Installer struct {
 	tmp      string // the run's temp folder, for downloads
 	unpacked string // the run's folder for unpacking; "" until it's needed
 	cleanup  []func() error
+	// Tools tells the desktop about new menu entries; nil to leave it out.
+	Tools *system.Tools
 }
 
 // NewInstaller returns an Installer. The caller closes it before it
@@ -65,7 +68,15 @@ func (in *Installer) Close() error {
 // A Ready program is downloaded, checked and unpacked: only putting it in
 // place is left.
 type Ready struct {
-	name  string
+	// Program is the file name of the program: the downloaded file's, or
+	// the program's in its archive.
+	Program string
+	// Chosen is Program, when the user picked it among an archive's.
+	Chosen string
+	// Graphical: the program can have a menu entry.
+	Graphical bool
+
+	menu  install.Menu
 	state store.ProgramState // what will be recorded, without the paths
 	file  string             // the program, when it stands alone
 	// folder is the unpacked archive of a program that needs it, and inside
@@ -85,13 +96,13 @@ func (in *Installer) Prepare(ctx context.Context, s *github.Session, p store.Pro
 	if err != nil {
 		return Ready{}, err
 	}
-	r := Ready{name: p.Name, file: file, state: store.ProgramState{
-		Name: p.Name, Version: c.Version, Released: c.Release.Published, Installed: in.now, SHA256: sum, NoDigest: a.Digest == "",
+	r := Ready{Program: a.Name, file: file, state: store.ProgramState{
+		Version: c.Version, Released: c.Release.Published, Installed: in.now, SHA256: sum, NoDigest: a.Digest == "",
 	}}
 	if KindOfFile(a.Name) == Archive {
 		err = in.unpack(ctx, p, &r)
 	} else {
-		err = in.checkProgram(file)
+		r.Graphical, err = in.checkProgram(file)
 	}
 	if ctx.Err() != nil {
 		return Ready{}, context.Cause(ctx)
@@ -102,17 +113,19 @@ func (in *Installer) Prepare(ctx context.Context, s *github.Session, p store.Pro
 	return r, nil
 }
 
-func (in *Installer) checkProgram(path string) error {
+// checkProgram checks that a downloaded file is a program for this
+// processor, and reports whether it's an AppImage.
+func (in *Installer) checkProgram(path string) (appImage bool, err error) {
 	f, err := os.Open(path) //nolint:gosec // G304: the checked download
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = f.Close() }()
 	kind, err := install.KindOf(f, in.goarch)
 	if err == nil && kind == install.NotProgram {
 		err = errors.New("it isn't a program")
 	}
-	return err
+	return kind == install.AppImage, err
 }
 
 // unpack unpacks r's archive and finds the program in it.
@@ -148,9 +161,12 @@ func (in *Installer) unpack(ctx context.Context, p store.Program, r *Ready) erro
 		if found.Alone, err = install.Alone(os.DirFS(dir), found.Program); err != nil {
 			return err
 		}
-		if err := in.remember(p.Name, path.Base(found.Program)); err != nil {
-			return err
-		}
+		r.Chosen = path.Base(found.Program)
+	}
+	r.Program = path.Base(found.Program)
+	r.menu, r.Graphical, err = install.LookMenu(os.DirFS(dir), found.Program, found.Alone)
+	if err != nil {
+		return err
 	}
 	if found.Alone {
 		r.file = filepath.Join(dir, filepath.FromSlash(found.Program))
@@ -160,44 +176,36 @@ func (in *Installer) unpack(ctx context.Context, p store.Program, r *Ready) erro
 	return nil
 }
 
-// remember saves which program of its archive the user chose.
-func (in *Installer) remember(name, inside string) error {
-	return in.lock.UpdateConfig(in.dirs, func(c *store.Config) error {
-		for i := range c.Programs {
-			if c.Programs[i].Name == name {
-				c.Programs[i].Inside = inside
-			}
-		}
-		return nil
-	})
-}
-
 // Place puts a prepared program in place of the version before it, if any,
-// and records it. A stop is put off until that's done. It returns the
-// command's path.
-func (in *Installer) Place(ctx context.Context, r Ready) (command string, err error) {
-	finishing := func() { in.ui.Say(fmt.Sprintf("Finishing installing %s, then stopping…", r.name)) }
-	err = ChangeStep(ctx, finishing, func(context.Context) error {
+// and records it. It writes the menu entry, if p.Menu says so. A stop is put
+// off until that's done. It returns the command's path.
+func (in *Installer) Place(ctx context.Context, p store.Program, r Ready) (command string, err error) {
+	finishing := func() { in.ui.Say(fmt.Sprintf("Finishing installing %s, then stopping…", p.Name)) }
+	err = ChangeStep(ctx, finishing, func(ctx context.Context) error {
 		st := r.state
+		st.Name = p.Name
 		if r.folder == "" {
-			st.Command, err = in.places.PlaceFile(r.file, r.name)
+			st.Command, err = in.places.PlaceFile(r.file, p.Name)
 			if err != nil {
 				return err
 			}
 		} else {
-			st.Folder, err = in.places.PlaceFolder(r.folder, r.inside, r.name, st.Version)
+			st.Folder, err = in.places.PlaceFolder(r.folder, r.inside, p.Name, st.Version)
 			if err != nil {
 				return err
 			}
-			st.Command, err = in.places.LinkCommand(filepath.Join(st.Folder.Path, filepath.FromSlash(r.inside)), r.name)
+			st.Command, err = in.places.LinkCommand(filepath.Join(st.Folder.Path, filepath.FromSlash(r.inside)), p.Name)
 			if err != nil {
 				_, rmErr := in.places.RemoveFolder(st.Folder)
 				return errors.Join(err, rmErr)
 			}
 		}
 		command = st.Command
-		err := in.lock.UpdateState(in.dirs, func(s *store.State) error {
-			if before, ok := s.Program(r.name); ok {
+		if err := in.placeMenu(ctx, p, r, &st); err != nil {
+			return err
+		}
+		err = in.lock.UpdateState(in.dirs, func(s *store.State) error {
+			if before, ok := s.Program(p.Name); ok {
 				st.Old = before.Old
 				if before.Folder.Path != "" {
 					st.Old = append(st.Old, before.Folder)
@@ -214,6 +222,39 @@ func (in *Installer) Place(ctx context.Context, r Ready) (command string, err er
 	})
 	return command, err
 }
+
+// placeMenu writes the program's menu entry when the user wants one. The
+// program works without it: what goes wrong is said, no more.
+func (in *Installer) placeMenu(ctx context.Context, p store.Program, r Ready, st *store.ProgramState) error {
+	all, status, err := store.LoadState(in.dirs)
+	if err != nil {
+		return err
+	}
+	if status == store.Loaded {
+		before, _ := all.Program(p.Name)
+		st.Menu = before.Menu
+	}
+	if p.Menu != MenuYes || !r.Graphical {
+		return nil
+	}
+	st.Menu, err = install.PlaceMenu(in.dirs, filepath.Base(in.dirs.Data), p.Name, st.Command, r.menu, st.Menu)
+	if err != nil {
+		in.ui.Say(err.Error())
+		return nil
+	}
+	if in.Tools != nil {
+		// So the file types the entry names open with it. Desktops without
+		// the tool look for themselves.
+		_, _, _ = in.Tools.Output(ctx, "update-desktop-database", []string{filepath.Dir(st.Menu.Path)})
+	}
+	return nil
+}
+
+// The user's answers about a menu entry (store.Program.Menu).
+const (
+	MenuYes = "yes"
+	MenuNo  = "no"
+)
 
 // removeOld removes the folders of a program's earlier versions, but for
 // those still running, which a later run removes. The new version is in

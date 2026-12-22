@@ -22,7 +22,7 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	if !ok {
 		return a.fail("%q isn't a github.com link or owner/repo (searching by name comes in a later version)", safetext.Line(args[0]))
 	}
-	t, _, err := a.target()
+	t, sys, err := a.target()
 	if err != nil {
 		return a.fail("%v", err)
 	}
@@ -162,19 +162,30 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 		summary = fmt.Sprintf("%s, %s", ch.Best.Version, safetext.Line(file))
 	}
 
-	p.Name, err = a.programName(ctx, cfg, repo, p.Product, len(choosable) > 1 || tracked != "")
-	if code, done := a.answered(err); done {
-		return code
-	}
-	single := asset.Name != "" && core.KindOfFile(asset.Name) != core.Package
-	reportOnly := false
-	if single {
-		p.Name, reportOnly, err = a.commandName(ctx, cfg, p.Name)
+	n := newProgram{repo: repo, several: len(choosable) > 1 || tracked != "", summary: summary, best: ch.Best, asset: asset, recent: search.FirstPage}
+	if asset.Name == "" || core.KindOfFile(asset.Name) == core.Package {
+		p.Name, err = a.programName(ctx, cfg, n, asset.Name, p.Product)
 		if code, done := a.answered(err); done {
 			return code
 		}
+		return a.track(l, p, n)
 	}
-	err = l.UpdateConfig(a.dirs, func(c *store.Config) error {
+	return a.addFile(ctx, l, s, cfg, sys, p, n)
+}
+
+// A newProgram is what add found out about the program it adds.
+type newProgram struct {
+	repo    github.Repo
+	several bool   // the repository publishes other programs too
+	summary string // the version and the file
+	best    core.Candidate
+	asset   github.Asset // the file to install; empty for none yet
+	recent  []github.Release
+}
+
+// track saves a new program.
+func (a *app) track(l *store.Lock, p store.Program, n newProgram) int {
+	err := l.UpdateConfig(a.dirs, func(c *store.Config) error {
 		if other := trackedAs(*c, p.RepoID, p.Product); other != "" {
 			return fmt.Errorf("another %s run added it as %s", name, other)
 		}
@@ -187,19 +198,17 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	a.say("Added %s (%s): %s.\n", p.Name, full, summary)
-	if !single || reportOnly {
-		return exitOK
-	}
-	return a.offerInstall(ctx, l, s, p, ch.Best, asset, search.FirstPage)
+	a.say("Added %s (%s/%s): %s.\n", p.Name, n.repo.Owner, n.repo.Name, n.summary)
+	return exitOK
 }
 
-// programName returns the new program's name (core.ProgramName). When the
+// programName returns the new program's name (core.ProgramName), file being
+// what its file is called. When the
 // usual one is taken, or is relup's own, a person is asked for
 // another, offered one with a number, which Enter takes; --yes and a run
 // with nobody to answer take it too (an ordinary question).
-func (a *app) programName(ctx context.Context, cfg store.Config, repo github.Repo, product string, several bool) (string, error) {
-	offered, taken := core.ProgramName(cfg, repo, product, several, name)
+func (a *app) programName(ctx context.Context, cfg store.Config, n newProgram, file, product string) (string, error) {
+	offered, taken := core.ProgramName(cfg, file, n.repo, product, n.several, name)
 	if taken == "" || a.flags.yes || !a.person {
 		return offered, nil
 	}

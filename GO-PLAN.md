@@ -57,6 +57,7 @@ These rules prevent accidents. They aren't more security layers.
 - **Search:** programs with a file for this system come first, then exact names, then GitHub's order. A person always picks; there's no default and scripts can't pick.
 - **Several products in one repository** (Ente Auth, Ente Photos) are told apart by their tag prefix. relup asks only if more than one fits this system.
 - **Choosing the file:** for this system and processor only. The system's own package format first, then a plain program, an AppImage, an archive. relup asks only when it's truly unclear, and remembers the choice as a name pattern for later releases.
+- **Its name** is the program's own, in relup and as a command: `zen` from `zen-x86_64.AppImage`, `rg` from inside ripgrep's archive. The repository's name is used only when the file doesn't show one.
 - **Already installed:** relup says so, tracks the copy that's there and updates it from then on.
   - **A package:** its name is read from the release's file, and its installed version from the package database.
   - **A file at `~/.local/bin/<name>`:** recognised when its SHA-256 matches a recent release's digest. Otherwise (a program that came out of an archive, or the user's own script) relup asks once before replacing it, default no; `--yes` doesn't answer it.
@@ -150,7 +151,7 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 | 1. Foundation | done 2026-12-15 |
 | 2. Reading: `add`, `list`, `check`, `info`, `token` | done 2026-12-15 |
 | 3. Simplify (built 2026-12-22) | the signature and key code deleted, `--debug` and `log` dropped, code comments pointing at this plan; the digest check in place, with tests |
-| 4. Installing on Fedora: 4a single files and archives; 4b rpm packages; 4c update, remove, pin, skip, change; 4d self-update | **`v0.5.0-alpha.1`**, used daily |
+| 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages; 4c update, remove, pin, skip, change; 4d self-update | **`v0.5.0-alpha.1`**, used daily |
 | 5. Search by name | the next alpha |
 | 6. Debian, Ubuntu, Mint, Arch | the next alpha, checked on each |
 | 7. TUI: design agreed with the user first | **`v0.5.0-beta.1`** |
@@ -171,5 +172,4 @@ The first attempt spent phase 3 on signatures and keys. About 170 review finding
 ## 8. Open
 
 - The TUI's design, at the start of phase 7.
-- 4a: what a single file's command is called when the repository's name isn't the program's (Zen's is `desktop`, ripgrep's program is `rg`). Menu entries are still to be built.
 - Zen's rolling build is now tagged `twilight-1`, which looks like a version, so `add` offers it as a second program (seen 2026-12-22).

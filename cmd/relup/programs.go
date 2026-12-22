@@ -297,6 +297,9 @@ func cmdInfo(_ context.Context, a *app, args []string) int {
 	if in.Folder.Path != "" {
 		rows = append(rows, []string{"Folder", in.Folder.Path})
 	}
+	if in.Menu.Path != "" {
+		rows = append(rows, []string{"Menu entry", in.Menu.Path})
+	}
 	return a.pairs(rows)
 }
 

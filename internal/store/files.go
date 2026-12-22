@@ -47,6 +47,9 @@ type Program struct {
 	// Inside is the file name of the program in the archive, when the user
 	// chose it.
 	Inside string `json:"inside"`
+	// Menu is whether the user wants a menu entry: "yes", "no", or "" when
+	// they haven't been asked.
+	Menu string `json:"menu"`
 }
 
 // State is state.json: what relup did.
@@ -71,7 +74,14 @@ type ProgramState struct {
 	Folder  Folder `json:"folder"`
 	// Old are the folders of earlier versions that were still running when
 	// they were replaced.
-	Old []Folder `json:"old"`
+	Old  []Folder  `json:"old"`
+	Menu MenuEntry `json:"menu"`
+}
+
+// A MenuEntry is the menu entry relup wrote for a program.
+type MenuEntry struct {
+	Path string `json:"path"` // "" for none
+	Icon string `json:"icon"` // "" for none
 }
 
 // A Folder is a program's folder in Dirs.Apps, and what relup put there.

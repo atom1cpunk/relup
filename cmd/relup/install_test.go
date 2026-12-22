@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -163,4 +165,121 @@ func TestInstalledShown(t *testing.T) {
 	if body, _ := w.installed("tool"); body != script1 {
 		t.Errorf("after remove the program is %q, want it left", body)
 	}
+}
+
+// elfHeader is a static x86_64 program, as far as relup looks; appImage
+// marks it as an AppImage.
+func elfHeader(appImage bool) []byte {
+	h := make([]byte, 64)
+	copy(h, "\x7fELF\x02\x01\x01")
+	if appImage {
+		copy(h[8:], "AI\x02")
+	}
+	h[16], h[18], h[20], h[52] = 2, 62, 1, 64 // ET_EXEC, EM_X86_64, version, header size
+	return h
+}
+
+func tarOf(t *testing.T, program string, data []byte) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	if err := w.WriteHeader(&tar.Header{Name: program, Mode: 0o755, Size: int64(len(data))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func (w *world) addRelease(id int64, repo, file string, data []byte) {
+	w.gh.AddRepo(githubtest.Repo{ID: id, Owner: "o", Name: repo, Releases: []githubtest.Release{
+		{ID: id * 10, TagName: "v1.0", PublishedAt: testNow, Assets: []githubtest.Asset{{ID: id * 100, Name: file, Data: data}}},
+	}})
+}
+
+// TestAddNamed checks that a program is named after itself, not after its
+// repository.
+func TestAddNamed(t *testing.T) {
+	tests := []struct {
+		name, stdin string
+		yes, person bool
+		repo        string
+		want        string // the program's name
+		installed   bool
+	}{
+		{"from the file", "", true, false, "desktop", "zen", true},
+		{"from inside the archive", "", true, false, "ripgrep", "rg", true},
+		{"an archive not installed", "n\n", false, true, "ripgrep", "ripgrep", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := installWorld(t)
+			w.addRelease(30, "desktop", "zen-x86_64.AppImage", elfHeader(true))
+			w.addRelease(31, "ripgrep", "ripgrep-1.0-x86_64-linux.tar", tarOf(t, "ripgrep-1.0/rg", elfHeader(false)))
+			w.person, w.stdin = tt.person, tt.stdin
+			args := []string{"add", "o/" + tt.repo}
+			if tt.yes {
+				args = append(args, "--yes")
+			}
+			code, _, stderr := w.run(args...)
+			if ps := w.config().Programs; code != exitOK || len(ps) != 1 || ps[0].Name != tt.want {
+				t.Fatalf("add = %d, %q, tracked %+v; want %s", code, stderr, ps, tt.want)
+			}
+			if body, _ := w.installed(tt.want); (body != "") != tt.installed {
+				t.Errorf("installed %v, want %v; %q", body != "", tt.installed, stderr)
+			}
+		})
+	}
+}
+
+// TestAddArchiveFails checks that an archive with no program in it isn't
+// added.
+func TestAddArchiveFails(t *testing.T) {
+	w := installWorld(t)
+	w.addRelease(31, "tool2", "tool2-1.0-linux.tar", tarOf(t, "README", []byte("x")))
+	code, _, stderr := w.run("add", "o/tool2", "--yes")
+	if code != exitFailure || !strings.Contains(stderr, "no program in it") || len(w.config().Programs) != 0 {
+		t.Errorf("add = %d, %q, tracked %+v; want it refused, not tracked", code, stderr, w.config().Programs)
+	}
+}
+
+func TestAddMenu(t *testing.T) {
+	for _, tt := range []struct {
+		name, stdin string
+		wantMenu    string
+	}{
+		{"yes", "y\ny\n", "yes"},
+		{"no", "y\nn\n", "no"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := installWorld(t)
+			w.addRelease(30, "desktop", "zen-x86_64.AppImage", elfHeader(true))
+			w.person, w.stdin = true, tt.stdin
+			code, _, stderr := w.run("add", "o/desktop")
+			if code != exitOK || !strings.Contains(stderr, "Add zen to the applications menu?") || !strings.Contains(stderr, "Installed zen 1.0") {
+				t.Fatalf("add = %d, %q", code, stderr)
+			}
+			if got := w.config().Programs[0].Menu; got != tt.wantMenu {
+				t.Errorf("the choice saved is %q, want %q", got, tt.wantMenu)
+			}
+			entry, err := os.ReadFile(filepath.Join(w.dirs().DataHome, "applications", "relup-zen.desktop"))
+			if (err == nil) != (tt.wantMenu == "yes") {
+				t.Errorf("the entry = %q, %v", entry, err)
+			}
+			if _, st := w.installed("zen"); (st.Menu.Path != "") != (tt.wantMenu == "yes") {
+				t.Errorf("recorded %+v", st.Menu)
+			}
+		})
+	}
+	t.Run("a program for the terminal isn't asked about", func(t *testing.T) {
+		w := installWorld(t)
+		w.person, w.stdin = true, "y\n"
+		if code, _, stderr := w.run("add", "o/tool"); code != exitOK || strings.Contains(stderr, "applications menu") {
+			t.Errorf("add = %d, %q; want no menu question", code, stderr)
+		}
+	})
 }

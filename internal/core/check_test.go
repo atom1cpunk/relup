@@ -49,26 +49,57 @@ func TestFindProgram(t *testing.T) {
 func TestProgramName(t *testing.T) {
 	c := store.Config{Programs: []store.Program{{Name: "localsend"}}}
 	tests := []struct {
+		file      string
 		repo      string
 		product   string
 		several   bool
 		want      string
 		wantTaken string
 	}{
-		{"KeePassXC", "", false, "keepassxc", ""},
-		{"localsend", "", false, "localsend-2", "localsend"},
-		{"LocalSend", "", false, "localsend-2", "localsend"},
-		{"ente", "auth-", true, "ente-auth", ""},
-		{"ente", "ente-cli-", true, "ente-cli", ""},
-		{"desktop", "", false, "desktop", ""},
-		{".hidden", "", false, "hidden", ""},
-		{"ente", "auth-", false, "ente", ""},
-		{"relup", "", false, "relup-2", "relup"}, // relup's own name
+		{"", "KeePassXC", "", false, "keepassxc", ""},
+		{"", "localsend", "", false, "localsend-2", "localsend"},
+		{"", "LocalSend", "", false, "localsend-2", "localsend"},
+		{"", "ente", "auth-", true, "ente-auth", ""},
+		{"", "ente", "ente-cli-", true, "ente-cli", ""},
+		{"", "desktop", "", false, "desktop", ""},
+		{"", ".hidden", "", false, "hidden", ""},
+		{"", "ente", "auth-", false, "ente", ""},
+		{"", "relup", "", false, "relup-2", "relup"}, // relup's own name
+		{"zen-x86_64.AppImage", "desktop", "", false, "zen", ""},
+		{"rg", "ripgrep", "", false, "rg", ""},
+		{"linux-x86_64.tar.gz", "tool", "", false, "tool", ""},
+		{"ente-auth-v4.4.27-x86_64.AppImage", "ente", "auth-", true, "ente-auth", ""},
+		{"ente-v1.0-x86_64.AppImage", "ente", "auth-", true, "ente-auth", ""},
+		{"LocalSend-1.19.1-linux-x86-64.rpm", "app", "", false, "localsend-2", "localsend"},
 	}
 	for _, tt := range tests {
-		got, taken := ProgramName(c, github.Repo{Name: tt.repo}, tt.product, tt.several, "relup")
+		got, taken := ProgramName(c, tt.file, github.Repo{Name: tt.repo}, tt.product, tt.several, "relup")
 		if got != tt.want || taken != tt.wantTaken {
 			t.Errorf("ProgramName(%q, %q, %v) = %q, %q; want %q, %q", tt.repo, tt.product, tt.several, got, taken, tt.want, tt.wantTaken)
+		}
+	}
+}
+
+func TestNameInFile(t *testing.T) {
+	for file, want := range map[string]string{
+		"zen-x86_64.AppImage":                             "zen",
+		"zen.linux-x86_64.tar.xz":                         "zen",
+		"ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz": "ripgrep",
+		"caligula-x86_64-linux":                           "caligula",
+		"KeePassXC-2.8.0-1-x86_64.AppImage":               "keepassxc",
+		"yt-dlp_linux":                                    "yt-dlp",
+		"gh_2.60.0_linux_amd64.tar.gz":                    "gh",
+		"bat-v0.25.0-x86_64-unknown-linux-gnu.tar.gz":     "bat",
+		"nvim-linux-x86_64.appimage":                      "nvim",
+		"rg":                                              "rg",
+		"run.sh":                                          "run",
+		"7zip-24.09-linux":                                "7zip",
+		"linux-amd64":                                     "",
+		"v1.0.tar.gz":                                     "",
+		"":                                                "",
+	} {
+		if got := NameInFile(file); got != want {
+			t.Errorf("NameInFile(%q) = %q, want %q", file, got, want)
 		}
 	}
 }
@@ -77,8 +108,8 @@ func TestProgramName(t *testing.T) {
 // keeps to MaxNameLen, with its number.
 func TestProgramNameLong(t *testing.T) {
 	long := github.Repo{Name: strings.Repeat("a", 100)}
-	first, _ := ProgramName(store.Config{}, long, "", false, "relup")
-	second, _ := ProgramName(store.Config{Programs: []store.Program{{Name: first}}}, long, "", false, "relup")
+	first, _ := ProgramName(store.Config{}, "", long, "", false, "relup")
+	second, _ := ProgramName(store.Config{Programs: []store.Program{{Name: first}}}, "", long, "", false, "relup")
 	for _, n := range []string{first, second} {
 		if err := CheckName(store.Config{}, n, "relup"); err != nil {
 			t.Errorf("ProgramName() of a 100-character repository = %q, which CheckName refuses: %v", n, err)
