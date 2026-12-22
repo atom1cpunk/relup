@@ -1,0 +1,117 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/atom1cpunk/relup/internal/store"
+	"github.com/atom1cpunk/relup/internal/system"
+	"github.com/atom1cpunk/relup/internal/version"
+)
+
+// InstalledNow returns what relup recorded about the program called name,
+// with a package's version as the package database has it now: the system's
+// own updates, or the user, may have changed it. A package that is gone is
+// the empty ProgramState, as for a program relup never installed.
+func InstalledNow(ctx context.Context, sys *system.System, s store.State, name string) (store.ProgramState, error) {
+	st, ok := s.Program(name)
+	if !ok || st.Package == "" {
+		return st, nil
+	}
+	p, err := installedPackage(ctx, sys, st.Package)
+	if err != nil || p.State != system.Installed {
+		return store.ProgramState{}, err
+	}
+	if p.Version != st.PackageVersion {
+		st.PackageVersion = p.Version
+		st.Version = version.FromRPM(p.Version)
+		st.Released = time.Time{} // of a release relup doesn't know
+	}
+	return st, nil
+}
+
+// installedPackage returns the installed package called name, for this
+// system's processor; its State is NotInstalled when there is none.
+func installedPackage(ctx context.Context, sys *system.System, name string) (system.Package, error) {
+	pkgs, err := sys.Installed(ctx, name)
+	if err != nil {
+		return system.Package{}, err
+	}
+	for _, p := range pkgs {
+		if p.Arch == sys.Arch || p.Arch == "noarch" || p.Arch == "" {
+			return p, nil
+		}
+	}
+	return system.Package{}, nil
+}
+
+// A PackageCheck says how a prepared package compares with the installed
+// one.
+type PackageCheck int
+
+// The results.
+const (
+	PackageMissing PackageCheck = iota // none is installed
+	PackageOlder                       // the installed one is older: an update
+	PackageSame                        // the installed one is the same version
+	PackageNewer                       // the installed one is newer
+)
+
+// CheckPackage compares a prepared package with the installed one, which it
+// returns.
+func (in *Installer) CheckPackage(ctx context.Context, r Ready) (PackageCheck, system.Package, error) {
+	have, err := installedPackage(ctx, in.sys, r.Package.Name)
+	if err != nil || have.State == system.NotInstalled {
+		return PackageMissing, have, err
+	}
+	c, err := in.sys.CompareVersions(ctx, have.Version, r.Package.Version)
+	switch {
+	case err != nil:
+		return PackageMissing, have, err
+	case c < 0:
+		return PackageOlder, have, nil
+	case c > 0:
+		return PackageNewer, have, nil
+	}
+	return PackageSame, have, nil
+}
+
+// RecordPackage records the installed package have as the program p. It's
+// the release r is from when it has that package's version.
+func (in *Installer) RecordPackage(p store.Program, r Ready, have system.Package) error {
+	st := r.state
+	st.Name, st.Package, st.PackageVersion = p.Name, have.Name, have.Version
+	if have.Version != r.Package.Version {
+		st = store.ProgramState{Name: p.Name, Installed: st.Installed, Package: have.Name, PackageVersion: have.Version, Version: version.FromRPM(have.Version)}
+	}
+	return in.lock.UpdateState(in.dirs, func(s *store.State) error {
+		s.SetProgram(st)
+		return nil
+	})
+}
+
+// PlacePackage gives a prepared package to the package tool, and records
+// what the package database has afterwards. installed is false when that
+// isn't r's package: the user said no, or the tool failed.
+func (in *Installer) PlacePackage(ctx context.Context, p store.Program, r Ready) (installed bool, err error) {
+	// No notice after a stop: the package tool has the terminal, and stops
+	// in its own way.
+	err = ChangeStep(ctx, nil, func(ctx context.Context) error {
+		toolErr := in.sys.InstallPackages(in.Terminal, r.file)
+		have, err := installedPackage(ctx, in.sys, r.Package.Name)
+		if err != nil {
+			return err
+		}
+		if have.State != system.Installed || have.Version != r.Package.Version {
+			if toolErr == nil {
+				toolErr = errors.New("the package database doesn't have it")
+			}
+			return fmt.Errorf("%s wasn't installed: %w", p.Name, toolErr)
+		}
+		installed = true
+		return in.RecordPackage(p, r, have)
+	})
+	return installed, err
+}

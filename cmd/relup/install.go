@@ -80,15 +80,29 @@ func (a *app) commandName(ctx context.Context, cfg store.Config, programName str
 	}
 }
 
+// installer returns the core's installer for this run.
+func (a *app) installer(l *store.Lock, sys *system.System) (*core.Installer, error) {
+	in, err := core.NewInstaller(l, a.dirs, sys, coreUI{a}, a.goarch, a.now())
+	if err != nil {
+		return nil, err
+	}
+	in.Terminal = system.Terminal{In: a.stdin, Out: a.stderr}
+	for _, v := range []string{"TERM", "COLORTERM", "LANG", "LC_ALL", "LC_MESSAGES"} {
+		if value := a.getenv(v); value != "" {
+			in.Terminal.Env = append(in.Terminal.Env, v+"="+value)
+		}
+	}
+	return in, nil
+}
+
 // addFile adds a program that is a single file or an archive, and offers to
 // install it. An archive to be installed is downloaded before the program is
 // named and saved: only then is it known what its program is called.
 func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg store.Config, sys *system.System, p store.Program, n newProgram) (code int) {
-	in, err := core.NewInstaller(l, a.dirs, coreUI{a}, a.goarch, a.now())
+	in, err := a.installer(l, sys)
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	in.Tools = sys.Tools
 	defer func() {
 		if err := in.Close(); err != nil {
 			code = a.fail("%v", err)

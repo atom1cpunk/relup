@@ -70,7 +70,7 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 	if !ok {
 		return code
 	}
-	t, _, err := a.target()
+	t, sys, err := a.target()
 	if err != nil {
 		return a.fail("%v", err)
 	}
@@ -82,7 +82,10 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 	var rows [][]string
 	var problems []string
 	for _, p := range cfg.Programs {
-		installed, _ := st.Program(p.Name)
+		installed, err := core.InstalledNow(ctx, sys, st, p.Name)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
+		}
 		c, err := core.CheckProgram(ctx, s, p, t, installed)
 		newest, checked := none, none
 		if err == nil && c.Search.Choice.Found() {
@@ -137,7 +140,7 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 	if !ok {
 		return code
 	}
-	t, _, err := a.target()
+	t, sys, err := a.target()
 	if err != nil {
 		return a.fail("%v", err)
 	}
@@ -150,7 +153,11 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 	var notes, problems []string
 	exit := exitOK
 	for _, p := range cfg.Programs {
-		installed, _ := st.Program(p.Name)
+		installed, err := core.InstalledNow(ctx, sys, st, p.Name)
+		if err != nil {
+			exit = combineExit(exit, exitFailure)
+			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
+		}
 		c, err := core.CheckProgram(ctx, s, p, t, installed)
 		if ctx.Err() != nil {
 			return exitFailure // stopped: main's exit code says how
@@ -249,7 +256,7 @@ func checkNotes(a *app, c core.Check) []string {
 
 // cmdInfo shows everything about one program, or without one, the system
 // check.
-func cmdInfo(_ context.Context, a *app, args []string) int {
+func cmdInfo(ctx context.Context, a *app, args []string) int {
 	if len(args) == 0 {
 		return a.systemInfo()
 	}
@@ -282,8 +289,15 @@ func cmdInfo(_ context.Context, a *app, args []string) int {
 		{"File", file},
 		{"Single file", yesNo(p.SingleFile)},
 	}
-	in, ok := st.Program(p.Name)
-	if !ok {
+	_, sys, err := a.target()
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	in, err := core.InstalledNow(ctx, sys, st, p.Name)
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	if in.Version == "" {
 		return a.pairs(append(rows, []string{"Installed", "unknown"}))
 	}
 	digest := "matches GitHub's digest"
@@ -292,8 +306,12 @@ func cmdInfo(_ context.Context, a *app, args []string) int {
 	}
 	rows = append(rows,
 		[]string{"Installed", in.Version + ", " + a.when(in.Installed)},
-		[]string{"Command", in.Command},
 		[]string{"Download", digest})
+	if in.Package != "" {
+		rows = append(rows, []string{"Package", in.Package + " " + in.PackageVersion})
+	} else {
+		rows = append(rows, []string{"Command", in.Command})
+	}
 	if in.Folder.Path != "" {
 		rows = append(rows, []string{"Folder", in.Folder.Path})
 	}

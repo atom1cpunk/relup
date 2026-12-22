@@ -26,8 +26,7 @@ type UI interface {
 	Choose(ctx context.Context, question string, options []string) (int, error)
 }
 
-// An Installer installs single files and archives, for one run holding the
-// lock.
+// An Installer installs programs, for one run holding the lock.
 type Installer struct {
 	lock     *store.Lock
 	dirs     store.Dirs
@@ -39,19 +38,20 @@ type Installer struct {
 	tmp      string // the run's temp folder, for downloads
 	unpacked string // the run's folder for unpacking; "" until it's needed
 	cleanup  []func() error
-	// Tools tells the desktop about new menu entries; nil to leave it out.
-	Tools *system.Tools
+	sys      *system.System
+	// Terminal is the user's, for the package tool.
+	Terminal system.Terminal
 }
 
 // NewInstaller returns an Installer. The caller closes it before it
 // releases the lock.
-func NewInstaller(l *store.Lock, d store.Dirs, ui UI, goarch string, now time.Time) (*Installer, error) {
+func NewInstaller(l *store.Lock, d store.Dirs, sys *system.System, ui UI, goarch string, now time.Time) (*Installer, error) {
 	tmp, remove, err := l.NewTempDir(d.TempRoot())
 	if err != nil {
 		return nil, err
 	}
 	return &Installer{
-		lock: l, dirs: d, places: install.Places{Bin: d.Bin, Apps: d.Apps()}, ui: ui,
+		lock: l, dirs: d, sys: sys, places: install.Places{Bin: d.Bin, Apps: d.Apps()}, ui: ui,
 		goarch: goarch, proc: "/proc", now: now, tmp: tmp, cleanup: []func() error{remove},
 	}, nil
 }
@@ -75,6 +75,8 @@ type Ready struct {
 	Chosen string
 	// Graphical: the program can have a menu entry.
 	Graphical bool
+	// Package is the package in the file, for one.
+	Package system.Package
 
 	menu  install.Menu
 	state store.ProgramState // what will be recorded, without the paths
@@ -99,9 +101,12 @@ func (in *Installer) Prepare(ctx context.Context, s *github.Session, p store.Pro
 	r := Ready{Program: a.Name, file: file, state: store.ProgramState{
 		Version: c.Version, Released: c.Release.Published, Installed: in.now, SHA256: sum, NoDigest: a.Digest == "",
 	}}
-	if KindOfFile(a.Name) == Archive {
+	switch KindOfFile(a.Name) {
+	case Package:
+		r.Package, err = in.sys.PackageFile(ctx, file)
+	case Archive:
 		err = in.unpack(ctx, p, &r)
-	} else {
+	default:
 		var appImage bool
 		appImage, err = in.checkProgram(file)
 		if appImage && err == nil {
@@ -256,10 +261,10 @@ func (in *Installer) placeMenu(ctx context.Context, p store.Program, r Ready, st
 		in.ui.Say(err.Error())
 		return nil
 	}
-	if in.Tools != nil {
+	if in.sys.Tools != nil {
 		// So the file types the entry names open with it. Desktops without
 		// the tool look for themselves.
-		_, _, _ = in.Tools.Output(ctx, "update-desktop-database", []string{filepath.Dir(st.Menu.Path)})
+		_, _, _ = in.sys.Tools.Output(ctx, "update-desktop-database", []string{filepath.Dir(st.Menu.Path)})
 	}
 	return nil
 }

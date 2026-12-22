@@ -35,6 +35,7 @@ type world struct {
 	inTerminal bool
 	tty        *bytes.Buffer // that terminal's screen, when set
 	stdin      string
+	tools      *system.Tools // the package tools, when a test needs them
 }
 
 func newWorld(t *testing.T) *world {
@@ -88,7 +89,7 @@ func (w *world) runCtx(ctx context.Context, stdin io.Reader, args ...string) (in
 			RootCAs: w.gh.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
 		},
 		detect: func() (*system.System, error) {
-			return &system.System{OS: system.OSRelease{ID: "fedora", VersionID: "45", PrettyName: "Fedora Linux 45"}, Format: system.RPM, Arch: "x86_64"}, nil
+			return &system.System{OS: system.OSRelease{ID: "fedora", VersionID: "45", PrettyName: "Fedora Linux 45"}, Format: system.RPM, Arch: "x86_64", Tools: w.tools}, nil
 		},
 		readSecret: func(context.Context) (string, error) { return w.stdin, nil },
 		lockWait:   300 * time.Millisecond,

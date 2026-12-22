@@ -16,6 +16,7 @@ import (
 	"github.com/atom1cpunk/relup/internal/github/githubtest"
 	"github.com/atom1cpunk/relup/internal/install"
 	"github.com/atom1cpunk/relup/internal/store"
+	"github.com/atom1cpunk/relup/internal/system"
 )
 
 // fakeUI answers questions with pick and keeps what was said.
@@ -69,6 +70,7 @@ type installWorld struct {
 	s    *github.Session
 	dirs store.Dirs
 	lock *store.Lock
+	sys  *system.System
 	ui   *fakeUI
 	proc string
 	p    store.Program
@@ -111,13 +113,13 @@ func newInstallWorld(t *testing.T, files map[string][]byte) *installWorld {
 	if err := lock.UpdateConfig(dirs, func(c *store.Config) error { c.Programs = append(c.Programs, p); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	return &installWorld{t: t, gh: gh, s: s, dirs: dirs, lock: lock, ui: &fakeUI{pick: -1}, proc: t.TempDir(), p: p}
+	return &installWorld{t: t, gh: gh, s: s, dirs: dirs, lock: lock, sys: &system.System{Format: system.RPM, Arch: "x86_64"}, ui: &fakeUI{pick: -1}, proc: t.TempDir(), p: p}
 }
 
 // install installs version, as a run of its own.
 func (w *installWorld) install(ctx context.Context, version string) (command string, err error) {
 	w.t.Helper()
-	in, err := NewInstaller(w.lock, w.dirs, w.ui, "amd64", day(0))
+	in, err := NewInstaller(w.lock, w.dirs, w.sys, w.ui, "amd64", day(0))
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -332,7 +334,7 @@ func TestInstallStopped(t *testing.T) {
 
 func TestFindExisting(t *testing.T) {
 	w := newInstallWorld(t, map[string][]byte{"app-1.0-linux-amd64": []byte(elfProgram("one")), "app-2.0-linux-amd64": []byte(elfProgram("two"))})
-	in, err := NewInstaller(w.lock, w.dirs, w.ui, "amd64", day(0))
+	in, err := NewInstaller(w.lock, w.dirs, w.sys, w.ui, "amd64", day(0))
 	if err != nil {
 		t.Fatal(err)
 	}

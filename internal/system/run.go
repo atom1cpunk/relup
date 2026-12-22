@@ -28,9 +28,13 @@ type Tools struct {
 	home string
 }
 
-// NewTools returns the system's tools, run with HOME set to home.
-func NewTools(home string) *Tools {
-	return &Tools{dirs: systemDirs(), home: home}
+// NewTools returns the system's tools, run with HOME set to home. Tests give
+// the folders of their fake tools as dirs.
+func NewTools(home string, dirs ...string) *Tools {
+	if len(dirs) == 0 {
+		dirs = systemDirs()
+	}
+	return &Tools{dirs: dirs, home: home}
 }
 
 // Path returns the absolute path of the tool name.
@@ -77,9 +81,8 @@ func (t *Tools) Output(ctx context.Context, name string, args []string, okCodes 
 	cmd.Env = t.Env()
 	cmd.Dir = "/"
 	// Its own process group, so stopping reaches the tool's children too:
-	// one left running would hold the output open. (Tools that need the
-	// terminal, sudo's password prompt among them, will run in the
-	// foreground group instead.)
+	// one left running would hold the output open. (InstallPackages, which
+	// needs the terminal, stays in the foreground group instead.)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = stopWait

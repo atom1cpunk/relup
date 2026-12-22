@@ -1,0 +1,177 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/atom1cpunk/relup/internal/github/githubtest"
+	"github.com/atom1cpunk/relup/internal/system"
+)
+
+// Fake package tools. A package file is one line, "name<tab>version<tab>arch";
+// the database is a file of such lines. dnf5 does what the file "dnf" says:
+// install, or refuse, as when the user answers no.
+const (
+	fakeRPM = `db="$HOME/rpmdb"
+case "$1" in
+-qp) cat "$5";;
+-q) grep "^$5	" "$db" || { echo "package $5 is not installed"; exit 1; };;
+--eval) set -- $(echo "$2" | sed 's/.*vercmp("\(.*\)","\(.*\)").*/\1 \2/')
+	[ "$1" = "$2" ] && { echo 0; exit; }
+	[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ] && echo -1 || echo 1;;
+esac`
+	fakeDNF = `db="$HOME/rpmdb"
+echo "dnf5 $1"
+[ "$(cat "$HOME/dnf")" = refuse ] && exit 1
+name=$(cut -f1 "$2")
+grep -v "^$name	" "$db" > "$db.new"; cat "$2" >> "$db.new"; mv "$db.new" "$db"`
+)
+
+func packageWorld(t *testing.T, installed, dnf string) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.gh.AddRepo(githubtest.Repo{ID: 5, Owner: "o", Name: "send", Releases: []githubtest.Release{
+		{ID: 51, TagName: "v1.19.1", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{
+			{ID: 510, Name: "Send-1.19.1-linux-x86-64.rpm", Data: []byte("send_app\t(none):1.19.1+66-66.fc45\tx86_64\n")}}},
+	}})
+	bin := t.TempDir()
+	for name, body := range map[string]string{"rpm": fakeRPM, "dnf5": fakeDNF, "sudo": "shift\nexec \"$@\""} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.tools = system.NewTools(w.home, bin)
+	w.setPackages(installed)
+	if err := os.WriteFile(filepath.Join(w.home, "dnf"), []byte(dnf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// setPackages makes the package database hold the lines given.
+func (w *world) setPackages(lines string) {
+	w.t.Helper()
+	if err := os.WriteFile(filepath.Join(w.home, "rpmdb"), []byte(lines), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+const (
+	olderPackage = "send_app\t(none):1.18.0+60-60.fc45\tx86_64\n"
+	thisPackage  = "send_app\t(none):1.19.1+66-66.fc45\tx86_64\n"
+	newerPackage = "send_app\t(none):1.20.0+70-70.fc45\tx86_64\n"
+)
+
+func TestAddPackage(t *testing.T) {
+	tests := []struct {
+		name        string
+		installed   string
+		dnf         string
+		person, yes bool
+		stdin       string
+		wantCode    int
+		wantDNF     bool // whether dnf ran
+		wantVersion string
+		wantPackage string
+		wantStderr  string
+	}{
+		{"new", "", "install", true, false, "y\n", exitOK, true, "1.19.1", "1.19.1+66-66.fc45", "Installed send 1.19.1 as the package send_app."},
+		{"not now", "", "install", true, false, "n\n", exitOK, false, "", "", "Install send 1.19.1 now?"},
+		{"no to dnf", "", "refuse", true, false, "y\n", exitFailure, true, "", "", "send wasn't installed"},
+		{"a script", "", "install", false, false, "", exitOK, false, "", "", "Added send"},
+		{"a script with --yes", "", "install", false, true, "", exitSkipped, false, "", "", "needs a person"},
+		{"there already", thisPackage, "refuse", true, false, "y\n", exitOK, false, "1.19.1", "1.19.1+66-66.fc45", "already installed"},
+		{"there already, a script", thisPackage, "refuse", false, true, "", exitOK, false, "1.19.1", "1.19.1+66-66.fc45", "already installed"},
+		{"an older one, updated", olderPackage, "install", true, false, "y\n", exitOK, true, "1.19.1", "1.19.1+66-66.fc45", "Installed send 1.19.1"},
+		{"an older one, no to dnf", olderPackage, "refuse", true, false, "y\n", exitFailure, true, "1.18.0+60", "1.18.0+60-60.fc45", "send wasn't installed"},
+		{"a newer one stays", newerPackage, "install", true, false, "y\n", exitOK, false, "1.20.0+70", "1.20.0+70-70.fc45", "so it stays"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := packageWorld(t, tt.installed, tt.dnf)
+			w.person, w.stdin = tt.person, tt.stdin
+			args := []string{"add", "o/send"}
+			if tt.yes {
+				args = append(args, "--yes")
+			}
+			code, _, stderr := w.run(args...)
+			if code != tt.wantCode || !strings.Contains(stderr, tt.wantStderr) || strings.Contains(stderr, "dnf5 install") != tt.wantDNF {
+				t.Errorf("add = %d, %q; want %d, %q, dnf run %v", code, stderr, tt.wantCode, tt.wantStderr, tt.wantDNF)
+			}
+			if _, st := w.installed("send"); st.Version != tt.wantVersion || st.PackageVersion != tt.wantPackage || (st.Package != "") != (tt.wantPackage != "") || st.Command != "" {
+				t.Errorf("recorded %+v; want version %q, package version %q", st, tt.wantVersion, tt.wantPackage)
+			}
+			if n := len(w.config().Programs); n != 1 {
+				t.Errorf("%d programs tracked, want 1", n)
+			}
+			if left, _ := os.ReadDir(w.dirs().TempRoot()); len(left) != 0 {
+				t.Errorf("the temp folder has %v", left)
+			}
+		})
+	}
+}
+
+// TestPackageChangedOutside checks that list, check and info go by the
+// package database, not by what relup recorded.
+func TestPackageChangedOutside(t *testing.T) {
+	w := packageWorld(t, thisPackage, "refuse")
+	if code, _, stderr := w.run("add", "o/send", "--yes"); code != exitOK {
+		t.Fatalf("add = %d, %q", code, stderr)
+	}
+	for _, tt := range []struct {
+		name, packages, wantVersion, wantStatus string
+		wantCode                                int
+	}{
+		{"as recorded", thisPackage, "1.19.1", "current", exitOK},
+		{"downgraded", olderPackage, "1.18.0+60", "update", exitUpdates},
+		{"updated", newerPackage, "1.20.0+70", "current", exitOK},
+		{"removed", "", "-", "unknown", exitOK},
+	} {
+		w.setPackages(tt.packages)
+		if code, out, stderr := w.run("check"); code != tt.wantCode || out != "send\t"+tt.wantVersion+"\t1.19.1\t"+tt.wantStatus+"\n" {
+			t.Errorf("%s: check = %d, %q, %q; want %d, %s, %s", tt.name, code, out, stderr, tt.wantCode, tt.wantVersion, tt.wantStatus)
+		}
+		if _, out, _ := w.run("list"); !strings.HasPrefix(out, "send\to/send\t"+tt.wantVersion+"\t1.19.1\t") {
+			t.Errorf("%s: list = %q, want %s", tt.name, out, tt.wantVersion)
+		}
+	}
+	w.setPackages(thisPackage)
+	if code, out, _ := w.run("info", "send"); code != exitOK || !strings.Contains(out, "Package\tsend_app 1.19.1+66-66.fc45\n") {
+		t.Errorf("info = %d, %q; want the package", code, out)
+	}
+	if code, _, stderr := w.run("remove", "send", "--yes"); code != exitOK || !strings.Contains(stderr, "The package send_app is still installed.") {
+		t.Errorf("remove = %d, %q", code, stderr)
+	}
+}
+
+// TestPackageStopped checks that a stop during the package tool's run waits
+// for it and records what it installed.
+func TestPackageStopped(t *testing.T) {
+	w := packageWorld(t, "", "install")
+	slow := "#!/bin/sh\ntouch \"$HOME/started\"\nsleep 0.5\n" + fakeDNF + "\n"
+	dnf, err := w.tools.Path("dnf5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dnf, []byte(slow), 0o700); err != nil { //nolint:gosec // G306: a script to run
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(filepath.Join(w.home, "started")); err == nil {
+				cancel()
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	w.person = true
+	_, _, stderr := w.runCtx(ctx, strings.NewReader("y\n"), "add", "o/send")
+	if _, st := w.installed("send"); st.Version != "1.19.1" {
+		t.Errorf("after a stop recorded %+v, %q; want the package dnf installed", st, stderr)
+	}
+}

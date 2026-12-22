@@ -68,8 +68,13 @@ type ProgramState struct {
 	Installed time.Time `json:"installed"` // when relup installed it, or first saw it
 	SHA256    string    `json:"sha256"`    // of the downloaded file, in hex
 	NoDigest  bool      `json:"no_digest"` // GitHub had no digest to check it with
+	// Package is the name of the installed package, "" for a single file,
+	// and PackageVersion its version in the package database, as relup last
+	// saw it.
+	Package        string `json:"package"`
+	PackageVersion string `json:"package_version"`
 	// Command is the program's path in Dirs.Bin: the program itself, or a
-	// link to it when it needs its Folder.
+	// link to it when it needs its Folder. "" for a package.
 	Command string `json:"command"`
 	Folder  Folder `json:"folder"`
 	// Old are the folders of earlier versions that were still running when

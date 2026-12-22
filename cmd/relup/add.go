@@ -15,7 +15,7 @@ import (
 )
 
 // cmdAdd adds a program from a github.com link or owner/repo (no search
-// yet), and offers to install it (packages come later). It asks about the product or the file only when
+// yet), and offers to install it. It asks about the product or the file only when
 // it's unclear, and without a person that's exit 3.
 func cmdAdd(ctx context.Context, a *app, args []string) int {
 	owner, repoName, ok := github.ParseRef(args[0])
@@ -168,7 +168,10 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 		if code, done := a.answered(err); done {
 			return code
 		}
-		return a.track(l, p, n)
+		if code := a.track(l, p, n); code != exitOK || asset.Name == "" {
+			return code
+		}
+		return a.addPackage(ctx, l, s, sys, p, n)
 	}
 	return a.addFile(ctx, l, s, cfg, sys, p, n)
 }
@@ -329,7 +332,9 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 		return exitOK
 	}
 	a.say("Stopped tracking %s.\n", p.Name)
-	if in, ok := st.Program(p.Name); ok {
+	if in, ok := st.Program(p.Name); ok && in.Package != "" {
+		a.say("The package %s is still installed.\n", in.Package)
+	} else if ok {
 		a.say("The program is still at %s.\n", in.Command)
 	}
 	return exitOK
