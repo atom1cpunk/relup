@@ -24,14 +24,14 @@ relup's own updates follow the same rule.
 These rules prevent accidents. They aren't more security layers.
 
 1. relup never runs as root. Only the package tool does, through `sudo`, `doas` or `run0`; relup never sees the password.
-2. relup never overwrites or deletes the user's settings for a program, with one exception: when the user uninstalls it, relup cleans them up (§3.6). The program itself may be replaced.
+2. relup only ever replaces or deletes the program itself and the menu entry and icon it added. It never touches a program's settings or data, not even when uninstalling.
 3. Names and versions from GitHub are checked before they become part of a path or command: letters, digits, `.`, `_`, `+` and `-` only, not starting with `-` or `.`.
 4. An archive is unpacked inside its own folder (`os.Root`); one that tries to write outside it is refused.
 5. Control characters are removed from GitHub's text before it's shown.
 6. The GitHub token is sent only to `api.github.com`, and never shown or logged.
 7. One changing run at a time, by a lock. Commands that only read don't wait for it.
 8. relup's files are written to a temporary name, then renamed, so there's never half a file.
-9. Ctrl-C stops a lookup, download or question at once. While relup is putting a program in place, it finishes that program, saves the record, then stops.
+9. Ctrl-C stops a lookup, download or question at once. While relup is putting a program in place, it finishes that program, saves the record, then stops. During a package install, the package tool decides how to stop.
 
 ## 3. Features
 
@@ -57,21 +57,23 @@ These rules prevent accidents. They aren't more security layers.
 - **Search:** programs with a file for this system come first, then exact names, then GitHub's order. A person always picks; there's no default and scripts can't pick.
 - **Several products in one repository** (Ente Auth, Ente Photos) are told apart by their tag prefix. relup asks only if more than one fits this system.
 - **Choosing the file:** for this system and processor only. The system's own package format first, then a plain program, an AppImage, an archive. relup asks only when it's truly unclear, and remembers the choice as a name pattern for later releases.
-- **Already installed:** relup says so ("Bitwarden 2026.10.0 is already installed"), tracks the copy that's there and updates it from then on. No extra question: adding the program is the choice.
-  - **A package,** wherever it came from: relup reads the package's name from the release's file and its installed version from the package database. Updates go through the package tool as usual.
-  - **A file at `~/.local/bin/<name>`:** if its SHA-256 matches a recent release's digest, relup knows its version. If not, it may be something else with the same name, such as the user's own script, so relup asks once before replacing it, default no; `--yes` doesn't answer it.
-  - **Anywhere else, or a different kind** (the distribution's package, when the project publishes only a single file): relup can't update that copy. It says so and offers to only report new versions.
+- **Already installed:** relup says so, tracks the copy that's there and updates it from then on.
+  - **A package:** its name is read from the release's file, and its installed version from the package database.
+  - **A file at `~/.local/bin/<name>`:** recognised when its SHA-256 matches a recent release's digest. Otherwise (a program that came out of an archive, or the user's own script) relup asks once before replacing it, default no; `--yes` doesn't answer it.
+  - **Anywhere else, or a different kind** (the distribution's package, when the project publishes only a single file): relup can't update it. It says so and offers to only report new versions.
 - **The repository's owner changed:** relup asks once whether to keep following it, since it may no longer be the program the user chose. No default, and `--yes` doesn't answer it.
 
 ### 3.4 Versions
 
 - The highest version among recent releases wins, not the latest date. Drafts never count; pre-releases only if the user turned them on for that program. Tags without a version (rolling builds) aren't supported.
-- relup never downgrades by itself. If two versions can't be compared, it says so and asks.
-- `pin` holds a version, or installs an older one and holds it. `skip` passes over one version.
+- When two versions can't be compared (Zen's `1.27b` and `1.27.1b`), the later release date wins; there's no question.
+- An installed package is compared with the version inside the downloaded package, not with the tag: LocalSend's `1.19.1` calls its package `1.19.1+66`.
+- relup never downgrades by itself.
+- `pin` holds a version, or installs an older one and holds it. It can't stop the system's own updates from changing a package the distribution also provides. `skip` passes over one version.
 
 ### 3.5 Installing
 
-**Packages (`.rpm`, `.deb`, `.pkg.tar.zst`).** relup runs the system's tool on the checked file: `dnf install`, `apt-get install` or `pacman -U`. The tool has the terminal: its own list of changes, its own question, its own errors. relup doesn't parse or judge them, and never passes a flag that answers yes or turns off one of the tool's checks. Afterwards relup asks the package database which version is installed and records that. If it isn't the new one, the install failed.
+**Packages (`.rpm`, `.deb`, `.pkg.tar.zst`).** relup runs the system's tool on the checked files: `dnf install`, `apt-get install` or `pacman -U`. The tool has the terminal: its own list of changes, its own question, its own errors. relup doesn't judge them, and never passes a flag that answers yes or turns off one of the tool's checks. Several packages go to the tool together, for one question; if that fails, relup offers them one by one. Afterwards the package database says what is installed, and relup records that.
 
 **Single files.** One program or AppImage, as `~/.local/bin/<name>`. It must be a program for this processor, an AppImage, or a script with a `#!` line. A name that would hide an existing command is refused and another is asked for.
 
@@ -79,19 +81,14 @@ These rules prevent accidents. They aren't more security layers.
 
 **Menu entries** for graphical programs, offered once. relup writes its own entry from the name, icon and file types; it never copies the program's `.desktop` file as it is. An AppImage gets a plain entry with no icon.
 
-**The user's settings.** Installing and updating never touch settings in the home folder. For system settings that a package installed and the user changed, the package tool's own rules apply, and relup never passes a flag that overrides them. Some programs keep settings in their own folder: when an update removes the old program folder, it deletes only the files it put there, unchanged since; anything else stays, and relup says where.
+When an old program folder is removed, only the files relup put there are deleted. If the program or the user added or changed anything in it, that stays, and relup says where.
 
 **A program that updated itself** is still the tracked program: relup updates or removes it without asking.
 
 ### 3.6 Updating and removing
 
 - `update` takes named programs or all. It downloads and checks everything first, then installs single files, then packages. One failure doesn't stop the others.
-- `remove` asks one question with two choices: uninstall, or stop tracking and leave everything as it is.
-- **Uninstalling cleans up:** the program and everything relup recorded for it, then its settings, saved data and cache.
-  - **In the home folder:** the folders in `~/.config`, `~/.local/share`, `~/.local/state` and `~/.cache` named exactly after the program (its command, package, repository or app ID). Names are the only clue, so the question lists each folder with its size, and only what was listed is deleted. The user can keep them.
-  - **System settings of a package:** `apt-get purge`, `pacman -Rn`; `dnf` removes them itself, except ones the user changed, which it saves as `.rpmsave`.
-  - Files the user saved elsewhere, such as documents, are never looked for. If another copy of the program is still installed, its settings stay.
-  - With `--yes`, the program goes and the settings stay, listed in the summary, since nobody has checked the list.
+- `remove` asks one question with two choices: uninstall, or stop tracking and leave everything as it is. Uninstalling deletes the program and the menu entry and icon relup added, or removes the package with `dnf remove`, `apt-get remove` or `pacman -R`. Nothing else is deleted or looked for.
 - `self-update` replaces relup with its newest release. relup says when there is one and never updates itself unasked. Development builds don't update.
 
 ### 3.7 Commands
@@ -159,7 +156,7 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 | 7. TUI: design agreed with the user first | **`v0.5.0-beta.1`** |
 | 8. Fixes from daily use, then docs | **`v0.5.0`**; `go` takes over `main` and the Bash version is retired |
 
-**Each phase gets one review**, before it's merged into `go`, by a fresh helper. Its question: does this break the rule in §1, a rule in §2, or normal use? A bug that does is fixed before merging. Anything else is written down, and fixed only if it's simple. The fixes get the usual tests, not another review.
+**Each phase gets one review** (phase 4 gets two: after 4b, and after 4d), before it's merged into `go`, by a fresh helper. Its question: does this break the rule in §1, a rule in §2, or normal use? A bug that does is fixed before merging. Anything else is written down, and fixed only if it's simple. The fixes get the usual tests, not another review.
 
 ## 7. Lessons from the first attempt
 
