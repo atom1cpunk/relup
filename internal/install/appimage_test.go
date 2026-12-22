@@ -26,6 +26,8 @@ func TestUnpackMenu(t *testing.T) {
 		{"AppDir", "mkdir -p AppDir\nln -sfn AppDir squashfs-root\n" + entry + "AppDir/zen.desktop\nprintf '<svg/>' > AppDir/zen.svg\n", want, true},
 		{"the entry a link", "mkdir -p squashfs-root/usr/share/applications\nln -sfn usr/share/applications/zen.desktop squashfs-root/zen.desktop\n" +
 			`[ "$2" = "usr/share/applications/*.desktop" ] && ` + entry + "squashfs-root/usr/share/applications/zen.desktop\n", Menu{Name: "Zen Browser", MimeTypes: []string{"text/html"}}, true},
+		{"the entry in both places (LocalSend)", "mkdir -p squashfs-root/usr/share/applications\n" + entry + "squashfs-root/zen.desktop\n" +
+			"cp squashfs-root/zen.desktop squashfs-root/usr/share/applications/zen.desktop\n", Menu{Name: "Zen Browser", MimeTypes: []string{"text/html"}}, true},
 		{"only what's asked for", `case "$1 $2" in "--appimage-extract *.desktop") mkdir -p squashfs-root;` + entry + "squashfs-root/zen.desktop;; esac\n",
 			Menu{Name: "Zen Browser", MimeTypes: []string{"text/html"}}, true},
 		{"for the terminal", "mkdir -p squashfs-root\nprintf '[Desktop Entry]\\nType=Application\\nTerminal=true\\n' > squashfs-root/a.desktop\n", Menu{}, false},

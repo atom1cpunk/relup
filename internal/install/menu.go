@@ -38,7 +38,7 @@ const (
 )
 
 // LookMenu finds what a menu entry needs in an unpacked archive, whose
-// program is program. ok is false when it doesn't look like a graphical
+// program is program ("" for an AppImage, which has only one). ok is false when it doesn't look like a graphical
 // program: it has no menu entry of its own for the program, and no icons
 // next to a program that needs its folder.
 func LookMenu(folder fs.FS, program string, alone bool) (m Menu, ok bool, err error) {
@@ -81,7 +81,8 @@ func matching(list string, re *regexp.Regexp) []string {
 }
 
 // desktopEntry returns the keys of the archive's menu entry for program:
-// the one that starts it, or else the only one there is; nil for none.
+// the one that starts it, or else the only one there is; nil for none. With
+// no program ("", an AppImage), it's the one nearest the top.
 func desktopEntry(folder fs.FS, files []string, program string) (map[string]string, error) {
 	var entries []map[string]string
 	for _, name := range files {
@@ -97,6 +98,9 @@ func desktopEntry(folder fs.FS, files []string, program string) (map[string]stri
 			continue
 		}
 		if fields := strings.Fields(entry["Exec"]); len(fields) > 0 && path.Base(strings.Trim(fields[0], `"`)) == path.Base(program) {
+			return entry, nil
+		}
+		if program == "" {
 			return entry, nil
 		}
 		entries = append(entries, entry)
