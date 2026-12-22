@@ -191,7 +191,7 @@ func Verify(ctx context.Context, s *github.Session, f *fetch.Client, l *store.Lo
 		v.Verdict = verify.Decide(ev)
 	} else {
 		first.found = found
-		j, compromised, err := first.compromise()
+		j, compromised, err := first.compromise(ctx, f)
 		if err != nil {
 			return Verification{}, err
 		}

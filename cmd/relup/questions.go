@@ -24,23 +24,31 @@ var _ core.UI = (*app)(nil)
 func (a *app) TrustKey(ctx context.Context, program string, f verify.KeyFacts, details []string) (bool, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s is signed by a key relup doesn't trust yet.\n", program)
-	var claimed []string
+	var confirmed, claimed []string
 	for _, o := range f.Owners {
 		if slices.Contains(f.Confirmed, o) {
-			b.WriteString(factLine("Email confirmed", o))
+			confirmed = append(confirmed, o)
 		} else {
 			claimed = append(claimed, o)
 		}
 	}
-	for _, o := range claimed {
-		b.WriteString(factLine("Claims to be", o))
+	for i, o := range slices.Concat(confirmed, claimed) {
+		if i == maxOwners {
+			fmt.Fprintf(&b, "  (and %d more)\n", len(f.Owners)-maxOwners)
+			break
+		}
+		label := "Claims to be"
+		if i < len(confirmed) {
+			label = "Email confirmed"
+		}
+		b.WriteString(a.factLine(label, verify.ShortOwner(o)))
 	}
 	if len(f.Owners) == 0 {
-		b.WriteString(factLine("Claims to be", "(no owner)"))
+		b.WriteString(a.factLine("Claims to be", "(no owner)"))
 	}
-	b.WriteString(factLine("Fingerprint", groupedFingerprint(f.Fingerprint)))
-	b.WriteString(factLine("From", f.Source.String()))
-	b.WriteString(factLine("Created", f.Created.UTC().Format(time.DateOnly)))
+	b.WriteString(a.factLine("Fingerprint", groupedFingerprint(f.Fingerprint)))
+	b.WriteString(a.factLine("From", f.Source.String()))
+	b.WriteString(a.factLine("Created", f.Created.UTC().Format(time.DateOnly)))
 	b.WriteString("Compare the fingerprint with the one on the project's website.\n")
 	question := fmt.Sprintf("Trust this key for %s? [y/n, d: details] ", program)
 	prompt := b.String() + question
@@ -57,7 +65,7 @@ func (a *app) TrustKey(ctx context.Context, program string, f verify.KeyFacts, d
 		case "d":
 			var d strings.Builder
 			for _, l := range details {
-				d.WriteString("  " + safetext.Line(l) + "\n")
+				d.WriteString(a.broken("  ", "    | ", l))
 			}
 			message(a.stderr, d.String())
 		}
@@ -65,25 +73,40 @@ func (a *app) TrustKey(ctx context.Context, program string, f verify.KeyFacts, d
 	}
 }
 
-// factColumns is how many columns of a key's fact go on one line: with the
-// label in front, a line fits in 80.
-const factColumns = 60
+// maxOwners is how many of a key's owners the first-use question shows.
+const maxOwners = 10
 
-// factLine writes one fact about a key: the label, then text, broken into
-// lines that start under it. A key's owner can be any text, so it never
-// reaches the column of the labels, by wrapping on the screen either, and
-// can't imitate one.
-func factLine(label, text string) string {
+// factLine writes one fact about a key, the label, then text, whose
+// further lines start under it.
+func (a *app) factLine(label, text string) string {
+	return a.broken(fmt.Sprintf("  %-17s", label+":"), fmt.Sprintf("  %-17s", ""), text)
+}
+
+// broken writes text, cleaned, after the prefix first, broken into lines
+// that fit the terminal, each further one after the prefix next. Text from
+// outside (a key's owner can be anything) then never starts a line on the
+// screen, where it could imitate one of relup's labels: the terminal has
+// nothing to wrap.
+func (a *app) broken(first, next, text string) string {
+	columns := 80
+	if a.columns != nil {
+		if c := a.columns(); c > 0 {
+			columns = min(c, columns)
+		}
+	}
+	// One column less: some terminals wrap after a full line. On one too
+	// narrow for the prefix, the few characters that wrap hold no label.
+	room := max(columns-1-len(next), 10)
 	var b strings.Builder
-	fmt.Fprintf(&b, "  %-17s", label+":")
-	used := 0
+	b.WriteString(first)
+	used := len(first) - len(next)
 	for _, r := range safetext.Line(text) {
 		w := 1
 		if r > unicode.MaxASCII {
 			w = 2 // the widest a character shows
 		}
-		if used+w > factColumns {
-			fmt.Fprintf(&b, "\n  %-17s", "")
+		if used+w > room {
+			b.WriteString("\n" + next)
 			used = 0
 		}
 		b.WriteRune(r)

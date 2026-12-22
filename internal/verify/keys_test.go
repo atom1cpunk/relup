@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
@@ -1629,6 +1630,57 @@ func TestReadKeysRevocationLimits(t *testing.T) {
 			if !slices.Contains(skipped, w) {
 				t.Errorf("ReadKeys(%s) skipped = %q, want %q among them", tc.name, skipped, w)
 			}
+		}
+	}
+}
+
+// TestReadKeysKeyRevocationFirst checks that a revocation of the key itself
+// is found behind subkey revocations that use up maxRevocationChecks.
+func TestReadKeysKeyRevocationFirst(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	c := verifytest.Config(t0, false)
+	key := verifytest.NewKey(t, "App", false, t0)
+	for range 100 {
+		if err := key.AddSigningSubkey(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last := len(key.Subkeys) - 1
+	gone := key.Subkeys[last]
+	var file bytes.Buffer
+	for i := range 20 {
+		gone.Revocations = nil // go-crypto won't revoke a revoked subkey again
+		if err := gone.Revoke(packet.KeyCompromised, "", verifytest.Config(t0.Add(time.Duration(i+1)*time.Second), false)); err != nil {
+			t.Fatal(err)
+		}
+		if err := gone.Revocations[0].Packet.Serialize(&file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key.Subkeys = key.Subkeys[:last]
+	clean := mustSerialize(t, key)
+	if err := key.Revoke(packet.KeyCompromised, "", verifytest.Config(t0.Add(time.Hour), false)); err != nil {
+		t.Fatal(err)
+	}
+	if err := key.Revocations[0].Packet.Serialize(&file); err != nil {
+		t.Fatal(err)
+	}
+	keys, skipped, err := ReadKeys(slices.Concat(clean, file.Bytes()))
+	if err != nil || len(keys) != 1 || len(keys[0].Revocations) != 1 || !slices.Contains(skipped, tooMany()) {
+		t.Errorf("ReadKeys(a key, 20 revocations of a subkey it lacks, its own revocation) = %d keys, skipped %q, %v; want one key, revoked, and %q", len(keys), skipped, err, tooMany())
+	}
+}
+
+func TestShortOwner(t *testing.T) {
+	long := strings.Repeat("é", 1000) + " <a@example.org>"
+	for _, tt := range []struct{ owner, want string }{
+		{"App <a@example.org>", "App <a@example.org>"},
+		{strings.Repeat("é", maxOwner), strings.Repeat("é", maxOwner)},
+		{long, strings.Repeat("é", 99) + "…" + strings.Repeat("é", 84) + " <a@example.org>"},
+		{"App\xff", "App\uFFFD"},
+	} {
+		if got := ShortOwner(tt.owner); got != tt.want || utf8.RuneCountInString(got) > maxOwner {
+			t.Errorf("ShortOwner(%q) = %q, want %q", tt.owner, got, tt.want)
 		}
 	}
 }

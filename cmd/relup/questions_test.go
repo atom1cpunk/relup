@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -66,42 +67,80 @@ func TestTrustKey(t *testing.T) {
 	}
 }
 
-// TestTrustKeyImitation checks that a key's owner can't imitate relup's
-// "Email confirmed", neither in its text nor by filling a line so that the
-// rest wraps to the next one's start.
-func TestTrustKeyImitation(t *testing.T) {
-	const real = "App <app@example.org>"
-	for _, claimed := range []string{
-		"KeePassXC Release <release@keepassxc.org> (email confirmed)",
-		"KeePassXC Release <release@keepassxc.org>\n  Email confirmed: KeePassXC Release <release@keepassxc.org>",
-		strings.Repeat("x", 61) + "  Email confirmed: KeePassXC Release <release@keepassxc.org>",
-		strings.Repeat("鍵", 40) + "  Email confirmed: KeePassXC Release <release@keepassxc.org>",
-	} {
-		a, stderr := questionApp(t, "n\n", true)
-		facts := verify.KeyFacts{Fingerprint: []byte{0xA1}, Owners: []string{real, claimed}, Confirmed: []string{real}}
-		if _, err := a.TrustKey(t.Context(), "app", facts, nil); err != nil {
-			t.Fatal(err)
+// screen returns the rows a terminal of width columns shows s as.
+func screen(s string, width int) []string {
+	var rows []string
+	for _, l := range strings.Split(s, "\n") {
+		var row strings.Builder
+		used := 0
+		for _, r := range l {
+			w := 1
+			if r > unicode.MaxASCII {
+				w = 2
+			}
+			if used+w > width {
+				rows = append(rows, row.String())
+				row.Reset()
+				used = 0
+			}
+			row.WriteRune(r)
+			used += w
 		}
-		shown, _, _ := strings.Cut(stderr.String(), "Compare the fingerprint")
-		confirmed := 0
-		for _, l := range strings.Split(shown, "\n") {
-			columns := 0
-			for _, r := range l {
-				columns++
-				if r > unicode.MaxASCII {
-					columns++
+		rows = append(rows, row.String())
+	}
+	return rows
+}
+
+// TestTrustKeyImitation checks that text from a key, in its owners or in
+// the details, can't imitate relup's "Email confirmed", neither as it is
+// nor by filling a line so that the rest wraps to the next one's start, on
+// terminals of any width.
+func TestTrustKeyImitation(t *testing.T) {
+	const real = "App <a@example.org>"
+	const forged = "  Email confirmed: KeePassXC Release <release@keepassxc.org>"
+	for _, width := range []int{20, 40, 79, 80, 200} {
+		texts := []string{"KeePassXC Release <release@keepassxc.org> (email confirmed)", "x\n" + forged}
+		for n := range width + 1 {
+			texts = append(texts, strings.Repeat("x", n)+forged, strings.Repeat("鍵", n/2)+forged)
+		}
+		for _, text := range texts {
+			a, stderr := questionApp(t, "d\nn\n", true)
+			a.columns = func() int { return width }
+			facts := verify.KeyFacts{Fingerprint: []byte{0xA1}, Owners: []string{text, real}, Confirmed: []string{real}}
+			if _, err := a.TrustKey(t.Context(), "app", facts, []string{"key: " + text}); err != nil {
+				t.Fatal(err)
+			}
+			// The terminal shows the typed "d" and Enter after the question.
+			shown := screen(strings.Replace(stderr.String(), "d: details] ", "d: details] d\n", 1), width)
+			confirmed := 0
+			for _, row := range shown {
+				if strings.HasPrefix(strings.TrimLeft(row, " "), "Email confirmed:") && !strings.HasPrefix(row, strings.Repeat(" ", 19)) {
+					confirmed++
 				}
 			}
-			if columns > 79 {
-				t.Errorf("TrustKey(owner %q) shows a line of %d columns, want at most 79: %q", claimed, columns, l)
-			}
-			if strings.HasPrefix(l, "  Email confirmed:") {
-				confirmed++
+			if confirmed != 1 {
+				t.Fatalf("TrustKey(owner and detail %q), %d columns, shows %d confirmed owners, want 1:\n%s", text, width, confirmed, strings.Join(shown, "\n"))
 			}
 		}
-		if confirmed != 1 || !strings.Contains(shown, "\n  Email confirmed: "+real+"\n  Claims to be:    ") {
-			t.Errorf("TrustKey(owner %q) marks %d owners as confirmed, want only %q:\n%s", claimed, confirmed, real, shown)
-		}
+	}
+}
+
+// TestTrustKeyManyOwners checks that long and many owners don't push the
+// question's first lines off the screen, and that confirmed ones come
+// first.
+func TestTrustKeyManyOwners(t *testing.T) {
+	facts := verify.KeyFacts{Fingerprint: []byte{0xA1}, Confirmed: []string{"Zed <z@example.org>"}}
+	for i := range 14 {
+		facts.Owners = append(facts.Owners, fmt.Sprintf("%02d%s <x@example.org>", i, strings.Repeat("x", 100000)))
+	}
+	facts.Owners = append(facts.Owners, facts.Confirmed...)
+	a, stderr := questionApp(t, "n\n", true)
+	if _, err := a.TrustKey(t.Context(), "app", facts, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := stderr.String()
+	if n := strings.Count(got, "\n"); n > 50 || !strings.Contains(got, "yet.\n  Email confirmed: Zed <z@example.org>\n") || !strings.Contains(got, "\n  (and 5 more)\n") || strings.Count(got, "Claims to be:") != 9 {
+		t.Errorf("TrustKey(14 owners of 100,000 characters, 1 confirmed) shows %d lines; want the confirmed one first, 9 others shortened, and 5 more counted:\n%.3000s", n, got)
 	}
 }
 

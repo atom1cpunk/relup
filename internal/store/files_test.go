@@ -93,8 +93,10 @@ func TestUpdateConfig(t *testing.T) {
 }
 
 // TestFormats pins the fields each format number stands for (2a): a change
-// to the fields here needs a new number, or files written before it count
-// as damaged.
+// to the fields here needs a new number, so that an older build opens the
+// file read-only instead of dropping fields it doesn't know. The number
+// alone doesn't make this build read an older file's removed fields: that
+// takes a conversion.
 func TestFormats(t *testing.T) {
 	for _, tt := range []struct {
 		name  string

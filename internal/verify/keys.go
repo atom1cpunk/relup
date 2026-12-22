@@ -36,25 +36,25 @@ var ErrNoKey = errors.New("no key found")
 // (fileRevocations, matchRevocations), so whichever copy go-crypto picks
 // to check a signature has them.
 func ReadKeys(data []byte) (keys openpgp.EntityList, skipped []string, err error) {
-	blocks, skipped := keyBlocks(data)
+	blocks, skipped := keyBlocks(data, keyBlock)
 	for _, b := range blocks {
 		el, s := readKeyBlock(b)
 		keys = append(keys, el...)
 		skipped = append(skipped, s...)
 	}
-	if len(keys) == 0 {
-		return nil, skipped, noKey(skipped)
-	}
 	cands, more := fileRevocations(data)
 	if more {
 		skipped = append(skipped, leftOut())
+	}
+	if len(keys) == 0 {
+		return nil, skipped, noKey(skipped)
 	}
 	if len(cands) == 0 {
 		return keys, skipped, nil
 	}
 	budget, all := maxRevocationChecks, true
 	for _, group := range byPrimary(keys) {
-		notes, complete, err := mergeLone(group, cands, &budget)
+		notes, complete, err := mergeLone(group, subkeysOf(group), cands, &budget)
 		if err != nil {
 			return nil, skipped, err
 		}
@@ -68,20 +68,19 @@ func ReadKeys(data []byte) (keys openpgp.EntityList, skipped []string, err error
 }
 
 // MergeRevocations merges into every copy of each key in keys the
-// revocations of it, or of its subkeys, that files, the key files its
-// sources gave, hold anywhere (fileRevocations): apart from a key, or in a
-// copy go-crypto can't read (a v4 key without a name from
-// keys.openpgp.org) or first use drops (FirstUse). Each key has its own
-// limit of maxRevocationChecks, spent in files' order. notes say what was
-// refused or left out, for the verification details.
-func MergeRevocations(keys openpgp.EntityList, files [][]byte) (notes []string, err error) {
+// revocations of it, or of its subkeys that made one of sigs, that files,
+// the key files its sources gave, hold anywhere (fileRevocations): apart
+// from a key, or in a copy go-crypto can't read (a v4 key without a name
+// from keys.openpgp.org) or first use drops (FirstUse). Only the subkeys
+// that signed are tried, since go-crypto keeps subkeys nobody bound to the
+// key: a file full of them would use up maxRevocationChecks, which each key
+// has for itself, before the one that counts. notes say what was refused
+// or left out, for the verification details.
+func MergeRevocations(keys openpgp.EntityList, sigs []Signature, files [][]byte) (notes []string, err error) {
 	var cands []loneRevocation
 	seen := map[string]bool{}
 	for _, data := range files {
-		revs, more := fileRevocations(data)
-		if more {
-			notes = append(notes, leftOut())
-		}
+		revs, _ := fileRevocations(data) // ReadKeys notes the rest left out
 		for _, r := range revs {
 			if !seen[r.raw] {
 				seen[r.raw] = true
@@ -90,8 +89,21 @@ func MergeRevocations(keys openpgp.EntityList, files [][]byte) (notes []string, 
 		}
 	}
 	for _, group := range byPrimary(keys) {
+		var signers []*packet.PublicKey
+		have := map[string]bool{}
+		for _, k := range group {
+			for _, s := range sigs {
+				if !bytes.Equal(s.Primary, k.PrimaryKey.Fingerprint) {
+					continue
+				}
+				if pk := signerOf(k, s); pk != nil && pk.IsSubkey && !have[string(pk.Fingerprint)] {
+					have[string(pk.Fingerprint)] = true
+					signers = append(signers, pk)
+				}
+			}
+		}
 		budget := maxRevocationChecks
-		refused, complete, err := mergeLone(group, cands, &budget)
+		refused, complete, err := mergeLone(group, signers, cands, &budget)
 		if err != nil {
 			return notes, err
 		}
@@ -101,6 +113,22 @@ func MergeRevocations(keys openpgp.EntityList, files [][]byte) (notes []string, 
 		}
 	}
 	return notes, nil
+}
+
+// subkeysOf returns the subkeys any copy of one key, group, lists, each
+// once.
+func subkeysOf(group openpgp.EntityList) []*packet.PublicKey {
+	var subs []*packet.PublicKey
+	have := map[string]bool{}
+	for _, k := range group {
+		for _, sk := range k.Subkeys {
+			if !have[string(sk.PublicKey.Fingerprint)] {
+				have[string(sk.PublicKey.Fingerprint)] = true
+				subs = append(subs, sk.PublicKey)
+			}
+		}
+	}
+	return subs
 }
 
 // byPrimary groups the copies of each key in keys by primary fingerprint,
@@ -123,19 +151,9 @@ func byPrimary(keys openpgp.EntityList) []openpgp.EntityList {
 
 // mergeLone merges into every copy of one key, group, the revocations
 // among cands that its primary key signed (matchRevocations), of the key
-// or of a subkey any copy has. notes say what Merge refused; complete is
-// false when budget ran out.
-func mergeLone(group openpgp.EntityList, cands []loneRevocation, budget *int) (notes []string, complete bool, err error) {
-	var subs []*packet.PublicKey
-	have := map[string]bool{}
-	for _, k := range group {
-		for _, sk := range k.Subkeys {
-			if !have[string(sk.PublicKey.Fingerprint)] {
-				have[string(sk.PublicKey.Fingerprint)] = true
-				subs = append(subs, sk.PublicKey)
-			}
-		}
-	}
+// or of one of subs. notes say what Merge refused; complete is false when
+// budget ran out.
+func mergeLone(group openpgp.EntityList, subs []*packet.PublicKey, cands []loneRevocation, budget *int) (notes []string, complete bool, err error) {
 	m, complete := matchRevocations(group[0].PrimaryKey, subs, cands, budget)
 	for _, k := range group {
 		fresh := m.of(k)
@@ -153,13 +171,24 @@ func mergeLone(group openpgp.EntityList, cands []loneRevocation, budget *int) (n
 	return notes, complete, nil
 }
 
+// The armored blocks a key file may hold: keys, and revocations armored as
+// signatures.
+const (
+	keyBlock = "PGP PUBLIC KEY BLOCK"
+	sigBlock = "PGP SIGNATURE"
+)
+
 // keyBlocks returns the blocks of binary packets in a key file: each
-// armored key block's, or the whole file when it isn't armored; skipped
-// says which blocks couldn't be read.
-func keyBlocks(data []byte) (blocks [][]byte, skipped []string) {
+// armored block's whose type is among types, or the whole file when it has
+// none; skipped says which blocks couldn't be read.
+func keyBlocks(data []byte, types ...string) (blocks [][]byte, skipped []string) {
 	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
 	text := joinedArmor(data)
-	if armorBlocks(text, "PGP PUBLIC KEY BLOCK") == 0 {
+	count := 0
+	for _, t := range types {
+		count += armorBlocks(text, t)
+	}
+	if count == 0 {
 		return [][]byte{data}, nil
 	}
 	// One buffered reader for every block: armor.Decode reads ahead.
@@ -167,7 +196,7 @@ func keyBlocks(data []byte) (blocks [][]byte, skipped []string) {
 	for {
 		block, err := armor.Decode(r)
 		if errors.Is(err, io.EOF) {
-			if lost := armorBlocks(text, "PGP PUBLIC KEY BLOCK") - len(blocks); lost > 0 {
+			if lost := count - len(blocks); lost > 0 {
 				skipped = append(skipped, fmt.Sprintf("%d armored block(s) relup can't read", lost))
 			}
 			return blocks, skipped
@@ -175,7 +204,7 @@ func keyBlocks(data []byte) (blocks [][]byte, skipped []string) {
 		if err != nil {
 			return blocks, append(skipped, "a block that can't be read: "+err.Error())
 		}
-		if block.Type != "PGP PUBLIC KEY BLOCK" {
+		if !slices.Contains(types, block.Type) {
 			continue
 		}
 		body, err := io.ReadAll(block.Body)
@@ -558,6 +587,22 @@ func Facts(key *openpgp.Entity, src KeySource, now time.Time) KeyFacts {
 		Source:      src,
 		Created:     key.PrimaryKey.CreationTime,
 	}
+}
+
+// maxOwner is how many characters of an owner relup shows and keeps: real
+// ones are far shorter, and a user ID may be of any length.
+const maxOwner = 200
+
+// ShortOwner returns a key's owner as relup shows and saves it: valid
+// UTF-8 (a user ID can be any bytes, and JSON takes nothing else), and one
+// over maxOwner characters cut in the middle, so the email address at its
+// end stays.
+func ShortOwner(owner string) string {
+	r := []rune(strings.ToValidUTF8(owner, "\uFFFD"))
+	if len(r) <= maxOwner {
+		return string(r)
+	}
+	return string(r[:maxOwner/2-1]) + "…" + string(r[len(r)-maxOwner/2:])
 }
 
 // FirstUse reports whether a key from src can be offered for first use at
@@ -1095,8 +1140,11 @@ func Refresh(ctx context.Context, f *fetch.Client, key *openpgp.Entity, sources 
 // revocation doesn't say which subkey it revokes, so each is checked
 // against every subkey until one matches.
 const (
-	maxLoneRevocations  = 64   // read from one file
-	maxRevocationChecks = 1024 // signature checks in one matchRevocations
+	// read from one file for each key they name as their issuer
+	maxLoneRevocations = 64
+	// signature checks for all the keys of one file (ReadKeys), or for one
+	// key over all its sources (MergeRevocations, Refresh)
+	maxRevocationChecks = 1024
 )
 
 // refusedNote starts the note on what Merge refused (refusal).
@@ -1112,7 +1160,7 @@ func refusal(fpr []byte, what string) string {
 
 // leftOut and tooMany are the notes when a limit is reached.
 func leftOut() string {
-	return fmt.Sprintf("more than %d revocations published apart from a key: the rest left out", maxLoneRevocations)
+	return fmt.Sprintf("more than %d revocations of one key: the rest left out", maxLoneRevocations)
 }
 
 func tooMany() string {
@@ -1129,15 +1177,18 @@ type loneRevocation struct {
 }
 
 // fileRevocations returns the key and subkey revocations in a key file,
-// wherever they are (eachPacket): published on their own (gpg's revocation
-// certificate, a block with no key), inside a key, or after a key's
-// packets, where go-crypto drops them without a word. Copies with the
-// same bytes count once, and at most maxLoneRevocations are returned;
-// more says there were others. One relup can't write out is left out:
-// Merge would refuse it.
+// wherever they are (eachPacket): published on their own (a revocation
+// certificate, a block with no key, armored as a key or as a signature),
+// inside a key, or after a key's packets, where go-crypto drops them
+// without a word. Copies with the same bytes count once, and at most
+// maxLoneRevocations are returned for each issuer named, so other keys'
+// in a file of many don't crowd one out; more says there were others. One
+// that names no issuer (matchRevocations takes none), or that relup can't
+// write out (Merge would refuse it), is left out.
 func fileRevocations(data []byte) (revs []loneRevocation, more bool) {
 	seen := map[string]bool{}
-	blocks, _ := keyBlocks(data)
+	named := map[string]int{} // revocations by the issuer they name
+	blocks, _ := keyBlocks(data, keyBlock, sigBlock)
 	for _, b := range blocks {
 		eachPacket(b, func(p packet.Packet) {
 			s, ok := p.(*packet.Signature)
@@ -1150,10 +1201,18 @@ func fileRevocations(data []byte) (revs []loneRevocation, more bool) {
 				return
 			}
 			seen[string(raw)] = true
-			if len(revs) == maxLoneRevocations {
+			issuer := string(s.IssuerFingerprint)
+			if issuer == "" {
+				if s.IssuerKeyId == nil {
+					return
+				}
+				issuer = fmt.Sprintf("%016X", *s.IssuerKeyId)
+			}
+			if named[issuer] == maxLoneRevocations {
 				more = true
 				return
 			}
+			named[issuer]++
 			revs = append(revs, loneRevocation{sig: s, raw: string(raw), signed: string(signed)})
 		})
 	}
@@ -1171,12 +1230,24 @@ type matched struct {
 // pk itself, or of one of subkeys, found by checking it against each. A
 // revocation counts only if it names pk as its issuer, by fingerprint or
 // key ID. Each check takes one from budget; complete is false when the
-// budget ran out before every revocation was checked. Revocations covering
+// budget ran out before every revocation was checked. Those of pk itself
+// are checked first: they cost one check each. Revocations covering
 // the same thing for the same key or subkey count once.
 func matchRevocations(pk *packet.PublicKey, subkeys []*packet.PublicKey, revs []loneRevocation, budget *int) (m matched, complete bool) {
 	m.sub = map[string][]string{}
 	seen := map[string]bool{} // the key or subkey, then signed
-	for _, r := range revs {
+	ofKey := func(r loneRevocation) bool { return r.sig.SigType == packet.SigTypeKeyRevocation }
+	ordered := slices.Clone(revs)
+	slices.SortStableFunc(ordered, func(a, b loneRevocation) int {
+		switch {
+		case ofKey(a) && !ofKey(b):
+			return -1
+		case ofKey(b) && !ofKey(a):
+			return 1
+		}
+		return 0
+	})
+	for _, r := range ordered {
 		s := r.sig
 		names := len(s.IssuerFingerprint) > 0 && bytes.Equal(s.IssuerFingerprint, pk.Fingerprint) ||
 			len(s.IssuerFingerprint) == 0 && s.IssuerKeyId != nil && *s.IssuerKeyId == pk.KeyId

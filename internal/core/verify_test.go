@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
 	openpgp "github.com/ProtonMail/go-crypto/openpgp/v2"
 
@@ -426,6 +428,118 @@ func TestVerifyCompromiseApartFromKey(t *testing.T) {
 		v, err := vr.run(t)
 		if err != nil || v.Verdict.Action != verify.Block || !strings.Contains(v.Verdict.Label, "compromised") {
 			t.Errorf("Verify(%s) = %v %q, %v; want blocked, compromised\ndetails %q", tt.name, v.Verdict.Action, v.Verdict.Label, err, v.Details)
+		}
+	}
+}
+
+// TestVerifyCompromiseReached checks that a compromise a source publishes
+// blocks at first use, with nobody there or the key declined before, when
+// something stands in its way: made-up subkeys in the release's KEYS, other
+// keys' revocations in the same file, a certificate armored as a signature,
+// or a subkey keys.openpgp.org doesn't know.
+func TestVerifyCompromiseReached(t *testing.T) {
+	program := []byte("app 1.0")
+	file := githubtest.Asset{ID: 100, Name: "app-1.0-x86_64.AppImage", Data: program}
+	revokedAt := verifytest.Config(verifyT0.Add(3*time.Hour), false)
+	write := func(w io.Writer, s interface{ Serialize(io.Writer) error }) {
+		t.Helper()
+		if err := s.Serialize(w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	byFpr := func(k *packet.PublicKey) string {
+		return "/vks/v1/by-fingerprint/" + verify.Fingerprint(k.Fingerprint)
+	}
+	junk := verifytest.NewKey(t, "Junk", false, verifyT0).Subkeys[0].PublicKey
+	other := verifytest.NewKey(t, "Other", false, verifyT0)
+	for i := range 100 {
+		if err := other.Revoke(packet.KeySuperseded, "", verifytest.Config(verifyT0.Add(time.Duration(i+1)*time.Minute), false)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name string
+		// publish revokes k and puts what each source has in vr; the
+		// release's KEYS holds clean, k before that, unless it's changed.
+		publish func(k *openpgp.Entity, vr *verifyRun)
+	}{
+		{"1,100 made-up subkeys in KEYS", func(k *openpgp.Entity, vr *verifyRun) {
+			padded := *k
+			padded.Subkeys = nil
+			for i := range 1100 {
+				pk := *junk
+				pk.CreationTime = verifyT0.Add(time.Duration(i) * time.Second)
+				var b bytes.Buffer
+				write(&b, &pk)
+				p, err := packet.Read(&b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				padded.Subkeys = append(padded.Subkeys, openpgp.Subkey{Primary: &padded, PublicKey: p.(*packet.PublicKey)})
+			}
+			padded.Subkeys = append(padded.Subkeys, k.Subkeys...)
+			var keys, served bytes.Buffer
+			write(&keys, &padded)
+			vr.assets[2].Data = keys.Bytes()
+			sub := verifytest.SigningSubkey(t, k)
+			if err := sub.Revoke(packet.KeyCompromised, "", revokedAt); err != nil {
+				t.Fatal(err)
+			}
+			nameless := *k
+			nameless.Identities = nil
+			write(&served, &nameless)
+			vr.keyServer[byFpr(k.PrimaryKey)] = served.Bytes()
+			vr.keyServer[byFpr(sub.PublicKey)] = served.Bytes()
+		}},
+		{"after another key's 100 revocations at the link", func(k *openpgp.Entity, vr *verifyRun) {
+			if err := k.Revoke(packet.KeyCompromised, "", revokedAt); err != nil {
+				t.Fatal(err)
+			}
+			var b bytes.Buffer
+			write(&b, other)
+			write(&b, k.Revocations[0].Packet)
+			vr.link, vr.keyServer["/KEYS"] = "/KEYS", b.Bytes()
+		}},
+		{"a certificate armored as a signature at the link", func(k *openpgp.Entity, vr *verifyRun) {
+			if err := k.Revoke(packet.KeyCompromised, "", revokedAt); err != nil {
+				t.Fatal(err)
+			}
+			var b bytes.Buffer
+			w, err := armor.Encode(&b, "PGP SIGNATURE", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(w, k.Revocations[0].Packet)
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			vr.link, vr.keyServer["/revoked.asc"] = "/revoked.asc", b.Bytes()
+		}},
+		{"keys.openpgp.org without the subkey that signed", func(k *openpgp.Entity, vr *verifyRun) {
+			if err := k.Revoke(packet.KeyCompromised, "", revokedAt); err != nil {
+				t.Fatal(err)
+			}
+			old := *k
+			old.Subkeys = nil
+			vr.keyServer[byFpr(k.PrimaryKey)] = verifytest.Public(t, &old)
+		}},
+	}
+	for _, tt := range tests {
+		for _, declined := range []bool{false, true} {
+			k := verifytest.NewKey(t, "App", false, verifyT0)
+			sig := verifytest.Sign(t, k, program, verifytest.SignOptions{At: verifyT0.Add(time.Hour), Armor: true})
+			vr := verifyRun{assets: []githubtest.Asset{file,
+				{ID: 101, Name: file.Name + ".asc", Data: sig},
+				{ID: 102, Name: "KEYS", Data: verifytest.Public(t, k)},
+			}, keyServer: map[string][]byte{}, person: declined}
+			if declined {
+				vr.declined = k.PrimaryKey.Fingerprint
+			}
+			tt.publish(k, &vr)
+			v, err := vr.run(t)
+			if err != nil || v.Verdict.Action != verify.Block || !strings.Contains(v.Verdict.Label, "compromised") {
+				t.Errorf("Verify(%s, declined before %v) = %v %q, %v; want blocked, compromised\ndetails %q", tt.name, declined, v.Verdict.Action, v.Verdict.Label, err, v.Details)
+			}
 		}
 	}
 }

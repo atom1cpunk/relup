@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/atom1cpunk/relup/internal/fetch"
 	"github.com/atom1cpunk/relup/internal/store"
@@ -71,7 +70,7 @@ func Answer(ctx context.Context, ui UI, f *fetch.Client, r VerifyRequest, v Veri
 			}
 			p.TrustedKey, p.KeyFrom = verify.Fingerprint(fpr), keyFromName(o.Facts.Source.Kind)
 			v.ev.Trusted, v.ev.Key, v.ev.Refreshed = fpr, o.judgement, o.refreshed
-			p.KeyOwner = ownerText(cmp.Or(first(o.Facts.Confirmed), first(o.Facts.Owners)))
+			p.KeyOwner = verify.ShortOwner(cmp.Or(first(o.Facts.Confirmed), first(o.Facts.Owners)))
 			v.ev.Owner = p.KeyOwner
 			v.Verdict = verify.Decide(v.ev)
 			if v.Verdict.Action == verify.Install {
@@ -109,17 +108,11 @@ func Answer(ctx context.Context, ui UI, f *fetch.Client, r VerifyRequest, v Veri
 // (saved, key_owner) while the key still claims it, otherwise the first.
 func trustedOwner(saved string, owners []string) string {
 	for _, o := range owners {
-		if saved != "" && ownerText(o) == saved {
+		if saved != "" && verify.ShortOwner(o) == saved {
 			return saved
 		}
 	}
-	return ownerText(first(owners))
-}
-
-// ownerText returns a key's owner as config.json can hold it: a user ID
-// can be any bytes, and JSON takes only valid UTF-8.
-func ownerText(owner string) string {
-	return strings.ToValidUTF8(owner, "\uFFFD")
+	return verify.ShortOwner(first(owners))
 }
 
 // first returns the first of s, or "".

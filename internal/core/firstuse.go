@@ -43,6 +43,10 @@ type candidates struct {
 	// files are the key files the sources gave, strongest first, for the
 	// revocations in copies that aren't in keys (compromise).
 	files [][]byte
+	// asked are the issuers keys.openpgp.org was asked for, by fingerprint;
+	// serverDown, that it failed.
+	asked      map[string]bool
+	serverDown bool
 }
 
 func (c *candidates) add(keys openpgp.EntityList, src verify.KeySource, now time.Time) {
@@ -74,7 +78,7 @@ func (c *candidates) add(keys openpgp.EntityList, src verify.KeySource, now time
 // skipped, since an outage must not stop the check; only a stop is an
 // error.
 func lookUpKeys(ctx context.Context, f *fetch.Client, link string, sigs []verify.Signature, releaseKeys map[string][]byte, now time.Time) (candidates, error) {
-	c := candidates{sources: map[string]verify.KeySource{}, confirmed: map[string][]string{}}
+	c := candidates{sources: map[string]verify.KeySource{}, confirmed: map[string][]string{}, asked: map[string]bool{}}
 	note := func(src verify.KeySource, format string, args ...any) {
 		c.notes = append(c.notes, fmt.Sprintf("%v: ", src)+fmt.Sprintf(format, args...))
 	}
@@ -102,6 +106,7 @@ func lookUpKeys(ctx context.Context, f *fetch.Client, link string, sigs []verify
 			note(src, "none")
 		case err != nil:
 			note(src, "%v", err)
+			c.serverDown = c.serverDown || src.Kind == verify.FromKeyServer
 		default:
 			read(src, data)
 		}
@@ -118,6 +123,7 @@ func lookUpKeys(ctx context.Context, f *fetch.Client, link string, sigs []verify
 			continue
 		}
 		asked[id] = true
+		c.asked[string(s.Issuer)] = true
 		if err := fetchFrom(server, s.Issuer, s.KeyID); err != nil {
 			return c, err
 		}
@@ -152,8 +158,10 @@ type firstUse struct {
 // someone there, and whether or not go-crypto checked the signature with a
 // copy that says so. The revocations every source's file holds are merged
 // into every copy first (MergeRevocations), so one in a copy relup can't
-// use, or published on its own, counts too.
-func (u *firstUse) compromise() (verify.KeyJudgement, bool, error) {
+// use, or published on its own, counts too. keys.openpgp.org is asked here
+// for a key's primary fingerprint when it was only asked for the subkey
+// that signed, which it may not know yet; a failure there is a note.
+func (u *firstUse) compromise(ctx context.Context, f *fetch.Client) (verify.KeyJudgement, bool, error) {
 	var signed openpgp.EntityList
 	for _, k := range u.c.keys {
 		if slices.ContainsFunc(u.found.Covering, func(s verify.Signature) bool {
@@ -162,7 +170,26 @@ func (u *firstUse) compromise() (verify.KeyJudgement, bool, error) {
 			signed = append(signed, k)
 		}
 	}
-	notes, err := verify.MergeRevocations(signed, u.c.files)
+	files := u.c.files
+	server := verify.KeySource{Kind: verify.FromKeyServer}
+	for _, k := range signed {
+		fpr := string(k.PrimaryKey.Fingerprint)
+		if u.c.serverDown || u.c.asked[fpr] || u.c.sources[fpr].Kind == verify.FromKeyServer {
+			continue
+		}
+		u.c.asked[fpr] = true
+		data, err := verify.FetchKeyFile(ctx, f, server, k.PrimaryKey.Fingerprint, 0)
+		switch {
+		case ctx.Err() != nil:
+			return verify.KeyJudgement{}, false, context.Cause(ctx)
+		case err == nil:
+			files = append(files, data)
+		case !errors.Is(err, verify.ErrNoKey):
+			u.c.notes = append(u.c.notes, fmt.Sprintf("%v: %v", server, err))
+			u.c.serverDown = true
+		}
+	}
+	notes, err := verify.MergeRevocations(signed, u.found.Covering, files)
 	u.c.notes = append(u.c.notes, notes...)
 	if err != nil {
 		return verify.KeyJudgement{}, false, err
