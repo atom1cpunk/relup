@@ -283,3 +283,171 @@ func TestLogSelfUpdate(t *testing.T) {
 	w.run("self-update")
 	wantLog(t, w.logText(), "relup: downloaded relup-0.6.0-linux-amd64, SHA-256 matches GitHub", "relup: replaced program ~/relup-itself", "relup: installed 0.6.0")
 }
+
+func TestLogLinkPassword(t *testing.T) {
+	for _, link := range []string{"https://me:pass@odd-secret@gitlab.com/o/tool", "me:odd-secret@github.com/o/tool"} {
+		w := installWorld(t)
+		w.run("add", link)
+		if text := w.logText(); strings.Contains(text, "odd-secret") {
+			t.Errorf("add %s: the log has the password:\n%s", link, text)
+		}
+	}
+}
+
+// TestLogStopBeforeDNF: Ctrl-C while relup asks rpm what's installed, just before it starts dnf.
+func TestLogStopBeforeDNF(t *testing.T) {
+	w := packageWorld(t, "", "install")
+	rpm, err := w.tools.Path("rpm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dnf, err := w.tools.Path("dnf5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The second -q comes from PlacePackages; the first is CheckPackage's.
+	w.put(rpm, `#!/bin/sh
+if [ "$1" = -q ]; then
+	echo q >> "$HOME/queries"
+	[ "$(wc -l < "$HOME/queries")" = 2 ] && { touch "$HOME/second"; sleep 0.5; }
+fi
+`+fakeRPM+"\n")
+	w.put(dnf, "#!/bin/sh\n[ -e \"$HOME/stopped\" ] && touch \"$HOME/late\"\n"+fakeDNF+"\n")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(filepath.Join(w.home, "second")); err == nil {
+				_ = os.WriteFile(filepath.Join(w.home, "stopped"), nil, 0o600)
+				cancel()
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	w.person = true
+	_, _, stderr := w.runCtx(ctx, strings.NewReader(""), "add", "o/send")
+	if _, err := os.Stat(filepath.Join(w.home, "late")); err == nil {
+		t.Errorf("dnf was started after Ctrl-C: %q\n%s", stderr, w.logText())
+	}
+}
+
+// TestLogBeforeUnknown: the package database can't be read, the program is installed.
+func TestLogBeforeUnknown(t *testing.T) {
+	w := packageWorld(t, thisPackage, "refuse")
+	w.mustAdd("send")
+	w.logText()
+	rpm, err := w.tools.Path("rpm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.put(rpm, "#!/bin/sh\necho broken >&2\nexit 2\n")
+	w.run("update")
+	if text := w.logText(); strings.Contains(text, "before: not installed") {
+		t.Errorf("send 1.19.1 is installed, but the log says it isn't:\n%s", text)
+	}
+}
+
+// TestLogBeforePackageThere: the package was installed by hand after a script added it.
+func TestLogBeforePackageThere(t *testing.T) {
+	w := packageWorld(t, "", "install")
+	w.run("add", "o/send") // a script: tracked, not installed
+	w.setPackages(thisPackage)
+	w.logText()
+	w.answer("", "update", "send", "--yes")
+	if text := w.logText(); strings.Contains(text, "before: not installed") {
+		t.Errorf("send was installed already, but the log says it wasn't:\n%s", text)
+	}
+}
+
+// TestLogBeforeFileThere: an update that recognises the file that is there.
+func TestLogBeforeFileThere(t *testing.T) {
+	w := installWorld(t)
+	w.mustAdd("tool")
+	if err := os.Remove(w.dirs().StateFile()); err != nil {
+		t.Fatal(err)
+	}
+	w.put(filepath.Join(w.dirs().Bin, "tool"), script1)
+	w.logText()
+	w.run("update", "tool", "--yes")
+	if text := w.logText(); strings.Contains(text, "before: not installed") {
+		t.Errorf("tool 1.0 was there, but the log says it wasn't:\n%s", text)
+	}
+}
+
+func TestLogTokenLikeName(t *testing.T) {
+	w := installWorld(t)
+	w.addRelease(30, "nightlight_controller", "nightlight_controller-linux-amd64", []byte(script1))
+	w.mustAdd("nightlight_controller")
+	code, out, stderr := w.run("log", "nightlight_controller")
+	if code != exitOK {
+		t.Errorf("log nightlight_controller = %d, %q, %q; want its lines. The log:\n%s", code, out, stderr, w.logText())
+	}
+}
+
+func TestLogTokenLikeFile(t *testing.T) {
+	w := installWorld(t)
+	w.addRelease(31, "spotlight", "spotlight_linux_amd64", []byte(script1))
+	w.mustAdd("spotlight")
+	if text := w.logText(); !strings.Contains(text, "downloading spotlight_linux_amd64 ") {
+		t.Errorf("the log hides the file's name:\n%s", text)
+	}
+}
+
+// TestLogCheckInTerminal: a check in a terminal that fails for a reason of this computer's.
+func TestLogCheckInTerminal(t *testing.T) {
+	w := installWorld(t)
+	w.mustAdd("tool")
+	w.logText()
+	if err := os.RemoveAll(w.dirs().GitHubCache()); err != nil {
+		t.Fatal(err)
+	}
+	w.put(w.dirs().GitHubCache(), "")
+	w.terminal, w.person = true, true
+	code, out, stderr := w.run("check")
+	text := w.logText()
+	if code == exitFailure && strings.Contains(stderr, "Log: ") && strings.Count(text, "\n") <= 2 {
+		t.Errorf("check = %d, %q, %q and points to a log that has no reason:\n%s", code, out, stderr, text)
+	}
+}
+
+func TestLogDanglingLink(t *testing.T) {
+	w := installWorld(t)
+	w.addRelease(30, "app", "app-1.0-linux-amd64.tar", tarWith(t, map[string]string{"app": string(elfHeader(false)), "data.bin": "1"}, "app", "data.bin"))
+	w.mustAdd("app")
+	if err := os.RemoveAll(filepath.Join(w.dirs().Apps(), "app-1.0")); err != nil {
+		t.Fatal(err)
+	}
+	w.logText()
+	w.run("list")
+	_, err := os.Lstat(filepath.Join(w.dirs().Bin, "app"))
+	if text := w.logText(); err == nil && strings.Contains(text, "~/.local/bin/app is gone") {
+		t.Errorf("~/.local/bin/app is there, its folder is gone, but the log says:\n%s", text)
+	}
+}
+
+func TestLogQuestionMark(t *testing.T) {
+	w := installWorld(t)
+	w.put(filepath.Join(w.dirs().Bin, "tool"), "mine")
+	w.answer("y\n", "add", "https://github.com/o/tool?")
+	if text := w.logText(); !strings.Contains(text, "Replace it?") {
+		t.Errorf("the log hides the question mark:\n%s", text)
+	}
+}
+
+func TestLogAnswersOfProgram(t *testing.T) {
+	w := installWorld(t)
+	w.mustAdd("tool")
+	w.logText()
+	w.answer("1\n", "remove", "tool")
+	if _, out, _ := w.run("log", "tool"); !strings.Contains(out, "you chose") {
+		t.Errorf("log tool leaves out the answer:\n%s", out)
+	}
+}
+
+func TestLogNoPersonReason(t *testing.T) {
+	w := packageWorld(t, "", "install")
+	w.run("add", "o/send")
+	if _, out, _ := w.run("log", "send"); !strings.Contains(out, "needs a person") {
+		t.Errorf("log send doesn't say why it wasn't installed:\n%s\n%s", out, w.logText())
+	}
+}

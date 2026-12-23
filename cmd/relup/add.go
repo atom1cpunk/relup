@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/atom1cpunk/relup/internal/core"
@@ -329,10 +330,16 @@ func cmdToken(ctx context.Context, a *app, args []string) int {
 		return a.fail("%v", err)
 	}
 	defer func() { _ = l.Release() }()
-	if err := store.SaveToken(a.dirs.TokenFile(), strings.TrimSpace(token)); err != nil {
+	verb := "create"
+	if _, err := os.Lstat(a.dirs.TokenFile()); err == nil {
+		verb = "replace"
+	}
+	err = a.log.Change(verb, "GitHub token file "+a.dirs.TokenFile(), func() error {
+		return store.SaveToken(a.dirs.TokenFile(), strings.TrimSpace(token))
+	})
+	if err != nil {
 		return a.fail("%v", err)
 	}
-	a.log.Printf("saved the GitHub token in %s", a.dirs.TokenFile())
 	a.say("Token saved.\n")
 	if a.tokenFromEnv() {
 		a.say("GITHUB_TOKEN is set, and wins over the saved token.\n")
@@ -346,12 +353,18 @@ func (a *app) removeToken(ctx context.Context) int {
 		return a.fail("%v", err)
 	}
 	defer func() { _ = l.Release() }()
-	removed, err := store.RemoveToken(a.dirs.TokenFile())
-	if err != nil {
+	removed := false
+	err = a.log.Change("delete", "GitHub token file "+a.dirs.TokenFile(), func() error {
+		var err error
+		if removed, err = store.RemoveToken(a.dirs.TokenFile()); err == nil && !removed {
+			return os.ErrNotExist
+		}
+		return err
+	})
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return a.fail("%v", err)
 	}
 	if removed {
-		a.log.Printf("deleted the GitHub token in %s", a.dirs.TokenFile())
 		a.say("Token removed.\n")
 	} else {
 		a.say("No token was saved.\n")

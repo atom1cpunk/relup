@@ -175,6 +175,9 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 		}
 		if a.terminal {
 			rows = append(rows, []string{p.Name, orNone(installed.Version), newest, status})
+			if err != nil || c.Search.From.Problem != nil {
+				a.log.Told(p.Name + ": " + status)
+			}
 		} else {
 			rows = append(rows, []string{p.Name, orNone(installed.Version), newest, word})
 			// The table's status says this in a terminal.

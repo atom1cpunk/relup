@@ -256,7 +256,7 @@ func (r *updateRun) installChange(ctx context.Context, u *updating, best core.Ca
 			}
 			return r.fail("%s: %v", p.Name, err)
 		}
-		u.have, u.n.from = store.ProgramState{}, ""
+		u.before, u.have, u.n.from = u.have.Version, store.ProgramState{}, ""
 	}
 	err = r.changeProgram(r.lock, p.Name, func(q *store.Program) {
 		change(q)

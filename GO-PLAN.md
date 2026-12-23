@@ -41,11 +41,11 @@ These rules prevent accidents. They aren't more security layers.
 - `~/.local/state/relup/state.json`: what relup installed: version, kind, every path, the file's SHA-256, whether GitHub had a digest, and when.
 - `~/.cache/relup/`: saved GitHub answers and the temporary folder. It can be deleted at any time.
 - `~/.config/relup/token`: the optional GitHub token, readable by the user only. `GITHUB_TOKEN` wins when it's set.
-- `~/.local/state/relup/relup.log`: the log. What the user asked and answered; each change to packages and to relup's files, a line before it and one after; relup's own work (downloads, digest checks, GitHub errors, choices changed); package versions changed outside relup; how it ended.
-  - Each action has its own number. The core logs, not the front ends, so the TUI gets the same log.
+- `~/.local/state/relup/relup.log`: the log. What the user asked and answered; each change to packages and to relup's files, a line before it and one after (`config.json` and `state.json`, which are replaced whole, get one after or none); relup's own work (downloads, digest checks, GitHub errors, choices changed); package versions changed outside relup; how it ended.
+  - Each action has its own number. The core logs its own work, so the TUI gets it too. A front end adds only the request, the answers, what it refused, and the results.
   - `--debug` adds why a release and file were chosen, each GitHub request, and the saved answers used. There are no settings and no other levels.
   - relup never decides anything by the log, and never reads a package manager's.
-  - Never logged: the token, hidden input, request headers, anything after `?` in a link, the arguments of a mistyped command.
+  - Never logged: the token, hidden input, request headers, a link's password and anything after its `?`, the arguments of a mistyped command.
   - Readable by the user only. At 1 MB it becomes `relup.log.1`, replacing the one before. If it can't be written, relup warns once and goes on.
 - Each JSON file has a format number and one previous good copy. A file from a newer relup is never overwritten; for a damaged one, relup offers the previous copy or a fresh start.
 - Nothing is read or imported from 0.4.x.

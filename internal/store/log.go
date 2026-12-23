@@ -173,8 +173,8 @@ func (l *Log) Change(verb, what string, change func() error) error {
 // What a secret looks like when nobody said it's one: GitHub's tokens, a
 // link's user name and password, and what follows its "?".
 var (
-	tokenLike = regexp.MustCompile(`(gh[a-z]_|github_pat_)[A-Za-z0-9_]{10,}`)
-	linkUser  = regexp.MustCompile(`://[^\s/@]*@`)
+	tokenLike = regexp.MustCompile(`\b(gh[oprsu]_|github_pat_)[A-Za-z0-9_]{10,}`)
+	linkUser  = regexp.MustCompile(`://[^\s/]*@`)
 	linkQuery = regexp.MustCompile(`(://[^\s?]*)\?\S*`)
 )
 

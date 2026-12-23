@@ -93,14 +93,21 @@ func aboutProgram(lines []string, program string) []bool {
 		if m == nil {
 			continue
 		}
-		name, rest, ok := strings.Cut(strings.TrimPrefix(m[2], told), ": ")
-		if !ok {
-			continue
-		}
+		name, rest, _ := strings.Cut(strings.TrimPrefix(m[2], told), ": ")
 		if to, ok := strings.CutPrefix(rest, calledIs); ok && names[strings.TrimSuffix(to, fromNow)] {
 			names[name] = true
 		}
-		about[i] = names[name]
+		about[i] = names[name] || talksOf(m[2], names)
 	}
 	return about
+}
+
+// talksOf reports whether a line is a question, an answer or an error the
+// user saw, and names one of the programs.
+func talksOf(text string, names map[string]bool) bool {
+	talk := slices.ContainsFunc([]string{told, "you chose ", "you typed ", "you said ", "you cancelled", "yes, by --yes", "no, with nobody", "nobody to ask"},
+		func(start string) bool { return strings.HasPrefix(text, start) })
+	return talk && slices.ContainsFunc(strings.FieldsFunc(text, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("._+-", r)
+	}), func(word string) bool { return names[word] || names[strings.TrimRight(word, ".")] })
 }

@@ -13,17 +13,29 @@ import (
 const logShown = 10
 
 // startLog starts this action's log with the user's request, whose arguments
-// are args. The tokens relup knows of never reach it, nor does what follows
-// a link's "?".
+// are args. The tokens relup knows of never reach it, nor do a link's password
+// and what follows its "?".
 func (a *app) startLog(request string, args []string) {
-	a.log = store.NewLog(a.dirs, a.home, a.flags.debug, a.now, func(err error) { a.say("%s: %v\n", name, err) })
+	a.log = store.NewLog(a.dirs, a.home, a.flags.debug, a.now, func(err error) {
+		message(a.stderr, name+": "+safetext.Line(err.Error())+"\n")
+	})
 	a.log.Hide(strings.TrimSpace(a.getenv("GITHUB_TOKEN")))
 	if token, err := store.ReadToken(a.dirs.TokenFile()); err == nil { // what's wrong with it is token's to say
 		a.log.Hide(token)
 	}
 	for _, arg := range args {
-		if i := strings.IndexByte(arg, '?'); i >= 0 {
+		if i := strings.IndexByte(arg, '?'); i >= 0 && i+1 < len(arg) {
 			a.log.Hide(arg[i:])
+		}
+		// "user:password@", with or without "https://" before it.
+		if i := strings.LastIndexByte(arg, '@'); i >= 0 {
+			user := arg[:i]
+			if _, after, ok := strings.Cut(user, "://"); ok {
+				user = after
+			}
+			if strings.Contains(user, ":") {
+				a.log.Hide(user)
+			}
 		}
 	}
 	a.log.Asked(request)

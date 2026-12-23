@@ -25,7 +25,11 @@ func InstalledNow(ctx context.Context, log *store.Log, sys *system.System, s sto
 	}
 	if st.Package == "" {
 		if _, err := os.Stat(st.Command); errors.Is(err, fs.ErrNotExist) {
-			log.For(name).Printf("changed outside relup: %s is gone", st.Command)
+			gone := st.Command
+			if _, err := os.Lstat(st.Command); err == nil {
+				gone = "what " + st.Command + " leads to"
+			}
+			log.For(name).Printf("changed outside relup: %s is gone", gone)
 			return store.ProgramState{}, nil
 		}
 		return st, nil
@@ -139,20 +143,24 @@ type PlacedPackage struct {
 func (in *Installer) PlacePackages(ctx context.Context, items []PackageToPlace) []PlacedPackage {
 	placed := make([]PlacedPackage, len(items))
 	var files []string
-	for _, it := range items {
+	before := make([]string, len(items)) // for the log
+	for i, it := range items {
 		files = append(files, it.Ready.file)
+		have, err := installedPackage(ctx, in.sys, it.Ready.Package.Name)
+		switch {
+		case err != nil:
+			before[i] = "not known"
+		case have.State == system.NotInstalled:
+			before[i] = "not installed now"
+		default:
+			before[i] = have.Version
+		}
 	}
 	// No notice after a stop: the package tool has the terminal, and stops
 	// in its own way.
 	err := ChangeStep(ctx, nil, func(ctx context.Context) error {
-		for _, it := range items {
-			before := "not installed now"
-			if have, err := installedPackage(ctx, in.sys, it.Ready.Package.Name); err != nil {
-				before = "not known"
-			} else if have.State != system.NotInstalled {
-				before = have.Version
-			}
-			in.log(it.Program).Printf("giving package %s to dnf, %s → %s", it.Ready.Package.Name, before, it.Ready.Package.Version)
+		for i, it := range items {
+			in.log(it.Program).Printf("giving package %s to dnf, %s → %s", it.Ready.Package.Name, before[i], it.Ready.Package.Version)
 		}
 		toolErr := in.sys.InstallPackages(in.Terminal, files...)
 		for i, it := range items {

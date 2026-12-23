@@ -37,6 +37,9 @@ type updating struct {
 	have store.ProgramState // what's installed; empty for nothing
 	// record is what relup recorded, whether it's still installed or not.
 	record store.ProgramState
+	// before is the version that was there, for the log, when neither have
+	// nor n.from says it.
+	before string
 	ready  core.Ready
 	out    outcome
 }
@@ -142,6 +145,7 @@ func (a *app) withPrograms(ctx context.Context, args []string, work func(*update
 		u.record, _ = st.Program(p.Name)
 		us = append(us, u)
 		if u.have, err = core.InstalledNow(ctx, a.log, sys, st, p.Name); err != nil {
+			u.before = "not known"
 			r.failed(u, err)
 		}
 	}
@@ -181,7 +185,7 @@ func selectPrograms(cfg store.Config, args []string) ([]store.Program, error) {
 // end ends a program's update with an outcome and its exit code.
 func (r *updateRun) end(u *updating, out outcome, code int) {
 	u.out = out
-	r.log.For(u.p.Name).Printf("result: %s (before: %s, release chosen: %s)", out, cmp.Or(u.have.Version, "not installed"), cmp.Or(u.n.best.Version, "none"))
+	r.log.For(u.p.Name).Printf("result: %s (before: %s, release chosen: %s)", out, cmp.Or(u.n.from, u.have.Version, u.before, "not installed"), cmp.Or(u.n.best.Version, "none"))
 	r.exit = combineExit(r.exit, code)
 }
 
@@ -398,6 +402,7 @@ func (r *updateRun) comparePackage(ctx context.Context, u *updating) {
 	if ctx.Err() != nil {
 		return
 	}
+	u.before = have.Version
 	if err == nil && (check == core.PackageSame || check == core.PackageNewer && !r.exact) {
 		if err = r.in.RecordPackage(u.p, u.ready, have); err == nil {
 			r.end(u, outCurrent, exitOK)
