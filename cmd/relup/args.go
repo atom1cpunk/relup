@@ -11,6 +11,7 @@ type globalFlags struct {
 	yes     bool // answer yes to ordinary questions
 	quiet   bool // only errors and the final summary
 	noColor bool // no colour, as NO_COLOR
+	debug   bool // more in the log
 	help    bool
 	version bool // relup's own version only
 }
@@ -23,6 +24,7 @@ func addGlobalFlags(fs *flag.FlagSet, g *globalFlags) {
 	fs.BoolVar(&g.yes, "yes", false, "")
 	fs.BoolVar(&g.quiet, "quiet", false, "")
 	fs.BoolVar(&g.noColor, "no-color", false, "")
+	fs.BoolVar(&g.debug, "debug", false, "")
 	fs.BoolVar(&g.help, "help", false, "")
 	fs.BoolVar(&g.help, "h", false, "")
 	fs.BoolVar(&g.version, "version", false, "")

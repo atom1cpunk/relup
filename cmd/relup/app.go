@@ -38,6 +38,9 @@ type app struct {
 	// readToken is token's answer, once it was asked: what's wrong with the
 	// token file is said only once.
 	readToken *string
+	log       *store.Log // this action's; nil for a command that isn't logged
+	// packageLog is the package tool's own log, once that tool failed.
+	packageLog string
 }
 
 func newApp(e env, flags globalFlags) (*app, error) {
@@ -58,8 +61,15 @@ func (a *app) say(format string, args ...any) {
 // fail reports an error on stderr and returns exitFailure. The message is
 // cleaned: errors carry text from GitHub and servers.
 func (a *app) fail(format string, args ...any) int {
-	message(a.stderr, name+": "+safetext.Line(fmt.Sprintf(format, args...))+"\n")
+	a.tell(format, args...)
 	return exitFailure
+}
+
+// tell writes an error, or why something wasn't done, to stderr and the log.
+func (a *app) tell(format string, args ...any) {
+	text := safetext.Line(fmt.Sprintf(format, args...))
+	message(a.stderr, name+": "+text+"\n")
+	a.log.Told(text)
 }
 
 // tokenFromEnv reports whether GITHUB_TOKEN is set: it wins over the token
@@ -84,8 +94,10 @@ func (a *app) findToken() string {
 	var tfe *store.TokenFileError
 	switch {
 	case errors.As(err, &tfe):
+		a.log.Printf("%v; not using it", tfe)
 		a.say("%s: the token file %s %s; not using it (%s)\n", name, tfe.Path, tfe.Problem, tfe.Fix)
 	case err != nil && !errors.Is(err, os.ErrNotExist):
+		a.log.Printf("%v; going on without a token", err)
 		a.say("%s: %v; going on without a token\n", name, err)
 	}
 	return t
@@ -99,12 +111,16 @@ func (a *app) session(ask bool, maxAge time.Duration) (*github.Session, bool) {
 		a.say("%s: %v\n", name, err)
 	}
 	if !ask {
-		return github.NewSession(nil, cache, a.now(), 0), false
+		s := github.NewSession(nil, cache, a.now(), 0)
+		s.Log = a.log
+		return s, false
 	}
 	o := a.fetchOptions
 	o.Token = a.token()
 	o.UserAgent = name + "/" + a.version.Version
-	return github.NewSession(fetch.New(o), cache, a.now(), maxAge), o.Token != ""
+	s := github.NewSession(fetch.New(o), cache, a.now(), maxAge)
+	s.Log = a.log
+	return s, o.Token != ""
 }
 
 // tokenNotes says what a session learned about the token: GitHub rejected
@@ -127,6 +143,7 @@ func (a *app) target() (core.Target, *system.System, error) {
 	if err != nil {
 		return core.Target{}, nil, err
 	}
+	a.log.Debugf("system: %s, %s, %s packages", sys.OS.PrettyName, sys.Arch, sys.Format)
 	return core.Target{Format: sys.Format, GoArch: a.goarch, OS: sys.OS}, sys, nil
 }
 
@@ -154,6 +171,9 @@ func (a *app) lock(ctx context.Context) (*store.Lock, error) {
 	}
 	if errors.As(err, &busy) {
 		return nil, fmt.Errorf("another %s is running%s; try again when it has finished", name, pidText(busy.PID))
+	}
+	if err == nil {
+		l.Log = a.log
 	}
 	return l, err
 }
@@ -240,6 +260,7 @@ func (a *app) changingState(ctx context.Context, l *store.Lock) (store.State, er
 // starting again (reset), with startAgain as that question. Both
 // questions need a person, even under --yes. nil means one was done.
 func (a *app) repair(ctx context.Context, damaged error, hasPrevious bool, restore, reset func() error, startAgain string) error {
+	a.log.Printf("%v", damaged)
 	a.say("%s: %v\n", name, damaged)
 	if hasPrevious {
 		yes, err := a.confirmAlways(ctx, "Restore the previous good copy?")
@@ -267,8 +288,30 @@ func (a *app) repair(ctx context.Context, damaged error, hasPrevious bool, resto
 // ask asks a person a question on stderr and reads one line. It fails when
 // nobody can answer, and returns ctx's error at once when ctx ends
 // (Ctrl-C), so a stopped run never acts on an answer typed afterwards.
-// Ctrl-D (the end of input) cancels.
+// Ctrl-D (the end of input) cancels. The answer is logged.
 func (a *app) ask(ctx context.Context, prompt string) (string, error) {
+	answer, err := a.answer(ctx, prompt)
+	if err == nil {
+		a.log.Printf("you typed %q: %s", answer, prompt)
+	} else {
+		a.unanswered(prompt, err)
+	}
+	return answer, err
+}
+
+// unanswered logs a question that got no answer.
+func (a *app) unanswered(question string, err error) {
+	switch {
+	case errors.Is(err, errCancelled):
+		a.log.Printf("you cancelled: %s", question)
+	case errors.Is(err, errNoPerson):
+		a.log.Printf("nobody to ask: %s", question)
+	}
+}
+
+// answer is ask without the log, for the questions that log what their
+// answer means.
+func (a *app) answer(ctx context.Context, prompt string) (string, error) {
 	if !a.person {
 		return "", errNoPerson
 	}
@@ -363,14 +406,16 @@ func (a *app) choose(ctx context.Context, question string, options []string) (in
 	b.WriteString("Number (Enter cancels): ")
 	prompt := b.String()
 	for {
-		answer, err := a.ask(ctx, prompt)
+		answer, err := a.answer(ctx, prompt)
+		if err == nil && answer == "" {
+			err = errCancelled
+		}
 		if err != nil {
+			a.unanswered(question, err)
 			return -1, err
 		}
-		if answer == "" {
-			return -1, errCancelled
-		}
 		if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(options) {
+			a.log.Printf("you chose %q: %s", options[n-1], question)
 			return n - 1, nil
 		}
 		prompt = fmt.Sprintf("A number from 1 to %d (Enter cancels): ", len(options))
@@ -381,9 +426,11 @@ func (a *app) choose(ctx context.Context, question string, options []string) (in
 // answers yes, and with nobody to answer the default is taken.
 func (a *app) confirm(ctx context.Context, question string) (bool, error) {
 	if a.flags.yes {
+		a.log.Printf("yes, by --yes: %s", question)
 		return true, nil
 	}
 	if !a.person {
+		a.log.Printf("no, with nobody to ask: %s", question)
 		return false, nil
 	}
 	return a.confirmAlways(ctx, question)
@@ -392,14 +439,17 @@ func (a *app) confirm(ctx context.Context, question string) (bool, error) {
 // confirmAlways asks a yes-or-no question whose default is no, even under
 // --yes: for questions a script must never answer.
 func (a *app) confirmAlways(ctx context.Context, question string) (bool, error) {
-	answer, err := a.ask(ctx, question+" [y/N] ")
+	answer, err := a.answer(ctx, question+" [y/N] ")
 	if err != nil {
+		a.unanswered(question, err)
 		return false, err
 	}
 	switch strings.ToLower(answer) {
 	case "y", "yes":
+		a.log.Printf("you said yes: %s", question)
 		return true, nil
 	}
+	a.log.Printf("you said no: %s", question)
 	return false, nil
 }
 

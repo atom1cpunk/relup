@@ -77,7 +77,7 @@ func menuDirs(t *testing.T) store.Dirs {
 
 func TestPlaceMenu(t *testing.T) {
 	d := menuDirs(t)
-	first, err := PlaceMenu(d, "relup", "zen", `/home/a b/100%/$x`, Menu{Icon: []byte("p"), IconExt: ".png", MimeTypes: []string{"text/html", "x-scheme-handler/http"}, Categories: []string{"Network"}, WindowClass: "zen"}, store.MenuEntry{})
+	first, err := PlaceMenu(d, nil, "relup", "zen", `/home/a b/100%/$x`, Menu{Icon: []byte("p"), IconExt: ".png", MimeTypes: []string{"text/html", "x-scheme-handler/http"}, Categories: []string{"Network"}, WindowClass: "zen"}, store.MenuEntry{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestPlaceMenu(t *testing.T) {
 		t.Errorf("the entry, %v (-want +got):\n%s", err, diff)
 	}
 	// An update with another kind of icon leaves only that one.
-	second, err := PlaceMenu(d, "relup", "zen", "/bin/zen", Menu{Name: "Zen Browser", Icon: []byte("s"), IconExt: ".svg"}, first)
+	second, err := PlaceMenu(d, nil, "relup", "zen", "/bin/zen", Menu{Name: "Zen Browser", Icon: []byte("s"), IconExt: ".svg"}, first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestPlaceMenu(t *testing.T) {
 		t.Errorf("icons (-want +got):\n%s", diff)
 	}
 	// The record lost, the entry still starts the program: it's relup's.
-	if _, err := PlaceMenu(d, "relup", "zen", "/bin/zen", Menu{}, store.MenuEntry{}); err != nil {
+	if _, err := PlaceMenu(d, nil, "relup", "zen", "/bin/zen", Menu{}, store.MenuEntry{}); err != nil {
 		t.Errorf("PlaceMenu() over relup's own entry = %v", err)
 	}
 }
@@ -105,7 +105,7 @@ func TestPlaceMenu(t *testing.T) {
 func TestPlaceMenuTaken(t *testing.T) {
 	d := menuDirs(t)
 	path := write(t, filepath.Join(d.DataHome, "applications", "relup-zen.desktop"), "[Desktop Entry]\nExec=mine\n", 0o600)
-	if _, err := PlaceMenu(d, "relup", "zen", "/bin/zen", Menu{}, store.MenuEntry{}); !errors.Is(err, ErrMenuTaken) {
+	if _, err := PlaceMenu(d, nil, "relup", "zen", "/bin/zen", Menu{}, store.MenuEntry{}); !errors.Is(err, ErrMenuTaken) {
 		t.Errorf("PlaceMenu() over the user's entry = %v, want ErrMenuTaken", err)
 	}
 	if got, err := os.ReadFile(path); err != nil || !strings.Contains(string(got), "mine") {

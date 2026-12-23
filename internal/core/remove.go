@@ -73,7 +73,14 @@ func (in *Installer) UninstallTracked(ctx context.Context, p store.Program, st s
 
 // uninstall removes a program, then runs forget, which a stop never comes
 // before.
-func (in *Installer) uninstall(ctx context.Context, p store.Program, st store.ProgramState, forget func() error) error {
+func (in *Installer) uninstall(ctx context.Context, p store.Program, st store.ProgramState, forget func() error) (err error) {
+	defer func() {
+		if err != nil {
+			in.log(p).Failed("uninstalling", err)
+		} else {
+			in.log(p).Printf("uninstalled")
+		}
+	}()
 	if st.Package != "" {
 		return in.uninstallPackage(ctx, p, st, forget)
 	}
@@ -86,28 +93,29 @@ func (in *Installer) uninstall(ctx context.Context, p store.Program, st store.Pr
 			return ErrRunning
 		}
 	}
-	finishing := func() { in.ui.Say(fmt.Sprintf("Finishing removing %s, then stopping…", p.Name)) }
+	places := in.placesFor(p)
+	finishing := func() { in.say(p, fmt.Sprintf("Finishing removing %s, then stopping…", p.Name)) }
 	return ChangeStep(ctx, finishing, func(ctx context.Context) error {
-		if err := install.RemoveMenu(in.dirs, st.Menu); err != nil {
+		if err := install.RemoveMenu(in.dirs, in.log(p), st.Menu); err != nil {
 			return err
 		}
 		in.refreshMenu(ctx, st.Menu)
 		if st.Command != "" {
-			left, err := in.places.RemoveCommand(st.Command, st.Folder.Path)
+			left, err := places.RemoveCommand(st.Command, st.Folder.Path)
 			if err != nil {
 				return err
 			}
 			if left {
-				in.ui.Say(fmt.Sprintf("%s was replaced by something else, and stays.", st.Command))
+				in.say(p, fmt.Sprintf("%s was replaced by something else, and stays.", st.Command))
 			}
 		}
 		for _, f := range folders {
-			left, err := in.places.RemoveFolder(f)
+			left, err := places.RemoveFolder(f)
 			if err != nil {
 				return err
 			}
 			if left {
-				in.ui.Say(fmt.Sprintf("%s: files that were added or changed since are still in %s", p.Name, f.Path))
+				in.say(p, fmt.Sprintf("%s: files that were added or changed since are still in %s", p.Name, f.Path))
 			}
 		}
 		return forget()
@@ -117,22 +125,28 @@ func (in *Installer) uninstall(ctx context.Context, p store.Program, st store.Pr
 // uninstallPackage gives a package to the package tool to remove. Whether
 // it's gone is the package database's to say.
 func (in *Installer) uninstallPackage(ctx context.Context, p store.Program, st store.ProgramState, forget func() error) error {
+	log := in.log(p)
 	return ChangeStep(ctx, nil, func(ctx context.Context) error {
 		have, err := installedPackage(ctx, in.sys, st.Package)
 		if err != nil {
 			return err
 		}
 		if have.State != system.NotInstalled {
+			log.Printf("giving package %s to dnf to remove, %s", have.Name, have.Version)
 			toolErr := in.sys.RemovePackage(in.Terminal, have)
 			if have, err = installedPackage(ctx, in.sys, st.Package); err != nil {
 				return err
 			}
 			if have.State != system.NotInstalled {
+				log.Printf("package %s %s is still installed (%s)", have.Name, have.Version, toolResult(toolErr))
 				if toolErr == nil {
 					toolErr = errors.New("the package database still has it")
 				}
 				return fmt.Errorf("%s wasn't removed: %w", p.Name, toolErr)
 			}
+			log.Printf("package %s is removed (%s)", st.Package, toolResult(toolErr))
+		} else {
+			log.Printf("package %s was gone already", st.Package)
 		}
 		return forget()
 	})

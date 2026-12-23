@@ -251,6 +251,9 @@ func (r *updateRun) installChange(ctx context.Context, u *updating, best core.Ca
 			if ctx.Err() != nil && errors.Is(err, context.Cause(ctx)) {
 				return exitFailure // stopped: main's exit code says how
 			}
+			if u.have.Package != "" {
+				r.packageLog = r.in.PackageLog()
+			}
 			return r.fail("%s: %v", p.Name, err)
 		}
 		u.have, u.n.from = store.ProgramState{}, ""

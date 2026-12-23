@@ -211,6 +211,7 @@ func RenamedProduct(products []Product, chosen string, known []string) (Product,
 
 // ReleaseOptions are a program's choices for its releases.
 type ReleaseOptions struct {
+	Program     string // its name, for the log
 	Prefix      string
 	Prereleases bool     // follow pre-releases
 	Skipped     []string // versions never offered

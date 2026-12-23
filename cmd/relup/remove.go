@@ -32,7 +32,7 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 	}
 	p := cfg.Programs[i]
 	if !a.person && !a.flags.yes {
-		message(a.stderr, name+": removing needs a person to confirm it, or --yes\n")
+		a.tell("removing needs a person to confirm it, or --yes")
 		return exitSkipped
 	}
 	_, sys, err := a.target()
@@ -41,7 +41,7 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 	}
 	have, _ := st.Program(p.Name)
 	if have.Package != "" {
-		if have, err = core.InstalledNow(ctx, sys, st, p.Name); err != nil {
+		if have, err = core.InstalledNow(ctx, a.log, sys, st, p.Name); err != nil {
 			return a.fail("%v", err)
 		}
 	}
@@ -67,7 +67,7 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 		}
 	}
 	if have.Package != "" && !a.person {
-		message(a.stderr, name+": removing the package of "+p.Name+" needs a person; run it in a terminal\n")
+		a.tell("removing the package of %s needs a person; run it in a terminal", p.Name)
 		return exitSkipped
 	}
 	in, err := a.installer(l, sys)
@@ -81,6 +81,9 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 	if err != nil {
 		if ctx.Err() != nil && errors.Is(err, context.Cause(ctx)) {
 			return exitFailure // stopped: main's exit code says how
+		}
+		if have.Package != "" {
+			a.packageLog = sys.PackageLog()
 		}
 		return a.fail("%s: %v", p.Name, err)
 	}

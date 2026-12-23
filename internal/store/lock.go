@@ -16,7 +16,9 @@ import (
 // anything. It is an flock(2) on the lock file, so the kernel releases it
 // when relup exits for any reason: a crash or kill -9 never leaves it held.
 type Lock struct {
-	f *os.File
+	// Log is where what the run changes is logged; nil for nowhere.
+	Log *Log
+	f   *os.File
 }
 
 // A BusyError reports that another run held the lock until the wait ended.

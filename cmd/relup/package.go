@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/atom1cpunk/relup/internal/core"
 	"github.com/atom1cpunk/relup/internal/github"
@@ -57,21 +56,22 @@ func (a *app) placePackage(ctx context.Context, in *core.Installer, p store.Prog
 		return a.packageNeedsPerson(p)
 	}
 	placed := in.PlacePackages(ctx, []core.PackageToPlace{{Program: p, Ready: ready}})[0]
-	return a.sayPlaced(ctx, p, n, ready, placed)
+	return a.sayPlaced(ctx, in, p, n, ready, placed)
 }
 
 // packageNeedsPerson says that a package isn't installed with nobody there.
 func (a *app) packageNeedsPerson(p store.Program) int {
-	message(a.stderr, fmt.Sprintf("%s: installing the package of %s needs a person; run it in a terminal\n", name, p.Name))
+	a.tell("installing the package of %s needs a person; run it in a terminal", p.Name)
 	return exitSkipped
 }
 
 // sayPlaced says what came of giving a package to the package tool.
-func (a *app) sayPlaced(ctx context.Context, p store.Program, n newProgram, ready core.Ready, placed core.PlacedPackage) int {
+func (a *app) sayPlaced(ctx context.Context, in *core.Installer, p store.Program, n newProgram, ready core.Ready, placed core.PlacedPackage) int {
 	if placed.Err != nil {
 		if ctx.Err() != nil && !placed.Installed {
 			return exitFailure // stopped: main's exit code says how
 		}
+		a.packageLog = in.PackageLog()
 		return a.fail("%v", placed.Err)
 	}
 	a.sayInstalled(p, n, "as the package "+ready.Package.Name)

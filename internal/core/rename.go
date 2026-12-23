@@ -14,6 +14,7 @@ import (
 // menu entry. The caller has checked the name (CheckName).
 func (in *Installer) Rename(ctx context.Context, was, name string) error {
 	return ChangeStep(ctx, nil, func(ctx context.Context) error {
+		p := store.Program{Name: was}
 		s, _, err := store.LoadState(in.dirs)
 		if err != nil {
 			return err
@@ -26,13 +27,13 @@ func (in *Installer) Rename(ctx context.Context, was, name string) error {
 					return err
 				}
 			}
-			if st.Command, err = in.places.RenameCommand(before, st.Folder.Path, name); err != nil {
+			if st.Command, err = in.placesFor(p).RenameCommand(before, st.Folder.Path, name); err != nil {
 				return err
 			}
 			if st.Menu.Path != "" {
-				st.Menu, err = install.RenameMenu(in.dirs, filepath.Base(in.dirs.Data), name, before, st.Command, st.Menu)
+				st.Menu, err = install.RenameMenu(in.dirs, in.log(p), filepath.Base(in.dirs.Data), name, before, st.Command, st.Menu)
 				if err != nil {
-					in.ui.Say(err.Error()) // the program works without it
+					in.say(p, err.Error()) // the program works without it
 				}
 				in.refreshMenu(ctx, st.Menu)
 			}

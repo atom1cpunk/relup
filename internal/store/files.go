@@ -201,13 +201,20 @@ func loadFile[T any](path string, known int) (T, Status, error) {
 // or a damaged one (*DamagedError) isn't changed; an older format is
 // upgraded. change returning an error saves nothing.
 func (l *Lock) UpdateConfig(d Dirs, change func(*Config) error) error {
-	return update(d.ConfigFile(), ConfigFormat, func(c *Config) error {
+	var before, after []followed
+	err := update(d.ConfigFile(), ConfigFormat, func(c *Config) error {
+		before = followedIn(*c)
 		if err := change(c); err != nil {
 			return err
 		}
+		after = followedIn(*c)
 		c.Format = ConfigFormat
 		return nil
 	})
+	if err == nil {
+		l.Log.logChoices(before, after)
+	}
+	return err
 }
 
 // UpdateState changes state.json under the lock, as UpdateConfig does.
@@ -238,22 +245,30 @@ func HasPreviousState(d Dirs) bool {
 // RestoreConfig replaces config.json with its previous good copy, keeping
 // the replaced file as config.json.damaged.
 func (l *Lock) RestoreConfig(d Dirs) error {
-	return restore[Config](d.ConfigFile(), ConfigFormat)
+	return l.Log.Change("replace", d.ConfigFile()+" with its previous copy", func() error {
+		return restore[Config](d.ConfigFile(), ConfigFormat)
+	})
 }
 
 // RestoreState replaces state.json with its previous good copy, keeping the
 // replaced file as state.json.damaged.
 func (l *Lock) RestoreState(d Dirs) error {
-	return restore[State](d.StateFile(), StateFormat)
+	return l.Log.Change("replace", d.StateFile()+" with its previous copy", func() error {
+		return restore[State](d.StateFile(), StateFormat)
+	})
 }
 
 // ResetConfig sets config.json aside as config.json.damaged, so relup starts
 // again with no choices.
-func (l *Lock) ResetConfig(d Dirs) error { return setAside(d.ConfigFile()) }
+func (l *Lock) ResetConfig(d Dirs) error {
+	return l.Log.Change("rename", damagedNote(d.ConfigFile()), func() error { return setAside(d.ConfigFile()) })
+}
 
 // ResetState sets state.json aside as state.json.damaged, so relup no
 // longer knows what it installed (the files stay).
-func (l *Lock) ResetState(d Dirs) error { return setAside(d.StateFile()) }
+func (l *Lock) ResetState(d Dirs) error {
+	return l.Log.Change("rename", damagedNote(d.StateFile()), func() error { return setAside(d.StateFile()) })
+}
 
 // previous returns the path of a file's previous good copy.
 func previous(path string) string { return path + ".bak" }

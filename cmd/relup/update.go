@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -140,7 +141,7 @@ func (a *app) withPrograms(ctx context.Context, args []string, work func(*update
 		u := &updating{p: p}
 		u.record, _ = st.Program(p.Name)
 		us = append(us, u)
-		if u.have, err = core.InstalledNow(ctx, sys, st, p.Name); err != nil {
+		if u.have, err = core.InstalledNow(ctx, a.log, sys, st, p.Name); err != nil {
 			r.failed(u, err)
 		}
 	}
@@ -180,6 +181,7 @@ func selectPrograms(cfg store.Config, args []string) ([]store.Program, error) {
 // end ends a program's update with an outcome and its exit code.
 func (r *updateRun) end(u *updating, out outcome, code int) {
 	u.out = out
+	r.log.For(u.p.Name).Printf("result: %s (before: %s, release chosen: %s)", out, cmp.Or(u.have.Version, "not installed"), cmp.Or(u.n.best.Version, "none"))
 	r.exit = combineExit(r.exit, code)
 }
 
@@ -194,7 +196,7 @@ func (r *updateRun) asked(u *updating, err error) (ended bool) {
 	case err == nil:
 		return false
 	case errors.Is(err, errNoPerson):
-		message(r.stderr, fmt.Sprintf("%s: %s needs a person to answer; run it in a terminal\n", name, u.p.Name))
+		r.tell("%s needs a person to answer; run it in a terminal", u.p.Name)
 		r.end(u, outSkipped, exitSkipped)
 	case errors.Is(err, errCancelled):
 		r.end(u, outSkipped, exitOK)
@@ -397,8 +399,9 @@ func (r *updateRun) comparePackage(ctx context.Context, u *updating) {
 		return
 	}
 	if err == nil && (check == core.PackageSame || check == core.PackageNewer && !r.exact) {
-		err = r.in.RecordPackage(u.p, u.ready, have)
-		r.end(u, outCurrent, exitOK)
+		if err = r.in.RecordPackage(u.p, u.ready, have); err == nil {
+			r.end(u, outCurrent, exitOK)
+		}
 	}
 	if err != nil {
 		r.failed(u, err)
@@ -539,7 +542,7 @@ func (r *updateRun) placePackages(ctx context.Context, us []*updating) {
 		}
 	}
 	for i, u := range waiting {
-		out, code := u.done(), r.sayPlaced(ctx, u.p, u.n, u.ready, placed[i])
+		out, code := u.done(), r.sayPlaced(ctx, r.in, u.p, u.n, u.ready, placed[i])
 		if code != exitOK {
 			out = outFailed
 		}

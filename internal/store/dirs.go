@@ -11,7 +11,7 @@ import (
 // Directory specification.
 type Dirs struct {
 	Config string // $XDG_CONFIG_HOME/<name>: config.json
-	State  string // $XDG_STATE_HOME/<name>: state.json, the lock
+	State  string // $XDG_STATE_HOME/<name>: state.json, the lock, the log
 	Cache  string // $XDG_CACHE_HOME/<name>: GitHub answers, the runs' temp folders
 	Data   string // $XDG_DATA_HOME/<name>: programs that need their folder
 	Bin    string // ~/.local/bin, which has no variable: the commands
@@ -55,6 +55,9 @@ func (d Dirs) TokenFile() string { return filepath.Join(d.Config, "token") }
 
 // GitHubCache returns the folder of saved GitHub answers.
 func (d Dirs) GitHubCache() string { return filepath.Join(d.Cache, "github") }
+
+// LogFile returns the log's path.
+func (d Dirs) LogFile() string { return filepath.Join(d.State, filepath.Base(d.State)+".log") }
 
 // LockFile returns the lock's path.
 func (d Dirs) LockFile() string { return filepath.Join(d.State, "lock") }

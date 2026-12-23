@@ -9,6 +9,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/atom1cpunk/relup/internal/fetch"
@@ -112,6 +114,9 @@ func (e *UnavailableError) Unwrap() error { return e.Err }
 // request is made once in it, and once GitHub's rate limit is
 // reached, no new request starts.
 type Session struct {
+	// Log is where requests and what goes wrong with them are logged; nil for
+	// nowhere.
+	Log   *store.Log
 	fetch *fetch.Client
 	cache *store.Cache
 	now   time.Time
@@ -162,16 +167,16 @@ func (s *Session) get(ctx context.Context, path string) ([]byte, From, error) {
 		if !have {
 			return nil, From{}, ErrNotChecked
 		}
-		return s.keep(path, saved.Body, From{Saved: saved.Saved})
+		return s.reuse(path, saved, nil)
 	}
 	if have && s.maxAge > 0 && s.now.Sub(saved.Saved) < s.maxAge {
-		return s.keep(path, saved.Body, From{Saved: saved.Saved})
+		return s.reuse(path, saved, nil)
 	}
 	fallback := func(problem error) ([]byte, From, error) {
 		if !have {
 			return nil, From{}, problem
 		}
-		return s.keep(path, saved.Body, From{Saved: saved.Saved, Problem: problem})
+		return s.reuse(path, saved, problem)
 	}
 	if s.limited != nil {
 		return fallback(s.limited)
@@ -182,6 +187,7 @@ func (s *Session) get(ctx context.Context, path string) ([]byte, From, error) {
 		if ctx.Err() != nil {
 			return nil, From{}, err
 		}
+		s.Log.Printf("GitHub: %s: %v", shown(path), err)
 		var rl *RateLimitError
 		var un *UnavailableError
 		if errors.As(err, &rl) || errors.As(err, &un) {
@@ -205,10 +211,25 @@ func (s *Session) get(ctx context.Context, path string) ([]byte, From, error) {
 		}
 		return s.keep(path, saved.Body, From{Saved: s.now})
 	case http.StatusNotFound:
+		s.Log.Printf("GitHub: %s doesn't exist", shown(path))
 		return nil, From{}, &NotFoundError{What: path}
 	default:
+		s.Log.Printf("GitHub: %s: answer %d", shown(path), resp.Status)
 		return fallback(&UnavailableError{Err: fmt.Errorf("answer %d", resp.Status)})
 	}
+}
+
+// shown returns an API path without its query, for the log.
+func shown(path string) string {
+	path, _, _ = strings.Cut(path, "?")
+	return path
+}
+
+// reuse answers with a saved answer; problem is why GitHub's own isn't used,
+// if that wasn't by choice.
+func (s *Session) reuse(path string, saved store.Answer, problem error) ([]byte, From, error) {
+	s.Log.Debugf("GitHub: %s: using the answer saved %s", shown(path), saved.Saved.Local().Format(time.DateTime))
+	return s.keep(path, saved.Body, From{Saved: saved.Saved, Problem: problem})
 }
 
 func (s *Session) keep(path string, body []byte, from From) ([]byte, From, error) {
@@ -230,6 +251,7 @@ func (s *Session) ask(ctx context.Context, path, etag string) (*fetch.APIRespons
 		if err != nil {
 			return 0, nil, s.unavailable(ctx, err)
 		}
+		s.Log.Debugf("GitHub: asked for %s: answer %d (requests left: %s)", shown(path), resp.Status, cmp.Or(resp.Header.Get("X-RateLimit-Remaining"), "not said"))
 		return resp.Status, resp.Header, nil
 	})
 	if err != nil {
@@ -251,6 +273,7 @@ func (s *Session) send(ctx context.Context, do func(*fetch.Client) (int, http.He
 	if status == http.StatusUnauthorized && !s.tokenRejected {
 		// The token was rejected: on without it for the rest of the run.
 		s.tokenRejected = true
+		s.Log.Printf("GitHub: rejected the token; going on without it")
 		s.fetch = s.fetch.WithoutToken()
 		return s.send(ctx, do)
 	}
@@ -267,6 +290,7 @@ func (s *Session) send(ctx context.Context, do func(*fetch.Client) (int, http.He
 	if secs, err := strconv.Atoi(header.Get("Retry-After")); err == nil && secs >= 0 {
 		wait = time.Duration(secs) * time.Second
 	}
+	s.Log.Printf("GitHub: too many requests too fast; waiting %v", wait)
 	select {
 	case <-ctx.Done():
 		return context.Cause(ctx)
@@ -323,6 +347,11 @@ func (s *Session) download(ctx context.Context, repoID int64, a Asset, get func(
 	var failed error // the last answer that wasn't a success
 	err := s.send(ctx, func(f *fetch.Client) (int, http.Header, error) {
 		failed = get(f, path)
+		if failed == nil {
+			s.Log.Debugf("GitHub: asked for %s: got the file", path)
+		} else {
+			s.Log.Debugf("GitHub: asked for %s: %v", path, failed)
+		}
 		// Only the API's answers are about its limits or the token; an
 		// asset host's refusal is the download's own failure.
 		var se *fetch.StatusError

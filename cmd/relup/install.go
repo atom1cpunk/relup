@@ -49,9 +49,11 @@ func (a *app) commandName(ctx context.Context, cfg store.Config, programName str
 	if hidden == "" {
 		return programName, false, nil
 	}
+	a.log.For(programName).Printf("would hide %s", hidden)
 	const report = "Only report new versions"
 	question := fmt.Sprintf("%s is already installed as %s, which relup can't update.", programName, hidden)
 	if !a.person || a.flags.yes {
+		a.log.For(programName).Printf("new versions will only be reported")
 		a.say("%s %s.\n", question, report)
 		return programName, true, nil
 	}
@@ -109,9 +111,10 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	}()
 	var ready core.Ready
 	own := core.NameInFile(n.asset.Name, n.repo.Name)
-	archive := core.KindOfFile(n.asset.Name) == core.Archive
+	archive, provisional := core.KindOfFile(n.asset.Name) == core.Archive, ""
 	if archive {
 		p.Name, _ = core.ProgramName(cfg, own, n.repo, p.Product, n.several, name)
+		provisional = p.Name
 		if ready, code = a.prepare(ctx, in, s, p, n.best, n.asset); code != exitOK || ready.Program == "" {
 			return code
 		}
@@ -125,6 +128,9 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	p.Name, p.ReportOnly, err = a.commandName(ctx, cfg, p.Name)
 	if code, done := a.answered(err); done {
 		return code
+	}
+	if archive && p.Name != provisional {
+		a.log.For(provisional).Called(p.Name)
 	}
 	if inside := core.NameInArchive(ready.Program); archive && p.Inside == "" && p.Name != inside {
 		p.Inside = inside // so updates find it in its archive
@@ -173,7 +179,7 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 // replaced; code is the exit code when it may not.
 func (a *app) mayReplace(ctx context.Context, path string) (replace bool, code int) {
 	if !a.person {
-		message(a.stderr, fmt.Sprintf("%s: %s is there already, and replacing it needs a person to confirm it\n", name, path))
+		a.tell("%s is there already, and replacing it needs a person to confirm it", path)
 		return false, exitSkipped
 	}
 	yes, err := a.confirmAlways(ctx, path+" is there already, and isn't from a recent release. Replace it?")

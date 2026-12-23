@@ -41,6 +41,12 @@ These rules prevent accidents. They aren't more security layers.
 - `~/.local/state/relup/state.json`: what relup installed: version, kind, every path, the file's SHA-256, whether GitHub had a digest, and when.
 - `~/.cache/relup/`: saved GitHub answers and the temporary folder. It can be deleted at any time.
 - `~/.config/relup/token`: the optional GitHub token, readable by the user only. `GITHUB_TOKEN` wins when it's set.
+- `~/.local/state/relup/relup.log`: the log. What the user asked and answered; each change to packages and to relup's files, a line before it and one after; relup's own work (downloads, digest checks, GitHub errors, choices changed); package versions changed outside relup; how it ended.
+  - Each action has its own number. The core logs, not the front ends, so the TUI gets the same log.
+  - `--debug` adds why a release and file were chosen, each GitHub request, and the saved answers used. There are no settings and no other levels.
+  - relup never decides anything by the log, and never reads a package manager's.
+  - Never logged: the token, hidden input, request headers, anything after `?` in a link, the arguments of a mistyped command.
+  - Readable by the user only. At 1 MB it becomes `relup.log.1`, replacing the one before. If it can't be written, relup warns once and goes on.
 - Each JSON file has a format number and one previous good copy. A file from a newer relup is never overwritten; for a damaged one, relup offers the previous copy or a fresh start.
 - Nothing is read or imported from 0.4.x.
 
@@ -105,11 +111,14 @@ When an old program folder is removed, only the files relup put there are delete
 | `remove <program>` | removes or stops tracking |
 | `pin <program> [version]`, `unpin <program>`, `skip <program> <version>` | version control |
 | `change <program>` | changes the choices: file, product, pre-releases, name, whether new versions are only reported |
-| `info [program]` | everything about one program; without one, a check of this system |
+| `info [program]` | everything about one program, with every file relup manages for it; without one, a check of this system |
+| `log [program]` | the last actions; or all about one program, even one that was removed |
 | `token set`, `token remove` | the GitHub token |
 | `self-update` | updates relup |
 
-Flags: `--yes`, `--quiet`, `--no-color`, `--help`, `--version`.
+Flags: `--yes`, `--quiet`, `--no-color`, `--debug`, `--help`, `--version`.
+
+After a failure relup names its log, and for a package the package tool's log too.
 
 **Scripts:** with no person present, relup asks nothing. An ordinary question takes its default; anything else is skipped and reported. Packages are never installed without a person, since they need root. Piped output is one tab-separated line per program.
 
@@ -121,9 +130,9 @@ Current releases only: Fedora, Debian stable, Ubuntu (LTS and newest), Linux Min
 
 ## 4. Later, not in 0.5.0
 
-Crash recovery records; a history and debug logs; checks for missing libraries, FUSE and the Ubuntu sandbox; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures. A second source besides GitHub: not planned.
+Crash recovery records; checks for missing libraries, FUSE and the Ubuntu sandbox; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures. A second source besides GitHub: not planned.
 
-What leaving them out costs: after a crash or power cut in the middle of an install, relup may not have recorded a file it had just put in place; it then treats it as already installed (§3.3). An AppImage that needs a missing library installs but doesn't start.
+What leaving them out costs: after a crash or power cut in the middle of an install, relup may not have recorded a file it had just put in place; it then treats it as already installed (§3.3). An AppImage that needs a missing library installs but doesn't start. The log doesn't have the package tool's reason for a failure, can't tell the user's "no" to it from an error, and doesn't list other packages it added or removed.
 
 ## 5. How it's built
 
@@ -137,7 +146,7 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 | `internal/core` | the operations, choosing products, files and releases, the digest check, self-update |
 | `internal/github` | GitHub's API: releases, search, limits, saved answers |
 | `internal/fetch` | the HTTP client: allowed hosts, redirects, size limits |
-| `internal/store` | relup's own files, the lock, the temporary folder |
+| `internal/store` | relup's own files, the log, the lock, the temporary folder |
 | `internal/system` | which system this is; the package tools; getting root |
 | `internal/install` | single files, archives, menu entries (phase 4) |
 | `internal/version`, `internal/safetext` | comparing versions; cleaning text |
@@ -152,13 +161,13 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 | 1. Foundation | done 2026-12-15 |
 | 2. Reading: `add`, `list`, `check`, `info`, `token` | done 2026-12-15 |
 | 3. Simplify (built 2026-12-22) | the signature and key code deleted, `--debug` and `log` dropped, code comments pointing at this plan; the digest check in place, with tests |
-| 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update, remove, pin, skip and change (built 2026-12-22); 4d self-update (built 2026-12-22) | **`v0.5.0-alpha.1`**, used daily |
+| 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update, remove, pin, skip and change (built 2026-12-22); 4d self-update (built 2026-12-22); 4e the log and `--debug` (built 2026-12-22) | **`v0.5.0-alpha.1`**, used daily |
 | 5. Search by name | the next alpha |
 | 6. Debian, Ubuntu, Mint, Arch | the next alpha, checked on each |
-| 7. TUI: design agreed with the user first | **`v0.5.0-beta.1`** |
+| 7. TUI: design agreed with the user first; its own lines in the log (opened, closed, choices, crashes), never raw keystrokes | **`v0.5.0-beta.1`** |
 | 8. Fixes from daily use, then docs | **`v0.5.0`**; `go` takes over `main` and the Bash version is retired |
 
-**Each phase gets one review** (phase 4 gets two: after 4b, and after 4d), before it's merged into `go`, by a fresh helper. Its question: does this break the rule in §1, a rule in §2, or normal use? A bug that does is fixed before merging. Anything else is written down, and fixed only if it's simple. The fixes get the usual tests, not another review.
+**Each phase gets one review** (phase 4 gets three: after 4b, 4d and 4e), before it's merged into `go`, by a fresh helper. Its question: does this break the rule in §1, a rule in §2, or normal use? A bug that does is fixed before merging. Anything else is written down, and fixed only if it's simple. The fixes get the usual tests, not another review.
 
 ## 7. Lessons from the first attempt
 

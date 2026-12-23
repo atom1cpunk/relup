@@ -56,6 +56,25 @@ func NewInstaller(l *store.Lock, d store.Dirs, sys *system.System, ui UI, goarch
 	}, nil
 }
 
+// log returns the log for lines about the program p.
+func (in *Installer) log(p store.Program) *store.Log { return in.lock.Log.For(p.Name) }
+
+// placesFor returns where programs go, with the changes logged as p's.
+func (in *Installer) placesFor(p store.Program) install.Places {
+	places := in.places
+	places.Log = in.log(p)
+	return places
+}
+
+// PackageLog returns the package tool's own log (system.PackageLog).
+func (in *Installer) PackageLog() string { return in.sys.PackageLog() }
+
+// say reports a line about the program p to the user and the log.
+func (in *Installer) say(p store.Program, line string) {
+	in.ui.Say(line)
+	in.log(p).Printf("%s", strings.TrimPrefix(line, p.Name+": "))
+}
+
 // Close removes the run's temporary folders.
 func (in *Installer) Close() error {
 	var errs []error
@@ -90,10 +109,22 @@ type Ready struct {
 // Prepare downloads the file a of the release c for the program p, checks
 // it, and finds the program in it. Nothing outside the run's temporary
 // folders changes.
-func (in *Installer) Prepare(ctx context.Context, s *github.Session, p store.Program, c Candidate, a github.Asset) (Ready, error) {
+func (in *Installer) Prepare(ctx context.Context, s *github.Session, p store.Program, c Candidate, a github.Asset) (_ Ready, err error) {
+	log := in.log(p)
+	defer func() {
+		if err != nil {
+			log.Failed("getting "+a.Name, err)
+		}
+	}()
+	log.Printf("downloading %s of release %s, %d bytes", a.Name, c.Release.Tag, a.Size)
 	file, err := Download(ctx, s, in.tmp, p.RepoID, a)
 	if err != nil {
 		return Ready{}, err
+	}
+	if a.Digest == "" {
+		log.Printf("downloaded %s; GitHub has no digest, its size matches", a.Name)
+	} else {
+		log.Printf("downloaded %s, SHA-256 matches GitHub", a.Name)
 	}
 	sum, err := sha256File(ctx, file)
 	if err != nil {
@@ -164,7 +195,7 @@ func (in *Installer) unpack(ctx context.Context, p store.Program, r *Ready) erro
 	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // G302: it becomes the program's folder, like any other's
 		return err
 	}
-	in.ui.Say(fmt.Sprintf("Unpacking %s…", p.Name)) // a large .tar.xz takes many seconds
+	in.say(p, fmt.Sprintf("Unpacking %s…", p.Name)) // a large .tar.xz takes many seconds
 	if err := install.Unpack(ctx, in.sys.Tools, r.file, dir); err != nil {
 		return err
 	}
@@ -207,27 +238,33 @@ func (in *Installer) unpack(ctx context.Context, p store.Program, r *Ready) erro
 // and records it. It writes the menu entry, if p.Menu says so. A stop is put
 // off until that's done. It returns the command's path.
 func (in *Installer) Place(ctx context.Context, p store.Program, r Ready) (command string, err error) {
-	finishing := func() { in.ui.Say(fmt.Sprintf("Finishing installing %s, then stopping…", p.Name)) }
+	finishing := func() { in.say(p, fmt.Sprintf("Finishing installing %s, then stopping…", p.Name)) }
+	log, places := in.log(p), in.placesFor(p)
+	defer func() {
+		if err != nil {
+			log.Failed("installing "+r.state.Version, err)
+		}
+	}()
 	err = ChangeStep(ctx, finishing, func(ctx context.Context) error {
 		st := r.state
 		st.Name = p.Name
 		if r.folder == "" {
-			st.Command, err = in.places.PlaceFile(r.file, p.Name)
+			st.Command, err = places.PlaceFile(r.file, p.Name)
 			if err != nil {
 				return err
 			}
 		} else {
-			st.Folder, err = in.places.PlaceFolder(r.folder, r.inside, p.Name, st.Version)
+			st.Folder, err = places.PlaceFolder(r.folder, r.inside, p.Name, st.Version)
 			if err != nil {
 				return err
 			}
-			start := in.places.LinkCommand
+			start := places.LinkCommand
 			if r.script {
-				start = in.places.PlaceStarter
+				start = places.PlaceStarter
 			}
 			st.Command, err = start(filepath.Join(st.Folder.Path, filepath.FromSlash(r.inside)), p.Name)
 			if err != nil {
-				_, rmErr := in.places.RemoveFolder(st.Folder)
+				_, rmErr := places.RemoveFolder(st.Folder)
 				return errors.Join(err, rmErr)
 			}
 		}
@@ -245,10 +282,13 @@ func (in *Installer) Place(ctx context.Context, p store.Program, r Ready) (comma
 			s.SetProgram(st)
 			return nil
 		})
-		if err != nil || len(st.Old) == 0 {
+		if err != nil {
 			return err
 		}
-		in.removeOld(st)
+		log.Printf("installed %s", st.Version)
+		if len(st.Old) > 0 {
+			in.removeOld(st)
+		}
 		return nil
 	})
 	return command, err
@@ -268,9 +308,9 @@ func (in *Installer) placeMenu(ctx context.Context, p store.Program, r Ready, st
 	if p.Menu != MenuYes || !r.Graphical {
 		return nil
 	}
-	st.Menu, err = install.PlaceMenu(in.dirs, filepath.Base(in.dirs.Data), p.Name, st.Command, r.menu, st.Menu)
+	st.Menu, err = install.PlaceMenu(in.dirs, in.log(p), filepath.Base(in.dirs.Data), p.Name, st.Command, r.menu, st.Menu)
 	if err != nil {
-		in.ui.Say(err.Error())
+		in.say(p, err.Error())
 		return nil
 	}
 	in.refreshMenu(ctx, st.Menu)
@@ -313,18 +353,20 @@ func (in *Installer) RemoveOld(ctx context.Context) error {
 // place: what goes wrong here is said, and tried again by a later run.
 func (in *Installer) removeOld(st store.ProgramState) {
 	var keep []store.Folder
+	p := store.Program{Name: st.Name}
 	for _, f := range st.Old {
 		if install.Running(in.proc, f.Path) {
+			in.log(p).Printf("left folder %s: it's still running from there", f.Path)
 			keep = append(keep, f)
 			continue
 		}
-		left, err := in.places.RemoveFolder(f)
+		left, err := in.placesFor(p).RemoveFolder(f)
 		switch {
 		case err != nil:
-			in.ui.Say(fmt.Sprintf("%s: %v", st.Name, err))
+			in.say(p, fmt.Sprintf("%s: %v", st.Name, err))
 			keep = append(keep, f)
 		case left:
-			in.ui.Say(fmt.Sprintf("%s: files that were added or changed since are still in %s", st.Name, f.Path))
+			in.say(p, fmt.Sprintf("%s: files that were added or changed since are still in %s", st.Name, f.Path))
 		}
 	}
 	st.Old = keep
@@ -333,7 +375,7 @@ func (in *Installer) removeOld(st store.ProgramState) {
 		return nil
 	})
 	if err != nil {
-		in.ui.Say(fmt.Sprintf("%s: %v", st.Name, err))
+		in.say(p, fmt.Sprintf("%s: %v", st.Name, err))
 	}
 }
 
@@ -385,8 +427,12 @@ func (in *Installer) Adopt(p store.Program, c Candidate) error {
 			st.SHA256 = strings.ToLower(strings.TrimPrefix(a.Digest, "sha256:"))
 		}
 	}
-	return in.lock.UpdateState(in.dirs, func(s *store.State) error {
+	err := in.lock.UpdateState(in.dirs, func(s *store.State) error {
 		s.SetProgram(st)
 		return nil
 	})
+	if err == nil {
+		in.log(p).Printf("%s was there already, and is %s: recorded", st.Command, st.Version)
+	}
+	return err
 }

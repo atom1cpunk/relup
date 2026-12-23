@@ -90,6 +90,15 @@ func (s *System) InstallPackages(t Terminal, files ...string) error {
 	return s.asRoot(t, "dnf5", append([]string{"install"}, files...))
 }
 
+// PackageLog returns the package tool's own log, "" when there's none relup
+// knows.
+func (s *System) PackageLog() string {
+	if s.Format == RPM {
+		return "/var/log/dnf5.log"
+	}
+	return ""
+}
+
 // RemovePackage runs the package tool as root to remove an installed
 // package, with the terminal, as InstallPackages does.
 func (s *System) RemovePackage(t Terminal, p Package) error {

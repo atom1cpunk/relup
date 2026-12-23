@@ -16,23 +16,29 @@ import (
 // with a package's version as the package database has it now: the system's
 // own updates, or the user, may have changed it. A package that is gone is
 // the empty ProgramState, as for a program relup never installed; so is a
-// program whose command is gone from ~/.local/bin.
-func InstalledNow(ctx context.Context, sys *system.System, s store.State, name string) (store.ProgramState, error) {
+// program whose command is gone from ~/.local/bin. log gets what was changed
+// outside relup.
+func InstalledNow(ctx context.Context, log *store.Log, sys *system.System, s store.State, name string) (store.ProgramState, error) {
 	st, ok := s.Program(name)
 	if !ok {
 		return st, nil
 	}
 	if st.Package == "" {
 		if _, err := os.Stat(st.Command); errors.Is(err, fs.ErrNotExist) {
+			log.For(name).Printf("changed outside relup: %s is gone", st.Command)
 			return store.ProgramState{}, nil
 		}
 		return st, nil
 	}
 	p, err := installedPackage(ctx, sys, st.Package)
+	if err == nil && p.State != system.Installed {
+		log.For(name).Printf("changed outside relup: package %s is %s now, it was %s", st.Package, p.State, st.PackageVersion)
+	}
 	if err != nil || p.State != system.Installed {
 		return store.ProgramState{}, err
 	}
 	if p.Version != st.PackageVersion {
+		log.For(name).Printf("changed outside relup: %s → %s", st.PackageVersion, p.Version)
 		return otherPackage(st, p), nil // of a release relup doesn't know
 	}
 	return st, nil
@@ -91,9 +97,17 @@ func (in *Installer) CheckPackage(ctx context.Context, r Ready) (PackageCheck, s
 	return PackageSame, have, nil
 }
 
-// RecordPackage records the installed package have as the program p. It's
-// the release r is from when it has that package's version.
+// RecordPackage records the package have, installed already, as the program p.
+// It's the release r is from when it has that package's version.
 func (in *Installer) RecordPackage(p store.Program, r Ready, have system.Package) error {
+	err := in.recordPackage(p, r, have)
+	if err == nil {
+		in.log(p).Printf("package %s %s is installed: recorded", have.Name, have.Version)
+	}
+	return err
+}
+
+func (in *Installer) recordPackage(p store.Program, r Ready, have system.Package) error {
 	st := r.state
 	st.Name, st.Package, st.PackageVersion = p.Name, have.Name, have.Version
 	if have.Version != r.Package.Version {
@@ -131,6 +145,15 @@ func (in *Installer) PlacePackages(ctx context.Context, items []PackageToPlace) 
 	// No notice after a stop: the package tool has the terminal, and stops
 	// in its own way.
 	err := ChangeStep(ctx, nil, func(ctx context.Context) error {
+		for _, it := range items {
+			before := "not installed now"
+			if have, err := installedPackage(ctx, in.sys, it.Ready.Package.Name); err != nil {
+				before = "not known"
+			} else if have.State != system.NotInstalled {
+				before = have.Version
+			}
+			in.log(it.Program).Printf("giving package %s to dnf, %s → %s", it.Ready.Package.Name, before, it.Ready.Package.Version)
+		}
 		toolErr := in.sys.InstallPackages(in.Terminal, files...)
 		for i, it := range items {
 			placed[i] = in.recordPlaced(ctx, it, toolErr)
@@ -148,7 +171,18 @@ func (in *Installer) PlacePackages(ctx context.Context, items []PackageToPlace) 
 // recordPlaced records it, if the package database has it. toolErr is the
 // package tool's error.
 func (in *Installer) recordPlaced(ctx context.Context, it PackageToPlace, toolErr error) PlacedPackage {
+	log, result := in.log(it.Program), toolResult(toolErr)
 	have, err := installedPackage(ctx, in.sys, it.Ready.Package.Name)
+	switch {
+	case err != nil:
+		log.Printf("what's installed isn't known: %v (%s)", err, result)
+	case have.State == system.NotInstalled:
+		log.Printf("not installed (%s)", result)
+	case have.State != system.Installed || have.Version != it.Ready.Package.Version:
+		log.Printf("not updated: %s is %s (%s)", have.Version, have.State, result)
+	default:
+		log.Printf("installed %s (%s)", have.Version, result)
+	}
 	if err != nil {
 		return PlacedPackage{Err: err}
 	}
@@ -161,7 +195,19 @@ func (in *Installer) recordPlaced(ctx context.Context, it PackageToPlace, toolEr
 		}
 		return PlacedPackage{Err: fmt.Errorf("%s wasn't installed: %w", it.Program.Name, toolErr)}
 	}
-	return PlacedPackage{Installed: true, Err: in.RecordPackage(it.Program, it.Ready, have)}
+	return PlacedPackage{Installed: true, Err: in.recordPackage(it.Program, it.Ready, have)}
+}
+
+// toolResult says how the package tool ended, for the log.
+func toolResult(err error) string {
+	var run *system.RunError
+	switch {
+	case err == nil:
+		return "dnf exit 0"
+	case errors.As(err, &run) && run.Code >= 0:
+		return fmt.Sprintf("dnf exit %d", run.Code)
+	}
+	return fmt.Sprintf("dnf: %v", err)
 }
 
 // versionOf returns the version of the installed package have, of the program

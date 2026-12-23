@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -120,6 +121,7 @@ type env struct {
 func run(ctx context.Context, args []string, e env) int {
 	operands, flags, err := parseArgs(args)
 	if err != nil {
+		mistyped(e, "")
 		return usageError(e.stderr, err.Error(), name)
 	}
 	if flags.version {
@@ -138,12 +140,14 @@ func run(ctx context.Context, args []string, e env) int {
 	}
 	cmd, ok := findCommand(operands[0])
 	if !ok {
+		mistyped(e, "")
 		return usageError(e.stderr, fmt.Sprintf("unknown command %q", operands[0]), name)
 	}
 	if flags.help {
 		return output(e.stdout, e.stderr, cmd.help())
 	}
 	if err := cmd.checkArgs(operands[1:]); err != nil {
+		mistyped(e, " "+cmd.name)
 		return usageError(e.stderr, err.Error()+"\nUsage: "+cmd.usageLine(), name+" "+cmd.name)
 	}
 	if e.root {
@@ -157,7 +161,17 @@ func run(ctx context.Context, args []string, e env) int {
 		message(e.stderr, fmt.Sprintf("%s: %v\n", name, err))
 		return exitFailure
 	}
-	return handlers()[cmd.name](ctx, a, operands[1:])
+	handler := handlers()[cmd.name]
+	if cmd.name == "log" { // it only shows what others did
+		return handler(ctx, a, operands[1:])
+	}
+	a.startLog(strings.Join(append([]string{name}, args...), " "), args)
+	code := handler(ctx, a, operands[1:])
+	if code == exitFailure && ctx.Err() == nil {
+		a.logNote()
+	}
+	a.finishLog(ctx, code)
+	return code
 }
 
 // handlers returns what runs each of allCommands, by name.
@@ -166,6 +180,7 @@ func handlers() map[string]func(context.Context, *app, []string) int {
 		"list":   cmdList,
 		"check":  cmdCheck,
 		"info":   cmdInfo,
+		"log":    cmdLog,
 		"add":    cmdAdd,
 		"remove": cmdRemove,
 		"update": cmdUpdate,

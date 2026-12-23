@@ -83,7 +83,7 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 	var rows [][]string
 	var problems []string
 	for _, p := range cfg.Programs {
-		installed, err := core.InstalledNow(ctx, sys, st, p.Name)
+		installed, err := core.InstalledNow(ctx, a.log, sys, st, p.Name)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
 		}
@@ -110,7 +110,7 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 // any (the summary says what failed).
 func (a *app) problems(problems []string) int {
 	for _, p := range problems {
-		message(a.stderr, name+": "+safetext.Line(p)+"\n")
+		a.tell("%s", p)
 	}
 	if len(problems) > 0 {
 		return exitFailure
@@ -154,7 +154,7 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 	var notes, problems []string
 	exit := exitOK
 	for _, p := range cfg.Programs {
-		installed, err := core.InstalledNow(ctx, sys, st, p.Name)
+		installed, err := core.InstalledNow(ctx, a.log, sys, st, p.Name)
 		if err != nil {
 			exit = combineExit(exit, exitFailure)
 			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
@@ -302,12 +302,13 @@ func cmdInfo(ctx context.Context, a *app, args []string) int {
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	in, err := core.InstalledNow(ctx, sys, st, p.Name)
+	in, err := core.InstalledNow(ctx, a.log, sys, st, p.Name)
 	if err != nil {
 		return a.fail("%v", err)
 	}
+	rec, _ := st.Program(p.Name) // its files, those of a program that is gone too
 	if in.Version == "" {
-		return a.pairs(append(rows, []string{"Installed", "unknown"}))
+		return a.pairs(append(append(rows, []string{"Installed", "unknown"}), fileRows(rec)...))
 	}
 	digest := "matches GitHub's digest"
 	if in.NoDigest {
@@ -321,16 +322,31 @@ func cmdInfo(ctx context.Context, a *app, args []string) int {
 	}
 	if in.Package != "" {
 		rows = append(rows, []string{"Package", in.Package + " " + in.PackageVersion})
-	} else {
-		rows = append(rows, []string{"Command", in.Command})
 	}
-	if in.Folder.Path != "" {
-		rows = append(rows, []string{"Folder", in.Folder.Path})
+	return a.pairs(append(rows, fileRows(rec)...))
+}
+
+// fileRows names every file and folder relup manages for a program.
+func fileRows(st store.ProgramState) [][]string {
+	var rows [][]string
+	add := func(what, path string) {
+		if path != "" {
+			rows = append(rows, []string{what, path})
+		}
 	}
-	if in.Menu.Path != "" {
-		rows = append(rows, []string{"Menu entry", in.Menu.Path})
+	folder := func(what string, f store.Folder) {
+		if f.Path != "" {
+			add(what, fmt.Sprintf("%s (%d files)", f.Path, len(f.Files)))
+		}
 	}
-	return a.pairs(rows)
+	add("Command", st.Command)
+	folder("Folder", st.Folder)
+	for _, f := range st.Old {
+		folder("Earlier folder", f)
+	}
+	add("Menu entry", st.Menu.Path)
+	add("Icon", st.Menu.Icon)
+	return rows
 }
 
 // systemInfo shows the system check: what relup found about this system.
@@ -367,6 +383,7 @@ func (a *app) systemInfo() int {
 		{"Settings", a.dirs.Config},
 		{"Records", a.dirs.State},
 		{"Cache", a.dirs.Cache},
+		{"Log", a.dirs.LogFile()},
 	})
 }
 

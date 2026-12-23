@@ -18,6 +18,15 @@ import (
 type Places struct {
 	Bin  string // ~/.local/bin: single files, and links to programs in folders
 	Apps string // relup's folder for programs that need theirs
+	Log  *store.Log
+}
+
+// putting returns what putting a file at path does, for Log.Change.
+func putting(path string) string {
+	if _, err := os.Lstat(path); err == nil {
+		return "replace"
+	}
+	return "create"
 }
 
 // PlaceFile installs the program at src as the command name, replacing what
@@ -30,7 +39,7 @@ func (p Places) PlaceFile(src, name string) (command string, err error) {
 		return "", fmt.Errorf("installing %s: %w", name, err)
 	}
 	defer func() { _ = in.Close() }()
-	return p.placeCommand(in, name)
+	return p.placeCommand(in, name, "program")
 }
 
 // PlaceStarter makes the command name a small script that starts the script
@@ -38,7 +47,7 @@ func (p Places) PlaceFile(src, name string) (command string, err error) {
 // won't do for a script: it's told the link's path as its own, and may look
 // for its program there.
 func (p Places) PlaceStarter(target, name string) (command string, err error) {
-	return p.placeCommand(strings.NewReader(starterStart(target)+"' \"$@\"\n"), name)
+	return p.placeCommand(strings.NewReader(starterStart(target)+"' \"$@\"\n"), name, "starter script for "+target+":")
 }
 
 // starterStart returns the start of a starter script, up to the end of
@@ -47,14 +56,24 @@ func starterStart(target string) string {
 	return "#!/bin/sh\nexec '" + strings.ReplaceAll(target, "'", `'\''`)
 }
 
-func (p Places) placeCommand(in io.Reader, name string) (command string, err error) {
-	if err := os.MkdirAll(p.Bin, dirMode); err != nil { //nolint:gosec // G301: ~/.local/bin is an ordinary folder of the user's
-		return "", fmt.Errorf("installing %s: %w", name, err)
-	}
+// placeCommand writes in as the command name; what says what it is, for the
+// log.
+func (p Places) placeCommand(in io.Reader, name, what string) (command string, err error) {
 	command = filepath.Join(p.Bin, name)
+	err = p.Log.Change(putting(command), what+" "+command, func() error { return p.writeCommand(in, name, command) })
+	if err != nil {
+		return "", err
+	}
+	return command, nil
+}
+
+func (p Places) writeCommand(in io.Reader, name, command string) (err error) {
+	if err := os.MkdirAll(p.Bin, dirMode); err != nil { //nolint:gosec // G301: ~/.local/bin is an ordinary folder of the user's
+		return fmt.Errorf("installing %s: %w", name, err)
+	}
 	tmp, err := os.CreateTemp(p.Bin, "."+name+".tmp-*")
 	if err != nil {
-		return "", fmt.Errorf("installing %s: %w", name, err)
+		return fmt.Errorf("installing %s: %w", name, err)
 	}
 	defer func() {
 		if err != nil {
@@ -76,9 +95,9 @@ func (p Places) placeCommand(in io.Reader, name string) (command string, err err
 		err = os.Rename(tmp.Name(), command)
 	}
 	if err != nil {
-		return "", fmt.Errorf("installing %s: %w", name, err)
+		return fmt.Errorf("installing %s: %w", name, err)
 	}
-	return command, nil
+	return nil
 }
 
 // PlaceFolder installs the unpacked archive in the folder unpacked, which
@@ -114,7 +133,7 @@ func (p Places) PlaceFolder(unpacked, program, name, version string) (store.Fold
 		}
 		folder = filepath.Join(p.Apps, name+"-"+version+"-"+strconv.Itoa(n))
 	}
-	if err := os.Rename(unpacked, folder); err != nil {
+	if err := p.Log.Change("create", "folder "+folder, func() error { return os.Rename(unpacked, folder) }); err != nil {
 		return fail(err)
 	}
 	return store.Folder{Path: folder, Files: files}, nil
@@ -137,7 +156,7 @@ func (p Places) LinkCommand(target, name string) (command string, err error) {
 	if err := os.Symlink(target, link); err != nil {
 		return "", fmt.Errorf("installing %s: %w", name, err)
 	}
-	if err := os.Rename(link, command); err != nil {
+	if err := p.Log.Change(putting(command), "link "+command+" to "+target, func() error { return os.Rename(link, command) }); err != nil {
 		return "", fmt.Errorf("installing %s: %w", name, err)
 	}
 	return command, nil
@@ -150,6 +169,7 @@ func (p Places) LinkCommand(target, name string) (command string, err error) {
 func (p Places) RemoveCommand(command, folder string) (left bool, err error) {
 	ours, err := p.ours(command, folder)
 	if errors.Is(err, fs.ErrNotExist) {
+		p.Log.Printf("command %s was gone already", command)
 		return false, nil
 	}
 	if err != nil {
@@ -158,7 +178,7 @@ func (p Places) RemoveCommand(command, folder string) (left bool, err error) {
 	if !ours {
 		return true, nil
 	}
-	return false, os.Remove(command)
+	return false, p.Log.Change("delete", "command "+command, func() error { return os.Remove(command) })
 }
 
 // RenameCommand gives a program's command another name, and returns its new
@@ -177,7 +197,7 @@ func (p Places) RenameCommand(command, folder, name string) (string, error) {
 		err = errors.New("it was replaced by something else")
 	}
 	if err == nil {
-		err = os.Rename(command, renamed)
+		err = p.Log.Change("rename", "command "+command+" to "+renamed, func() error { return os.Rename(command, renamed) })
 	}
 	if err != nil {
 		return "", fmt.Errorf("renaming %s: %w", command, err)
@@ -244,10 +264,28 @@ func list(folder fs.FS) ([]store.File, error) {
 // the folders that leaves empty. What was added or changed since stays, and
 // left is true. A folder that is gone already is no error.
 func (p Places) RemoveFolder(f store.Folder) (left bool, err error) {
-	folder := f.Path
-	if filepath.Dir(folder) != filepath.Clean(p.Apps) {
-		return false, fmt.Errorf("removing %s: it isn't in %s", folder, p.Apps)
+	if filepath.Dir(f.Path) != filepath.Clean(p.Apps) {
+		return false, fmt.Errorf("removing %s: it isn't in %s", f.Path, p.Apps)
 	}
+	if _, err := os.Lstat(f.Path); errors.Is(err, fs.ErrNotExist) {
+		p.Log.Printf("folder %s was gone already", f.Path)
+		return false, nil
+	}
+	p.Log.Printf("deleting folder %s", f.Path)
+	left, err = p.removeFolder(f)
+	switch {
+	case err != nil:
+		p.Log.Failed("deleting folder "+f.Path, err)
+	case left:
+		p.Log.Printf("deleted what relup put in folder %s", f.Path)
+	default:
+		p.Log.Printf("deleted folder %s", f.Path)
+	}
+	return left, err
+}
+
+func (p Places) removeFolder(f store.Folder) (left bool, err error) {
+	folder := f.Path
 	root, err := os.OpenRoot(folder)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -268,6 +306,7 @@ func (p Places) RemoveFolder(f store.Folder) (left bool, err error) {
 		was, ok := ours[f.Path]
 		if !ok || f.Size != was.Size || f.Link != was.Link || !f.ModTime.Equal(was.ModTime) {
 			left = true
+			p.Log.Debugf("left %s: added or changed since", filepath.Join(folder, filepath.FromSlash(f.Path)))
 			continue
 		}
 		if err := root.Remove(filepath.FromSlash(f.Path)); err != nil {

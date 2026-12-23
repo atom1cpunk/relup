@@ -125,7 +125,7 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 		p.Prereleases = yes
 	}
 
-	search, err := core.FindRelease(ctx, s, repo.ID, core.ReleaseOptions{Prefix: p.Product, Prereleases: p.Prereleases}, core.Matcher(p, t))
+	search, err := core.FindRelease(ctx, s, repo.ID, core.ReleaseOptions{Program: full, Prefix: p.Product, Prereleases: p.Prereleases}, core.Matcher(p, t))
 	if err == nil {
 		err = offline(search.From)
 	}
@@ -270,7 +270,7 @@ func (a *app) answered(err error) (code int, done bool) {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return exitFailure, true // stopped: main's exit code says how
 	case errors.Is(err, errNoPerson):
-		message(a.stderr, name+": this needs a person to answer; run it in a terminal\n")
+		a.tell("this needs a person to answer; run it in a terminal")
 		return exitSkipped, true
 	case errors.Is(err, errCancelled):
 		a.say("Cancelled.\n")
@@ -323,6 +323,7 @@ func cmdToken(ctx context.Context, a *app, args []string) int {
 	if err != nil && !errors.Is(err, io.EOF) { // nothing typed: SaveToken says so
 		return a.fail("reading the token: %v", err)
 	}
+	a.log.Hide(strings.TrimSpace(token))
 	l, err := a.lock(ctx)
 	if err != nil {
 		return a.fail("%v", err)
@@ -331,6 +332,7 @@ func cmdToken(ctx context.Context, a *app, args []string) int {
 	if err := store.SaveToken(a.dirs.TokenFile(), strings.TrimSpace(token)); err != nil {
 		return a.fail("%v", err)
 	}
+	a.log.Printf("saved the GitHub token in %s", a.dirs.TokenFile())
 	a.say("Token saved.\n")
 	if a.tokenFromEnv() {
 		a.say("GITHUB_TOKEN is set, and wins over the saved token.\n")
@@ -349,6 +351,7 @@ func (a *app) removeToken(ctx context.Context) int {
 		return a.fail("%v", err)
 	}
 	if removed {
+		a.log.Printf("deleted the GitHub token in %s", a.dirs.TokenFile())
 		a.say("Token removed.\n")
 	} else {
 		a.say("No token was saved.\n")

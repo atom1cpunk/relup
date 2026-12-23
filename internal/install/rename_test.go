@@ -18,11 +18,11 @@ func TestRenameMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	was, now := filepath.Join(d.Bin, "zen"), filepath.Join(d.Bin, "zed")
-	before, err := PlaceMenu(d, "relup", "zen", was, Menu{Name: "Zen Browser", MimeTypes: []string{"text/html"}, Icon: []byte("<svg/>"), IconExt: ".svg"}, store.MenuEntry{})
+	before, err := PlaceMenu(d, nil, "relup", "zen", was, Menu{Name: "Zen Browser", MimeTypes: []string{"text/html"}, Icon: []byte("<svg/>"), IconExt: ".svg"}, store.MenuEntry{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := RenameMenu(d, "relup", "zed", was, now, before)
+	after, err := RenameMenu(d, nil, "relup", "zed", was, now, before)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestRenameMenu(t *testing.T) {
 	if err := os.WriteFile(taken, []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := RenameMenu(d, "relup", "other", now, filepath.Join(d.Bin, "other"), after); err == nil || got != after {
+	if got, err := RenameMenu(d, nil, "relup", "other", now, filepath.Join(d.Bin, "other"), after); err == nil || got != after {
 		t.Errorf("RenameMenu over another entry = %+v, %v; want it refused", got, err)
 	}
 	if data, _ := os.ReadFile(taken); string(data) != "mine" {

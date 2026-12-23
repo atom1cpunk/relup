@@ -252,6 +252,7 @@ func FindRelease(ctx context.Context, s *github.Session, repoID int64, o Release
 			res.FirstPage = releases
 		}
 		res.Choice = ChooseRelease(releases, o, match)
+		explain(s.Log.For(o.Program), releases, o, match, res.Choice.Best)
 		if res.Choice.Found() {
 			return res, nil
 		}
@@ -261,6 +262,41 @@ func FindRelease(ctx context.Context, s *github.Session, repoID int64, o Release
 	}
 	res.GaveUp = true
 	return res, nil
+}
+
+// explain logs, for --debug, why best was chosen from a page of releases: the
+// file it has, and for each release published after it, why not that one.
+func explain(log *store.Log, page []github.Release, o ReleaseOptions, match func(github.Release, string) FileChoice, best Candidate) {
+	for _, r := range page {
+		if best.Version != "" && !r.Published.After(best.Release.Published) {
+			continue
+		}
+		ver, ok := ReleaseVersion(r, o.Prefix)
+		why := ""
+		switch {
+		case !ok:
+			why = "another product, or no version in its tag"
+		case o.Version != "" && !SameVersion(ver, o.Version):
+			why = "not the version wanted"
+		case r.Prerelease && !o.Prereleases && o.Version == "":
+			why = "a pre-release"
+		case !o.wants(r, ver):
+			why = "skipped"
+		case !match(r, ver).Found():
+			why = "no file that suits, among " + strings.Join(assetNames(r), ", ")
+		default:
+			why = "a lower version than " + best.Version
+		}
+		log.Debugf("release %s not chosen: %s", r.Tag, why)
+	}
+	if best.Version == "" {
+		return
+	}
+	file := best.File.File
+	if file == "" {
+		file = "one of " + strings.Join(best.File.Ask, ", ")
+	}
+	log.Debugf("release %s chosen, file %s, among %s", best.Release.Tag, file, strings.Join(assetNames(best.Release), ", "))
 }
 
 // Matcher returns the function that finds a program's file in a release:
@@ -301,7 +337,7 @@ type Check struct {
 // what relup recorded about it, empty for nothing.
 func CheckProgram(ctx context.Context, s *github.Session, p store.Program, t Target, installed store.ProgramState) (Check, error) {
 	c := Check{Program: p, Installed: installed.Version}
-	opts := ReleaseOptions{Prefix: p.Product, Prereleases: p.Prereleases, Skipped: p.Skipped}
+	opts := ReleaseOptions{Program: p.Name, Prefix: p.Product, Prereleases: p.Prereleases, Skipped: p.Skipped}
 	match := Matcher(p, t)
 	search, err := FindRelease(ctx, s, p.RepoID, opts, match)
 	c.Search = search
@@ -356,7 +392,7 @@ func FindVersion(ctx context.Context, s *github.Session, p store.Program, t Targ
 		}
 		return c
 	}
-	search, err := FindRelease(ctx, s, p.RepoID, ReleaseOptions{Prefix: p.Product, Version: ver}, either)
+	search, err := FindRelease(ctx, s, p.RepoID, ReleaseOptions{Program: p.Name, Prefix: p.Product, Version: ver}, either)
 	return Check{Program: p, Search: search, MovedTo: movedTo(p, search.FirstPage)}, err
 }
 
@@ -364,7 +400,7 @@ func FindVersion(ctx context.Context, s *github.Session, p store.Program, t Targ
 // system, whatever p's pattern says; its FileChoice asks about them all.
 func FindFiles(ctx context.Context, s *github.Session, p store.Program, t Target) (Check, error) {
 	all := func(r github.Release, _ string) FileChoice { return FileChoice{Ask: FilesFor(assetNames(r), t)} }
-	search, err := FindRelease(ctx, s, p.RepoID, ReleaseOptions{Prefix: p.Product, Prereleases: p.Prereleases, Skipped: p.Skipped}, all)
+	search, err := FindRelease(ctx, s, p.RepoID, ReleaseOptions{Program: p.Name, Prefix: p.Product, Prereleases: p.Prereleases, Skipped: p.Skipped}, all)
 	return Check{Program: p, Search: search, MovedTo: movedTo(p, search.FirstPage)}, err
 }
 

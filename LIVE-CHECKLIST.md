@@ -44,6 +44,17 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [2] `relup token set` → hidden input, file mode `0600`; a wrong token is reported and the check goes on.
 - [ ] [2] Offline → `relup check` shows saved answers with their age, exit `1`; `relup update` stops with a clear message.
 
+## The log
+
+- [ ] [4] After installing, updating and removing one of each kind, `relup log <program>` → every file relup created, replaced, renamed or deleted, and nothing that isn't so; still there after the program is removed.
+- [ ] [4] Two packages in one dnf run → each has its own result and dnf's exit code.
+- [ ] [4] A package updated with dnf itself, then `relup list` → the log says "changed outside relup" with both versions.
+- [ ] [4] `relup update --debug` → why each release and file was chosen, and each GitHub request.
+- [ ] [4] A failure → relup names its log; for a package, dnf's too.
+- [ ] [4] Search `relup.log` and `relup.log.1` for the token → nothing; `ls -l` shows mode `0600`.
+- [ ] [4] `relup.log` made read-only → one warning, and the install goes on.
+- [ ] [4] `kill -9` during an install → the log's last line shows where it stopped.
+
 ## Every other system [6]: Debian, Ubuntu LTS and newest, Mint, LMDE, Arch
 
 - [ ] Install, update and remove one package and one single file.

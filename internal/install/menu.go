@@ -226,7 +226,7 @@ func CheckMenu(d store.Dirs, tool, name, command string) error {
 // PlaceMenu writes the menu entry of the program called name, which command
 // starts, and its icon; before is what relup wrote for it earlier, which it
 // replaces. tool is relup's own name.
-func PlaceMenu(d store.Dirs, tool, name, command string, m Menu, before store.MenuEntry) (store.MenuEntry, error) {
+func PlaceMenu(d store.Dirs, log *store.Log, tool, name, command string, m Menu, before store.MenuEntry) (store.MenuEntry, error) {
 	fail := func(err error) (store.MenuEntry, error) {
 		return before, fmt.Errorf("adding %s to the menu: %w", name, err)
 	}
@@ -241,18 +241,19 @@ func PlaceMenu(d store.Dirs, tool, name, command string, m Menu, before store.Me
 		if err := store.MkdirPrivate(filepath.Dir(now.Icon)); err != nil {
 			return fail(err)
 		}
-		if err := store.WriteFile(now.Icon, m.Icon); err != nil {
+		if err := writeLogged(log, "icon", now.Icon, m.Icon); err != nil {
 			return fail(err)
 		}
 	}
 	if err := store.MkdirPrivate(filepath.Dir(now.Path)); err != nil {
 		return fail(err)
 	}
-	if err := store.WriteFile(now.Path, []byte(entryText(name, command, now.Icon, m))); err != nil {
+	if err := writeLogged(log, "menu entry", now.Path, []byte(entryText(name, command, now.Icon, m))); err != nil {
 		return fail(err)
 	}
 	if before.Icon != "" && before.Icon != now.Icon {
-		_ = os.Remove(before.Icon) // an icon nothing uses any more
+		// An icon nothing uses any more.
+		_ = log.Change("delete", "icon "+before.Icon, func() error { return os.Remove(before.Icon) })
 	}
 	return now, nil
 }
@@ -260,7 +261,7 @@ func PlaceMenu(d store.Dirs, tool, name, command string, m Menu, before store.Me
 // RenameMenu moves the menu entry e, which starts the command was, to the
 // program's new name and command, with its icon. tool is relup's own name.
 // The rest of the entry stays as it is.
-func RenameMenu(d store.Dirs, tool, name, was, command string, e store.MenuEntry) (store.MenuEntry, error) {
+func RenameMenu(d store.Dirs, log *store.Log, tool, name, was, command string, e store.MenuEntry) (store.MenuEntry, error) {
 	fail := func(err error) (store.MenuEntry, error) {
 		return e, fmt.Errorf("renaming the menu entry %s: %w", e.Path, err)
 	}
@@ -279,23 +280,28 @@ func RenameMenu(d store.Dirs, tool, name, was, command string, e store.MenuEntry
 		if err != nil {
 			return fail(err)
 		}
-		if err := store.WriteFile(now.Icon, icon); err != nil {
+		if err := writeLogged(log, "icon", now.Icon, icon); err != nil {
 			return fail(err)
 		}
 		entry = strings.Replace(entry, "\nIcon="+escape(e.Icon)+"\n", "\nIcon="+escape(now.Icon)+"\n", 1)
 	}
-	if err := store.WriteFile(now.Path, []byte(entry)); err != nil {
+	if err := writeLogged(log, "menu entry", now.Path, []byte(entry)); err != nil {
 		return fail(err)
 	}
-	return now, RemoveMenu(d, e)
+	return now, RemoveMenu(d, log, e)
+}
+
+// writeLogged writes a file; what says what it is, for the log.
+func writeLogged(log *store.Log, what, path string, data []byte) error {
+	return log.Change(putting(path), what+" "+path, func() error { return store.WriteFile(path, data) })
 }
 
 // RemoveMenu removes the menu entry and icon relup wrote; those that are gone
 // already are no error.
-func RemoveMenu(d store.Dirs, e store.MenuEntry) error {
-	for _, f := range []struct{ path, folder string }{
-		{e.Path, filepath.Join(d.DataHome, "applications")},
-		{e.Icon, filepath.Join(d.Data, "icons")},
+func RemoveMenu(d store.Dirs, log *store.Log, e store.MenuEntry) error {
+	for _, f := range []struct{ what, path, folder string }{
+		{"menu entry", e.Path, filepath.Join(d.DataHome, "applications")},
+		{"icon", e.Icon, filepath.Join(d.Data, "icons")},
 	} {
 		if f.path == "" {
 			continue
@@ -303,7 +309,7 @@ func RemoveMenu(d store.Dirs, e store.MenuEntry) error {
 		if filepath.Dir(f.path) != f.folder {
 			return fmt.Errorf("removing %s: it isn't in %s", f.path, f.folder)
 		}
-		if err := os.Remove(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := log.Change("delete", f.what+" "+f.path, func() error { return os.Remove(f.path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}

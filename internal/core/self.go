@@ -12,6 +12,7 @@ import (
 
 	"github.com/atom1cpunk/relup/internal/github"
 	"github.com/atom1cpunk/relup/internal/install"
+	"github.com/atom1cpunk/relup/internal/store"
 	"github.com/atom1cpunk/relup/internal/version"
 )
 
@@ -57,7 +58,15 @@ const selfCheckTime = 20 * time.Second
 
 // PlaceSelf puts the prepared new version of this program in place of the
 // running one, at path, once it has run and said that it is that version.
-func (in *Installer) PlaceSelf(ctx context.Context, r Ready, path string) error {
+func (in *Installer) PlaceSelf(ctx context.Context, p store.Program, r Ready, path string) (err error) {
+	log := in.log(p)
+	defer func() {
+		if err != nil {
+			log.Failed("installing "+r.state.Version, err)
+		} else {
+			log.Printf("installed %s", r.state.Version)
+		}
+	}()
 	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("%s isn't there any more", path)
 	}
@@ -79,7 +88,7 @@ func (in *Installer) PlaceSelf(ctx context.Context, r Ready, path string) error 
 		return errors.New("the new version says it's another one: " + strings.TrimSpace(string(out)))
 	}
 	return ChangeStep(ctx, nil, func(context.Context) error {
-		_, err := install.Places{Bin: filepath.Dir(path)}.PlaceFile(r.file, filepath.Base(path))
+		_, err := install.Places{Bin: filepath.Dir(path), Log: log}.PlaceFile(r.file, filepath.Base(path))
 		return err
 	})
 }

@@ -56,11 +56,12 @@ func cmdSelfUpdate(ctx context.Context, a *app, _ []string) (code int) {
 			code = a.fail("%v", err)
 		}
 	}()
-	ready, code := a.prepare(ctx, in, s, store.Program{Name: name, RepoID: selfRepoID}, c, asset)
+	p := store.Program{Name: name, RepoID: selfRepoID}
+	ready, code := a.prepare(ctx, in, s, p, c, asset)
 	if code != exitOK {
 		return code
 	}
-	if err := in.PlaceSelf(ctx, ready, path); err != nil {
+	if err := in.PlaceSelf(ctx, p, ready, path); err != nil {
 		if ctx.Err() != nil && errors.Is(err, context.Cause(ctx)) {
 			return exitFailure
 		}
