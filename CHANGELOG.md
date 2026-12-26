@@ -4,7 +4,7 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
-## [0.5.0-alpha.1] - unreleased
+## [0.5.0-alpha.1] - 2026-12-26
 
 The first pre-release of a new relup, written from scratch in Go. It isn't an update of 0.4.x: install it beside it, as `relup-next`. It imports nothing from 0.4.x. Fedora on x86_64 only for now.
 
