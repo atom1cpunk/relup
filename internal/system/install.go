@@ -90,6 +90,20 @@ func (s *System) InstallPackages(t Terminal, files ...string) error {
 	return s.asRoot(t, "dnf5", append([]string{"install"}, files...))
 }
 
+// InstallNamed is InstallPackages for packages of the system's own
+// repositories, by name.
+func (s *System) InstallNamed(t Terminal, names ...string) error {
+	if s.Format != RPM {
+		return fmt.Errorf("installing %s packages isn't built yet", s.Format)
+	}
+	for _, n := range names {
+		if !validPackageName(n) {
+			return fmt.Errorf("%q isn't a package", n)
+		}
+	}
+	return s.asRoot(t, "dnf5", append([]string{"install"}, names...))
+}
+
 // PackageLog returns the package tool's own log, "" when there's none relup
 // knows.
 func (s *System) PackageLog() string {

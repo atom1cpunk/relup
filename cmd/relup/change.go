@@ -253,6 +253,14 @@ func (r *updateRun) installChange(ctx context.Context, u *updating, best core.Ca
 	if u.ready, code = r.prepare(ctx, r.in, r.s, p, best, u.n.asset); code != exitOK || u.ready.Program == "" {
 		return code
 	}
+	us := []*updating{u}
+	if r.getAllNeeded(ctx, us); ctx.Err() != nil {
+		return exitFailure // stopped: main's exit code says how
+	}
+	if u.out != outPending {
+		r.say("Nothing changed.\n")
+		return r.exit
+	}
 	if code, done := r.askMenu(ctx, &u.p, u.ready); done {
 		return code
 	}
@@ -276,7 +284,6 @@ func (r *updateRun) installChange(ctx context.Context, u *updating, best core.Ca
 		return r.fail("%v", err)
 	}
 	if !replace || isPackage || r.mayPlace(ctx, u) {
-		us := []*updating{u}
 		if r.placeFiles(ctx, us); ctx.Err() == nil {
 			r.placePackages(ctx, us)
 		}

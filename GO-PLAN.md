@@ -17,7 +17,7 @@ relup's own updates follow the same rule.
 
 **What this doesn't protect against, on purpose:** whoever controls a project's GitHub account can publish a bad release, and relup will install it. The same goes for relup's own account. Trusting the project is the user's choice, made when they add the program. relup reads no signatures, signing keys or checksum lists.
 
-**relup is not:** a package manager, an AUR helper, or a tool for Flatpak, Snap or any source but GitHub. It resolves no dependencies; `dnf`, `apt` and `pacman` do that for packages.
+**relup is not:** a package manager, an AUR helper, or a tool for Flatpak, Snap or any source but GitHub. It resolves no dependencies (`dnf`, `apt` and `pacman` do that for packages), with one exception: what an AppImage needs for FUSE (§3.5).
 
 ## 2. Careful with the user's system
 
@@ -87,7 +87,9 @@ These rules prevent accidents. They aren't more security layers.
 
 **Archives** (`.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.zip`). If the program stands alone, only it is installed. If it needs its folder (Zen), the folder goes to `~/.local/share/relup/apps/<name>-<version>/` with a link in `~/.local/bin`; a program that is a script gets a two-line starter script instead, since through a link it may not find its own files. A `.tar.xz` is unpacked with the system's `xz`. An update unpacks the new folder, switches the link or starter, then removes the old one, or leaves it for a later run while the program is still running.
 
-**Menu entries** for graphical programs, offered once. relup writes its own entry from the name, icon and file types; it never copies the program's `.desktop` file as it is. An AppImage is asked to unpack its own entry and icon; one that can't gets a plain entry with no icon. If an AppImage needs `libfuse.so.2` to start and it's missing, relup names the package that has it.
+**Menu entries** for graphical programs, offered once. relup writes its own entry from the name, icon and file types; it never copies the program's `.desktop` file as it is. An AppImage is asked to unpack its own entry and icon; one that can't gets a plain entry with no icon.
+
+**An AppImage that needs `libfuse.so.2`** can't start without that library and `fusermount`. When one is missing, relup offers the system's package for it before it installs or replaces anything, with one question for a whole update. Without it, the AppImage isn't installed and what's there stays. Installing it needs a person. relup doesn't track that package or remove it.
 
 When an old program folder is removed, only the files relup put there are deleted. If the program or the user added or changed anything in it, that stays, and relup says where; empty files don't count. If the program's own file changed, it updated itself: every file relup had put there goes, changed or not.
 
@@ -133,7 +135,7 @@ Current releases only: Fedora, Debian stable, Ubuntu (LTS and newest), Linux Min
 
 Crash recovery records; checks for missing libraries and the Ubuntu sandbox; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures. A second source besides GitHub: not planned.
 
-What leaving them out costs: after a crash or power cut in the middle of an install, relup may not have recorded a file it had just put in place; it then treats it as already installed (§3.3). A program that needs a missing library (other than an AppImage's `libfuse.so.2`) installs but doesn't start. The log doesn't have the package tool's reason for a failure, can't tell the user's "no" to it from an error, and doesn't list other packages it added or removed.
+What leaving them out costs: after a crash or power cut in the middle of an install, relup may not have recorded a file it had just put in place; it then treats it as already installed (§3.3). A program that needs a missing library (other than what an AppImage needs for FUSE) installs but doesn't start. The log doesn't have the package tool's reason for a failure, can't tell the user's "no" to it from an error, and doesn't list other packages it added or removed.
 
 ## 5. How it's built
 

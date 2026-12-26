@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strings"
 
 	"github.com/atom1cpunk/relup/internal/store"
 	"github.com/atom1cpunk/relup/internal/system"
@@ -216,6 +217,33 @@ func (in *Installer) recordPlaced(ctx context.Context, it PackageToPlace, toolEr
 		return PlacedPackage{Err: fmt.Errorf("%s wasn't installed: %w", it.Program.Name, toolErr)}
 	}
 	return PlacedPackage{Installed: true, Err: in.recordPackage(it.Program, it.Ready, have)}
+}
+
+// InstallNeeded gives the packages in needs (Ready.Needs) of the programs to
+// the package tool. It returns an error when one is still missing afterwards.
+func (in *Installer) InstallNeeded(ctx context.Context, programs []store.Program, needs []string) error {
+	return ChangeStep(ctx, nil, func(context.Context) error {
+		what := strings.Join(needs, ", ")
+		for _, p := range programs {
+			in.log(p).Printf("giving to dnf what it needs to start: %s", what)
+		}
+		err := in.sys.InstallNamed(in.Terminal, needs...)
+		result := "installed " + what
+		missing := in.sys.MissingForFUSE()
+		if len(missing) > 0 {
+			result = "still missing: " + strings.Join(missing, ", ")
+		}
+		for _, p := range programs {
+			in.log(p).Printf("%s (%s)", result, toolResult(err))
+		}
+		if len(missing) == 0 {
+			return nil
+		}
+		if err == nil {
+			err = errors.New("it's still missing")
+		}
+		return err
+	})
 }
 
 // toolResult says how the package tool ended, for the log.

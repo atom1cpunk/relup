@@ -96,9 +96,9 @@ type Ready struct {
 	Graphical bool
 	// Package is the package in the file, for one.
 	Package system.Package
-	// Needs is a package the program needs to start and that isn't
-	// installed, "" for none.
-	Needs string
+	// Needs are the packages the program needs to start and that aren't
+	// installed: InstallNeeded comes before Place.
+	Needs []string
 
 	menu  install.Menu
 	state store.ProgramState // what will be recorded, without the paths
@@ -108,6 +108,9 @@ type Ready struct {
 	folder, inside string
 	script         bool // that program is a script
 }
+
+// Version returns the version of the release the program is from.
+func (r Ready) Version() string { return r.state.Version }
 
 // Prepare downloads the file a of the release c for the program p, checks
 // it, and finds the program in it. Nothing outside the run's temporary
@@ -190,7 +193,7 @@ func (in *Installer) lookAppImage(ctx context.Context, r *Ready) error {
 	defer func() { _ = f.Close() }()
 	fuse, err := install.NeedsFUSE(f)
 	if fuse {
-		r.Needs = in.sys.PackageForFUSE()
+		r.Needs = in.sys.MissingForFUSE()
 	}
 	return err
 }
@@ -305,9 +308,6 @@ func (in *Installer) Place(ctx context.Context, p store.Program, r Ready) (comma
 		log.Printf("installed %s", st.Version)
 		if len(st.Old) > 0 {
 			in.removeOld(st)
-		}
-		if r.Needs != "" {
-			in.say(p, fmt.Sprintf("%s needs the package %s to start.", p.Name, r.Needs))
 		}
 		return nil
 	})

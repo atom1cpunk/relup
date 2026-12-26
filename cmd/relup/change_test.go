@@ -429,3 +429,24 @@ func TestChangeProductStableFurtherBack(t *testing.T) {
 		t.Errorf("installed %q, want 2.101", st.Version)
 	}
 }
+
+// TestChangeNeedsFUSE checks that a package stays when the AppImage to
+// replace it can't start and the user doesn't want what it needs.
+func TestChangeNeedsFUSE(t *testing.T) {
+	w := fuseWorld(t, "install")
+	w.gh.AddRepo(githubtest.Repo{ID: 5, Owner: "o", Name: "app", Releases: []githubtest.Release{
+		{ID: 51, TagName: "v1.0", PublishedAt: testNow, Assets: []githubtest.Asset{
+			{ID: 511, Name: "app.x86_64.rpm", Data: []byte("app\t(none):1.0-1\tx86_64\n")},
+			{ID: 512, Name: "app-x86_64.AppImage", Data: []byte(needsFUSE)},
+		}},
+	}})
+	w.answer("", "add", "o/app")
+	code, stderr := w.answer("1\n2\ny\nn\n", "change", "app")
+	if p := w.config().Programs[0]; code != exitOK || !strings.HasPrefix(w.packages(), "app\t") || p.FilePattern != "app.x86_64.rpm" || !strings.Contains(stderr, "Nothing changed.") {
+		t.Errorf("change = %d, %q, the packages %q, the program %+v; want nothing changed", code, stderr, w.packages(), p)
+	}
+	code, stderr = w.answer("1\n2\ny\ny\nn\n", "change", "app")
+	if _, st := w.installed("app"); code != exitOK || st.Command == "" || w.packages() != "" {
+		t.Errorf("change = %d, %q, recorded %+v; want the AppImage", code, stderr, st)
+	}
+}

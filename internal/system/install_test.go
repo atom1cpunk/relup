@@ -135,3 +135,21 @@ func TestRemovePackage(t *testing.T) {
 		t.Errorf("ran %q, want exactly remove gum.x86_64", ran)
 	}
 }
+
+// TestInstallNamed checks the command for packages from the system's
+// repositories, and that nothing but a name gets into it.
+func TestInstallNamed(t *testing.T) {
+	record := filepath.Join(t.TempDir(), "ran")
+	s := &System{Format: RPM, Arch: "x86_64", Tools: fakeTools(t, map[string]string{"sudo": `shift; exec "$@"`, "dnf5": `echo "$*" >> ` + record})}
+	if err := s.InstallNamed(Terminal{}, "fuse-libs", "fuse"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"--nogpgcheck", "/tmp/x.rpm", "f*", ""} {
+		if err := s.InstallNamed(Terminal{}, name); err == nil {
+			t.Errorf("InstallNamed(%q) = nil, want it refused", name)
+		}
+	}
+	if ran, _ := os.ReadFile(record); string(ran) != "install fuse-libs fuse\n" {
+		t.Errorf("ran %q, want exactly install fuse-libs fuse", ran)
+	}
+}

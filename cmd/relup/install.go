@@ -168,6 +168,9 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 			return code
 		}
 	}
+	if ok, code := a.getNeeded(ctx, in, []store.Program{p}, []core.Ready{ready}); !ok {
+		return code
+	}
 	installed, code := a.place(ctx, l, in, p, n, ready)
 	if installed {
 		a.pathNote()
@@ -204,6 +207,50 @@ func (a *app) prepare(ctx context.Context, in *core.Installer, s *github.Session
 		return core.Ready{}, code
 	}
 	return ready, exitOK
+}
+
+// getNeeded offers to install the packages that programs need to start: ready
+// is what was prepared for each. Without them no program is installed: ok is
+// false then, and code is the exit code.
+func (a *app) getNeeded(ctx context.Context, in *core.Installer, programs []store.Program, ready []core.Ready) (ok bool, code int) {
+	var need []store.Program
+	var names, needs []string
+	for i, r := range ready {
+		if len(r.Needs) > 0 {
+			need, names, needs = append(need, programs[i]), append(names, programs[i].Name+" "+r.Version()), r.Needs
+		}
+	}
+	if len(need) == 0 {
+		return true, exitOK
+	}
+	verb, not, they, noun, them := "needs", "wasn't", "it needs", "the package ", "it"
+	if len(need) > 1 {
+		verb, not, they = "need", "weren't", "they need"
+	}
+	if len(needs) > 1 {
+		noun, them = "the packages ", "them"
+	}
+	who, what := strings.Join(names, " and "), noun+strings.Join(needs, " and ")
+	if !a.person {
+		a.tell("%s %s %s to start, and installing %s needs a person; run it in a terminal", who, verb, what, them)
+		return false, exitSkipped
+	}
+	yes, err := a.confirm(ctx, fmt.Sprintf("%s %s %s to start. Install %s?", who, verb, what, them))
+	if code, done := a.answered(err); done {
+		return false, code
+	}
+	if !yes {
+		a.say("%s %s installed: %s %s.\n", who, not, they, what)
+		return false, exitOK
+	}
+	if err := in.InstallNeeded(ctx, need, needs); err != nil {
+		if ctx.Err() == nil {
+			a.packageLog = in.PackageLog()
+			a.fail("%s %s installed: %s %s: %v", who, not, they, what, err)
+		}
+		return false, exitFailure
+	}
+	return ctx.Err() == nil, exitFailure
 }
 
 // askMenu asks whether a graphical program gets a menu entry, unless p has the

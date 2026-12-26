@@ -79,16 +79,21 @@ type System struct {
 	Libs   string // the folder of the system's libraries
 }
 
-// PackageForFUSE returns the package that has the library libfuse.so.2, or ""
-// when the library is there.
-func (s *System) PackageForFUSE() string {
+// MissingForFUSE returns the packages an AppImage that needs libfuse.so.2
+// lacks to start: the library's own, and that of fusermount, the program the
+// library runs.
+func (s *System) MissingForFUSE() []string {
 	if s.Format != RPM {
-		return ""
+		return nil
 	}
-	if _, err := os.Stat(filepath.Join(s.Libs, "libfuse.so.2")); err == nil {
-		return ""
+	var missing []string
+	if _, err := os.Stat(filepath.Join(s.Libs, "libfuse.so.2")); err != nil {
+		missing = append(missing, "fuse-libs")
 	}
-	return "fuse-libs"
+	if _, err := s.Tools.Path("fusermount"); err != nil {
+		missing = append(missing, "fuse")
+	}
+	return missing
 }
 
 // Detect reads which system this is.

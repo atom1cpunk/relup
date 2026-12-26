@@ -159,7 +159,7 @@ func (a *app) withPrograms(ctx context.Context, args []string, work func(*update
 // install downloads and installs the versions chosen for the programs still
 // pending.
 func (r *updateRun) install(ctx context.Context, us []*updating) {
-	for _, step := range []func(context.Context, []*updating){r.prepareAll, r.placeFiles, r.placePackages} {
+	for _, step := range []func(context.Context, []*updating){r.prepareAll, r.getAllNeeded, r.placeFiles, r.placePackages} {
 		if step(ctx, us); ctx.Err() != nil {
 			return
 		}
@@ -397,6 +397,30 @@ func (r *updateRun) prepareAll(ctx context.Context, us []*updating) {
 			}
 			r.mayPlace(ctx, u)
 		}
+	}
+}
+
+// getAllNeeded offers the packages that the prepared programs need to start,
+// with one question. The programs that need them end here without them.
+func (r *updateRun) getAllNeeded(ctx context.Context, us []*updating) {
+	var need []*updating
+	var programs []store.Program
+	var ready []core.Ready
+	for _, u := range us {
+		if u.out == outPending && len(u.ready.Needs) > 0 {
+			need, programs, ready = append(need, u), append(programs, u.p), append(ready, u.ready)
+		}
+	}
+	ok, code := r.getNeeded(ctx, r.in, programs, ready)
+	if ok || ctx.Err() != nil {
+		return
+	}
+	out := outSkipped
+	if code == exitFailure {
+		out = outFailed
+	}
+	for _, u := range need {
+		r.end(u, out, code)
 	}
 }
 

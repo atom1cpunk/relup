@@ -382,33 +382,92 @@ func TestAddStableFurtherBack(t *testing.T) {
 	}
 }
 
-// TestAddNeedsFUSE checks that relup says when an AppImage can't start without
-// a package that isn't installed.
+// fuseWorld is a system without the library libfuse.so.2, with a program zen
+// whose AppImage needs it.
+func fuseWorld(t *testing.T, dnf string) *world {
+	t.Helper()
+	w := packageWorld(t, "", dnf)
+	w.vars["PATH"] = w.dirs().Bin
+	w.libs = filepath.Join(w.home, "libs")
+	sudo, err := w.tools.Path("sudo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.put(filepath.Join(filepath.Dir(sudo), "fusermount"), "#!/bin/sh\n")
+	w.release(30, "zen", "1.0", "zen-x86_64.AppImage", needsFUSE)
+	return w
+}
+
+var needsFUSE = string(elfHeader(true)) + "error loading libfuse.so.2"
+
+// TestAddNeedsFUSE checks that an AppImage that can't start without a package
+// is installed only once the package is.
 func TestAddNeedsFUSE(t *testing.T) {
-	const line = "zen needs the package fuse-libs to start."
+	const question = "zen 1.0 needs the package fuse-libs to start. Install it? [y/N] "
 	for _, tt := range []struct {
-		name, runtime string
-		installed     bool
-		want          bool
+		name, stdin, dnf string
+		person           bool
+		file             string
+		there            bool // the library is
+		wantCode         int
+		wantInstalled    bool
+		wantDNF          bool
+		wantStderr       string
 	}{
-		{"needed, and missing", "error loading libfuse.so.2", false, true},
-		{"needed, and there", "error loading libfuse.so.2", true, false},
-		{"not needed", "libfuse", false, false},
+		{"yes", "y\nn\n", "install", true, needsFUSE, false, exitOK, true, true, question},
+		{"no", "n\n", "install", true, needsFUSE, false, exitOK, false, false, "zen 1.0 wasn't installed: it needs the package fuse-libs."},
+		{"no to dnf", "y\n", "refuse", true, needsFUSE, false, exitFailure, false, true, "zen 1.0 wasn't installed: it needs the package fuse-libs: "},
+		{"a script", "", "install", false, needsFUSE, false, exitSkipped, false, false, "installing it needs a person"},
+		{"the library is there", "n\n", "install", true, needsFUSE, true, exitOK, true, false, "Installed zen"},
+		{"not needed", "n\n", "install", true, string(elfHeader(true)) + "libfuse", false, exitOK, true, false, "Installed zen"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			w := installWorld(t)
-			w.libs = t.TempDir()
-			if tt.installed {
+			w := fuseWorld(t, tt.dnf)
+			w.release(30, "zen", "1.0", "zen-x86_64.AppImage", tt.file)
+			if tt.there {
 				w.put(filepath.Join(w.libs, "libfuse.so.2"), "")
 			}
-			w.addRelease(30, "desktop", "zen-x86_64.AppImage", append(elfHeader(true), tt.runtime...))
-			code, _, stderr := w.run("add", "o/desktop", "--yes")
-			if code != exitOK || strings.Contains(stderr, line) != tt.want {
-				t.Errorf("add = %d, %q; want %q said: %v", code, stderr, line, tt.want)
+			var code int
+			var stderr string
+			if tt.person {
+				code, stderr = w.answer(tt.stdin, "add", "o/zen")
+			} else {
+				code, _, stderr = w.run("add", "o/zen", "--yes")
 			}
-			if text := w.logText(); strings.Contains(text, line) != tt.want {
-				t.Errorf("the log has %q: %v, want %v", line, !tt.want, tt.want)
+			body, st := w.installed("zen")
+			if code != tt.wantCode || !strings.Contains(stderr, tt.wantStderr) || strings.Contains(stderr, "dnf5 install") != tt.wantDNF {
+				t.Errorf("add = %d, %q; want %d, %q, dnf run: %v", code, stderr, tt.wantCode, tt.wantStderr, tt.wantDNF)
+			}
+			if (body != "") != tt.wantInstalled || (st.Version != "") != tt.wantInstalled || len(w.config().Programs) != 1 {
+				t.Errorf("installed %v, recorded %+v; want %v, and it tracked", body != "", st, tt.wantInstalled)
 			}
 		})
+	}
+}
+
+// TestAddAgainNeedsFUSE checks that add offers the package again after a no.
+func TestAddAgainNeedsFUSE(t *testing.T) {
+	w := fuseWorld(t, "install")
+	w.answer("n\n", "add", "o/zen")
+	code, stderr := w.answer("y\nn\n", "add", "o/zen")
+	if _, st := w.installed("zen"); code != exitOK || st.Version != "1.0" {
+		t.Errorf("add again = %d, %q, recorded %+v; want it installed", code, stderr, st)
+	}
+}
+
+// TestAddNeedsFusermount checks a system without the program the library
+// runs, which another package has.
+func TestAddNeedsFusermount(t *testing.T) {
+	w := fuseWorld(t, "install")
+	fusermount, err := w.tools.Path("fusermount")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(fusermount); err != nil {
+		t.Fatal(err)
+	}
+	code, stderr := w.answer("y\nn\n", "add", "o/zen")
+	if _, st := w.installed("zen"); code != exitOK || st.Version != "1.0" || !strings.Contains(stderr, "zen 1.0 needs the packages fuse-libs and fuse to start. Install them?") {
+		t.Errorf("add = %d, %q, recorded %+v; want both packages asked for", code, stderr, st)
 	}
 }

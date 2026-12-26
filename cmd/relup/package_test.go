@@ -30,6 +30,10 @@ echo "dnf5 $1"
 [ "$1" = remove ] && { grep -v "^${2%.*}	" "$db" > "$db.new"; mv "$db.new" "$db"; exit 0; }
 shift
 for file; do
+	case "$file" in
+	fuse-libs) mkdir -p "$HOME/libs"; touch "$HOME/libs/libfuse.so.2"; continue;;
+	fuse) echo '#!/bin/sh' > "${0%/*}/fusermount"; chmod +x "${0%/*}/fusermount"; continue;;
+	esac
 	name=$(cut -f1 "$file")
 	grep -v "^$name	" "$db" > "$db.new"; cat "$file" >> "$db.new"; mv "$db.new" "$db"
 done`

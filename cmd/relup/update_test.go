@@ -457,3 +457,37 @@ func TestUpdatePackageNumbering(t *testing.T) {
 		t.Errorf("update = %d, %q, installed %q; want 2026.1", code, stderr, db)
 	}
 }
+
+// TestUpdateNeedsFUSE checks that updates whose AppImages need a package get
+// one question, and that after a no the versions there stay.
+func TestUpdateNeedsFUSE(t *testing.T) {
+	const plain = "1.0's program"
+	setup := func(t *testing.T) *world {
+		w := fuseWorld(t, "install")
+		for i, repo := range []string{"zen", "app"} {
+			w.release(int64(30+i), repo, "1.0", repo+"-x86_64.AppImage", string(elfHeader(true))+plain)
+			w.answer("n\n", "add", "o/"+repo)
+			w.release(int64(30+i), repo, "2.0", repo+"-x86_64.AppImage", needsFUSE)
+		}
+		return w
+	}
+	for _, tt := range []struct {
+		name, stdin, wantVersion, wantStderr string
+	}{
+		{"yes", "y\n", "2.0", "Updated app from 1.0 to 2.0"},
+		{"no", "n\n", "1.0", "zen 2.0 and app 2.0 weren't installed: they need the package fuse-libs."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := setup(t)
+			code, stderr := w.answer(tt.stdin, "update")
+			if code != exitOK || !strings.Contains(stderr, tt.wantStderr) || strings.Count(stderr, "Install it?") != 1 {
+				t.Errorf("update = %d, %q; want %q, and one question", code, stderr, tt.wantStderr)
+			}
+			for _, p := range []string{"zen", "app"} {
+				if body, st := w.installed(p); st.Version != tt.wantVersion || strings.Contains(body, plain) != (tt.wantVersion == "1.0") {
+					t.Errorf("%s is recorded as %q, its file %q; want %s", p, st.Version, body, tt.wantVersion)
+				}
+			}
+		})
+	}
+}

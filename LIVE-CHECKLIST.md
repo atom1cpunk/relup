@@ -18,6 +18,7 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [4] An old release without a digest, by `relup pin <program> <version>` → installed; the summary says "no digest".
 - [ ] [4] ripgrep's `.tar.gz` → only `rg` in `~/.local/bin`.
 - [ ] [4] LocalSend's AppImage → one file and a menu entry that starts it.
+- [ ] [4] LMMS's AppImage without `fuse-libs` → relup offers the package; after a no nothing is installed, after a yes LMMS starts.
 - [ ] [4] Zen's `.tar.xz` → its folder, a link that starts it, a menu entry with its icon.
 - [ ] [4] Bitwarden's rpm → dnf's own list and question; `rpm -q` shows the version.
 - [ ] [4] Answering no to dnf → nothing installed, and relup says so.
@@ -48,7 +49,7 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 
 - [ ] [4] After installing, updating and removing one of each kind, `relup log <program>` → every file relup created, replaced, renamed or deleted, and nothing that isn't so; still there after the program is removed.
 - [ ] [4] Two packages in one dnf run → each has its own result and dnf's exit code.
-- [ ] [4] A package updated with dnf itself, then `relup list` → the log says "changed outside relup" with both versions.
+- [ ] [4] A package updated with dnf itself, then `relup update` twice → the log says "changed outside relup" with both versions, once.
 - [ ] [4] `relup update --debug` → why each release and file was chosen, and each GitHub request.
 - [ ] [4] A failure → relup names its log; for a package, dnf's too.
 - [ ] [4] Search `relup.log` and `relup.log.1` for the token → nothing; `ls -l` shows mode `0600`.
