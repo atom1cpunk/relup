@@ -164,7 +164,7 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 | 1. Foundation | done 2026-12-15 |
 | 2. Reading: `add`, `list`, `check`, `info`, `token` | done 2026-12-15 |
 | 3. Simplify (built 2026-12-22) | the signature and key code deleted, `--debug` and `log` dropped, code comments pointing at this plan; the digest check in place, with tests |
-| 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update, remove, pin, skip and change (built 2026-12-22); 4d self-update (built 2026-12-22); 4e the log and `--debug` (built 2026-12-22) | **`v0.5.0-alpha.1`**, used daily |
+| 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update, remove, pin, skip and change (built 2026-12-22); 4d self-update (built 2026-12-22); 4e the log and `--debug` (built 2026-12-22) | done: **`v0.5.0-alpha.1`** released 2026-12-26, for daily use |
 | 5. Search by name | the next alpha |
 | 6. Debian, Ubuntu, Mint, Arch | the next alpha, checked on each |
 | 7. TUI: design agreed with the user first; its own lines in the log (opened, closed, choices, crashes), never raw keystrokes | **`v0.5.0-beta.1`** |
