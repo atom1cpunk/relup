@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -103,7 +104,11 @@ type UnavailableError struct {
 
 func (e *UnavailableError) Error() string {
 	if e.Offline {
-		return fmt.Sprintf("offline: %v", e.Err)
+		cause := e.Err
+		if u := (*url.Error)(nil); errors.As(cause, &u) {
+			cause = u.Err // without the address asked for
+		}
+		return fmt.Sprintf("offline: %v", cause)
 	}
 	return fmt.Sprintf("GitHub isn't responding: %v", e.Err)
 }

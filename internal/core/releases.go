@@ -1,9 +1,11 @@
 package core
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/atom1cpunk/relup/internal/github"
 	"github.com/atom1cpunk/relup/internal/version"
@@ -21,17 +23,26 @@ const resetGap = 180 * 24 * time.Hour
 // a line in check.
 const MissRun = 3
 
+// rollingWord finds the word for a rolling build in what comes before a tag's
+// first digit.
+var rollingWord = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:nightly|twilight|canary)(?:[^a-z]|$)`)
+
 // SplitTag splits a release tag into its product prefix and its version:
 // "auth-v4.4.27" is "auth-" and "4.4.27", "v1.2" is "" and "1.2". A tag
-// with no digit is a rolling build ("twilight", "nightly"): rolling is
-// true. ok is false when the version after the prefix isn't one relup
-// reads; the release's title may still give one.
+// with no digit is a rolling build ("twilight", "nightly"), and so is one
+// with such a word first ("nightly-3b04192e", a commit; "twilight-1"), whose
+// prefix ends with the word: rolling is true. ok is false when the version
+// after the prefix isn't one relup reads; the release's title may still give
+// one.
 func SplitTag(tag string) (prefix, ver string, rolling, ok bool) {
 	i := strings.IndexFunc(tag, func(r rune) bool { return '0' <= r && r <= '9' })
 	if i < 0 {
 		return tag, "", true, false
 	}
 	prefix = tag[:i]
+	if at := rollingWord.FindStringIndex(prefix); at != nil {
+		return strings.TrimRightFunc(prefix[:at[1]], func(r rune) bool { return !unicode.IsLetter(r) }), "", true, false
+	}
 	if n := len(prefix); n > 0 && (prefix[n-1] == 'v' || prefix[n-1] == 'V') && (n == 1 || !isAlnumByte(prefix[n-2])) {
 		prefix = prefix[:n-1]
 	}
@@ -79,7 +90,8 @@ type Product struct {
 	Rolling bool   // not supported in 0.5.0
 	// HasFile: a release of it has a file for this system.
 	HasFile bool
-	// OnlyPrereleases: every release of it seen is a pre-release.
+	// OnlyPrereleases: every release of it seen is a pre-release; older ones
+	// may not be.
 	OnlyPrereleases bool
 	// First and Last are its oldest and newest releases' dates among
 	// those seen.

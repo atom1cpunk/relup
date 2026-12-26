@@ -105,3 +105,17 @@ func TestRemovePackage(t *testing.T) {
 		})
 	}
 }
+
+// TestRemoveReportOnly checks that remove doesn't say that a program whose
+// versions are only reported isn't installed: another copy is.
+func TestRemoveReportOnly(t *testing.T) {
+	w := installWorld(t)
+	usr := filepath.Join(t.TempDir(), "usr")
+	w.put(filepath.Join(usr, "tool"), "the distribution's")
+	w.vars["PATH"] += ":" + usr
+	w.mustAdd("tool")
+	code, stderr := w.answer("y\n", "remove", "tool")
+	if code != exitOK || stderr != "Stop tracking tool? [y/N] Stopped tracking tool.\n" {
+		t.Errorf("remove = %d, %q; want only the question", code, stderr)
+	}
+}

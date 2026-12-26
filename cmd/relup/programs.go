@@ -83,7 +83,7 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 	var rows [][]string
 	var problems []string
 	for _, p := range cfg.Programs {
-		installed, err := core.InstalledNow(ctx, a.log, sys, st, p.Name)
+		installed, err := core.InstalledNow(ctx, nil, sys, st, p.Name)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
 		}
@@ -154,7 +154,7 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 	var notes, problems []string
 	exit := exitOK
 	for _, p := range cfg.Programs {
-		installed, err := core.InstalledNow(ctx, a.log, sys, st, p.Name)
+		installed, err := core.InstalledNow(ctx, nil, sys, st, p.Name)
 		if err != nil {
 			exit = combineExit(exit, exitFailure)
 			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
@@ -296,7 +296,6 @@ func cmdInfo(ctx context.Context, a *app, args []string) int {
 		{"Product", product},
 		{"Pre-releases", yesNo(p.Prereleases)},
 		{"File", file},
-		{"Single file", yesNo(p.SingleFile)},
 		{"Only report new versions", yesNo(p.ReportOnly)},
 		{"Pinned", cmp.Or(p.Pinned, "no")},
 		{"Skipped", cmp.Or(strings.Join(p.Skipped, ", "), "none")},
@@ -305,7 +304,7 @@ func cmdInfo(ctx context.Context, a *app, args []string) int {
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	in, err := core.InstalledNow(ctx, a.log, sys, st, p.Name)
+	in, err := core.InstalledNow(ctx, nil, sys, st, p.Name)
 	if err != nil {
 		return a.fail("%v", err)
 	}

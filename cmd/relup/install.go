@@ -206,18 +206,32 @@ func (a *app) prepare(ctx context.Context, in *core.Installer, s *github.Session
 	return ready, exitOK
 }
 
+// askMenu asks whether a graphical program gets a menu entry, unless p has the
+// answer already, and sets it in p. done is true when the run ends here, with
+// code.
+func (a *app) askMenu(ctx context.Context, p *store.Program, ready core.Ready) (code int, done bool) {
+	if !ready.Graphical || p.Menu != "" || !a.person && !a.flags.yes {
+		return exitOK, false
+	}
+	yes, err := a.confirm(ctx, fmt.Sprintf("Add %s to the applications menu?", p.Name))
+	if code, done := a.answered(err); done {
+		return code, true
+	}
+	p.Menu = core.MenuNo
+	if yes {
+		p.Menu = core.MenuYes
+	}
+	return exitOK, false
+}
+
 // place offers a graphical program's menu entry, once, and puts the program
 // in place. installed is false when the run ends before that, with code.
 func (a *app) place(ctx context.Context, l *store.Lock, in *core.Installer, p store.Program, n newProgram, ready core.Ready) (installed bool, code int) {
-	if ready.Graphical && p.Menu == "" && (a.person || a.flags.yes) {
-		yes, err := a.confirm(ctx, fmt.Sprintf("Add %s to the applications menu?", p.Name))
-		if code, done := a.answered(err); done {
-			return false, code
-		}
-		p.Menu = core.MenuNo
-		if yes {
-			p.Menu = core.MenuYes
-		}
+	asked := p.Menu
+	if code, done := a.askMenu(ctx, &p, ready); done {
+		return false, code
+	}
+	if p.Menu != asked {
 		if err := a.changeProgram(l, p.Name, func(q *store.Program) { q.Menu = p.Menu }); err != nil {
 			return false, a.fail("%v", err)
 		}

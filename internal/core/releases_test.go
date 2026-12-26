@@ -40,6 +40,12 @@ func TestSplitTag(t *testing.T) {
 		{"20240203-110809-5046fc22", "", "20240203-110809-5046fc22", false, true},
 		{"twilight", "twilight", "", true, false},
 		{"nightly", "nightly", "", true, false},
+		{"nightly-1181776d-1798072445", "nightly", "", true, false},
+		{"nightly-a3b04192-1798245229", "nightly", "", true, false},
+		{"twilight-1", "twilight", "", true, false},
+		{"app-Nightly-2026-12-26", "app-Nightly", "", true, false},
+		{"v1.2.3-nightly.4", "", "1.2.3-nightly.4", false, true},
+		{"fortnightly-1.0", "fortnightly-", "1.0", false, true},
 		{"v1.0$(x)", "", "", false, false},
 		{"dev-v", "dev-v", "", true, false},
 	}
@@ -408,4 +414,21 @@ func FuzzFilePattern(f *testing.F) {
 			}
 		}
 	})
+}
+
+// TestProductsNightly uses bottom's tags: nightly builds named after a commit
+// aren't a program of their own to choose.
+func TestProductsNightly(t *testing.T) {
+	releases := []github.Release{
+		pre(rel("nightly-3b04192e-1798245229", "", 50, "bottom_x86_64-unknown-linux-gnu.tar.gz")),
+		pre(rel("nightly-a181776d-1798072445", "", 48, "bottom_x86_64-unknown-linux-gnu.tar.gz")),
+		rel("0.14.2", "", 40, "bottom_x86_64-unknown-linux-gnu.tar.gz"),
+	}
+	got := Products(releases, fedora45)
+	if len(got) != 2 || !got[0].Rolling || got[0].Name != "nightly" {
+		t.Errorf("Products(bottom) = %+v, want one rolling product and the releases", got)
+	}
+	if c := Choosable(got); len(c) != 1 || c[0].Prefix != "" {
+		t.Errorf("Choosable() = %+v, want the releases only", c)
+	}
 }

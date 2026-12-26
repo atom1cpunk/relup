@@ -96,6 +96,9 @@ type Ready struct {
 	Graphical bool
 	// Package is the package in the file, for one.
 	Package system.Package
+	// Needs is a package the program needs to start and that isn't
+	// installed, "" for none.
+	Needs string
 
 	menu  install.Menu
 	state store.ProgramState // what will be recorded, without the paths
@@ -169,13 +172,26 @@ func (in *Installer) checkProgram(path string) (appImage bool, err error) {
 	return kind == install.AppImage, err
 }
 
-// lookAppImage finds what r's menu entry needs in its AppImage.
+// lookAppImage finds what r's menu entry needs in its AppImage, and what the
+// AppImage needs to start.
 func (in *Installer) lookAppImage(ctx context.Context, r *Ready) error {
 	dir, err := os.MkdirTemp(in.tmp, "menu-")
 	if err != nil {
 		return err
 	}
 	r.menu, r.Graphical, err = install.AppImageMenu(ctx, r.file, dir)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(r.file)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	fuse, err := install.NeedsFUSE(f)
+	if fuse {
+		r.Needs = in.sys.PackageForFUSE()
+	}
 	return err
 }
 
@@ -195,7 +211,8 @@ func (in *Installer) unpack(ctx context.Context, p store.Program, r *Ready) erro
 	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // G302: it becomes the program's folder, like any other's
 		return err
 	}
-	in.say(p, fmt.Sprintf("Unpacking %s…", p.Name)) // a large .tar.xz takes many seconds
+	in.ui.Say(fmt.Sprintf("Unpacking %s…", p.Name)) // a large .tar.xz takes many seconds
+	in.log(p).Printf("unpacking %s", r.state.File)
 	if err := install.Unpack(ctx, in.sys.Tools, r.file, dir); err != nil {
 		return err
 	}
@@ -288,6 +305,9 @@ func (in *Installer) Place(ctx context.Context, p store.Program, r Ready) (comma
 		log.Printf("installed %s", st.Version)
 		if len(st.Old) > 0 {
 			in.removeOld(st)
+		}
+		if r.Needs != "" {
+			in.say(p, fmt.Sprintf("%s needs the package %s to start.", p.Name, r.Needs))
 		}
 		return nil
 	})

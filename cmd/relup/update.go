@@ -55,6 +55,7 @@ type updateRun struct {
 	t     core.Target
 	cfg   store.Config
 	named bool // the user named the programs
+	add   bool // the run is add's, which installs without asking first
 	exact bool // the version goes in even when it's there or a newer one is
 	exit  int
 }
@@ -144,7 +145,10 @@ func (a *app) withPrograms(ctx context.Context, args []string, work func(*update
 		u := &updating{p: p}
 		u.record, _ = st.Program(p.Name)
 		us = append(us, u)
-		if u.have, err = core.InstalledNow(ctx, a.log, sys, st, p.Name); err != nil {
+		if u.have, err = core.InstalledNow(ctx, a.log, sys, st, p.Name); err == nil {
+			err = core.RecordChanged(l, a.dirs, st, u.have)
+		}
+		if err != nil {
 			u.before = "not known"
 			r.failed(u, err)
 		}
@@ -267,6 +271,7 @@ func (r *updateRun) decide(ctx context.Context, u *updating, c core.Check) {
 	case !c.Search.Choice.Found():
 		r.say("%s: no release with a file for this system.\n", u.p.Name)
 		r.end(u, outNone, exitOK)
+	case !u.installed() && r.add:
 	case !u.installed():
 		question := fmt.Sprintf("%s isn't installed. Install %s now?", u.p.Name, u.n.best.Version)
 		if u.record.Name == "" { // it may be there, unrecorded: its file tells
@@ -515,8 +520,7 @@ func (u *updating) done() outcome {
 	return outUpdated
 }
 
-// placePackages gives the packages to the package tool together, and if that
-// fails, one by one when the user wants it.
+// placePackages gives the packages to the package tool together.
 func (r *updateRun) placePackages(ctx context.Context, us []*updating) {
 	var waiting []*updating
 	var items []core.PackageToPlace
@@ -530,22 +534,6 @@ func (r *updateRun) placePackages(ctx context.Context, us []*updating) {
 		return
 	}
 	placed := r.in.PlacePackages(ctx, items)
-	missing := 0
-	for _, p := range placed {
-		if !p.Installed {
-			missing++
-		}
-	}
-	if len(items) > 1 && missing > 0 && ctx.Err() == nil {
-		// An error is a stop or Ctrl-D: nothing more is tried.
-		if yes, err := r.confirmAlways(ctx, "The packages weren't all installed. Try them one by one?"); err == nil && yes {
-			for i := range items {
-				if !placed[i].Installed && ctx.Err() == nil {
-					placed[i] = r.in.PlacePackages(ctx, items[i:i+1])[0]
-				}
-			}
-		}
-	}
 	for i, u := range waiting {
 		out, code := u.done(), r.sayPlaced(ctx, r.in, u.p, u.n, u.ready, placed[i])
 		if code != exitOK {

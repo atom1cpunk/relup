@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -140,9 +141,15 @@ func (r *updateRun) changeProduct(ctx context.Context, u *updating) int {
 	}
 	product, follow := others[i], u.p.Prereleases
 	if product.OnlyPrereleases && !follow {
-		follow, err = r.confirm(ctx, safetext.Line(product.Name)+" has only pre-releases so far. Follow pre-releases?")
-		if err == nil && !follow {
-			err = errCancelled
+		p := u.p
+		p.Product, p.Skipped = product.Prefix, nil
+		var c core.Check
+		c, err = core.FindFiles(ctx, r.s, p, r.t)
+		if err == nil && !c.Search.Choice.Found() {
+			follow, err = r.followPrereleases(ctx, cmp.Or(product.Name, u.p.Name))
+			if err == nil && !follow {
+				err = errCancelled
+			}
 		}
 		if code, done := r.answered(err); done {
 			return code
@@ -246,6 +253,9 @@ func (r *updateRun) installChange(ctx context.Context, u *updating, best core.Ca
 	if u.ready, code = r.prepare(ctx, r.in, r.s, p, best, u.n.asset); code != exitOK || u.ready.Program == "" {
 		return code
 	}
+	if code, done := r.askMenu(ctx, &u.p, u.ready); done {
+		return code
+	}
 	if replace {
 		if err := r.in.UninstallTracked(ctx, was, u.have); err != nil {
 			if ctx.Err() != nil && errors.Is(err, context.Cause(ctx)) {
@@ -260,7 +270,7 @@ func (r *updateRun) installChange(ctx context.Context, u *updating, best core.Ca
 	}
 	err = r.changeProgram(r.lock, p.Name, func(q *store.Program) {
 		change(q)
-		q.Inside = u.ready.Chosen
+		q.Inside, q.Menu = u.ready.Chosen, u.p.Menu
 	})
 	if err != nil {
 		return r.fail("%v", err)

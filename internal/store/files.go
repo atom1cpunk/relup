@@ -99,8 +99,9 @@ type MenuEntry struct {
 
 // A Folder is a program's folder in Dirs.Apps, and what relup put there.
 type Folder struct {
-	Path  string `json:"path"` // "" for none
-	Files []File `json:"files"`
+	Path    string `json:"path"`    // "" for none
+	Program string `json:"program"` // the program's path in it, slash-separated
+	Files   []File `json:"files"`
 }
 
 // A File is a file relup put in a program's folder, as it was then: one

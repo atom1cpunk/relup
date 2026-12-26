@@ -313,8 +313,7 @@ func TestUpdatePackages(t *testing.T) {
 		wantVersion      string
 	}{
 		{"together", "install", "", true, exitOK, updated, 1, "2.0"},
-		{"one by one", "one by one", "y\n", true, exitOK, updated, 3, "2.0"},
-		{"no to dnf", "refuse", "n\n", true, exitFailure, failed, 1, "1.0"},
+		{"no to dnf", "refuse", "", true, exitFailure, failed, 1, "1.0"},
 		{"a script", "install", "", false, exitSkipped, strings.ReplaceAll(failed, "failed", "skipped"), 0, "1.0"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -327,8 +326,8 @@ func TestUpdatePackages(t *testing.T) {
 			}
 			defer func() { _ = stdin.Close() }()
 			code, out, stderr := w.runCtx(t.Context(), stdin, "update", "--yes")
-			if code != tt.wantCode || out != tt.wantOut || strings.Count(stderr, "dnf5 install") != tt.wantDNF {
-				t.Errorf("update = %d, %q, %q; want %d, %q, dnf %d times", code, out, stderr, tt.wantCode, tt.wantOut, tt.wantDNF)
+			if code != tt.wantCode || out != tt.wantOut || strings.Count(stderr, "dnf5 install") != tt.wantDNF || strings.Contains(stderr, "[y/N]") {
+				t.Errorf("update = %d, %q, %q; want %d, %q, dnf %d times, no question of relup's", code, out, stderr, tt.wantCode, tt.wantOut, tt.wantDNF)
 			}
 			for _, p := range []string{"pa", "pb"} {
 				if _, st := w.installed(p); st.Version != tt.wantVersion {

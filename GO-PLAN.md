@@ -64,6 +64,7 @@ These rules prevent accidents. They aren't more security layers.
 - **Several products in one repository** (Ente Auth, Ente Photos) are told apart by their tag prefix. relup asks only if more than one fits this system.
 - **Choosing the file:** for this system and processor only. The system's own package format first, then a plain program, an AppImage, an archive. relup asks only when it's truly unclear, and remembers the choice as a name pattern for later releases.
 - **Its name** is the program's own, in relup and as a command: `zen` from `zen-x86_64.AppImage`, `rg` from inside ripgrep's archive. The repository's name is used only when the file doesn't show one.
+- **Tracked but not installed** (its download failed, or the user said no to the package tool): `add` installs it.
 - **Already installed:** relup says so, tracks the copy that's there and updates it from then on.
   - **A package:** its name is read from the release's file, and its installed version from the package database.
   - **A file at `~/.local/bin/<name>`:** recognised when its SHA-256 matches a recent release's digest. Otherwise (a program that came out of an archive, or the user's own script) relup asks once before replacing it, default no; `--yes` doesn't answer it.
@@ -72,7 +73,7 @@ These rules prevent accidents. They aren't more security layers.
 
 ### 3.4 Versions
 
-- The highest version among recent releases wins, not the latest date. Drafts never count; pre-releases only if the user turned them on for that program. Tags without a version (rolling builds) aren't supported.
+- The highest version among recent releases wins, not the latest date. Drafts never count; pre-releases only if the user turned them on for that program, which `add` offers when it finds no other release. Rolling builds aren't supported: tags without a version, and those with a word like `nightly` or `twilight` before it.
 - When two versions can't be compared (Zen's `1.27b` and `1.27.1b`), the later release date wins; there's no question.
 - An installed package is compared with the version inside the downloaded package, not with the tag: LocalSend's `1.19.1` calls its package `1.19.1+66`.
 - relup never downgrades by itself.
@@ -80,15 +81,15 @@ These rules prevent accidents. They aren't more security layers.
 
 ### 3.5 Installing
 
-**Packages (`.rpm`, `.deb`, `.pkg.tar.zst`).** relup runs the system's tool on the checked files: `dnf install`, `apt-get install` or `pacman -U`. The tool has the terminal: its own list of changes, its own question, its own errors. relup doesn't judge them, and never passes a flag that answers yes or turns off one of the tool's checks. Several packages go to the tool together, for one question; if that fails, relup offers them one by one. Afterwards the package database says what is installed, and relup records that.
+**Packages (`.rpm`, `.deb`, `.pkg.tar.zst`).** relup runs the system's tool on the checked files: `dnf install`, `apt-get install` or `pacman -U`. The tool has the terminal: its own list of changes, its own question, its own errors. relup doesn't judge them, and never passes a flag that answers yes or turns off one of the tool's checks. Several packages go to the tool together, for one question. Afterwards the package database says what is installed, and relup records that.
 
 **Single files.** One program or AppImage, as `~/.local/bin/<name>`. It must be a program for this processor, an AppImage, or a script with a `#!` line. A name that would hide an existing command is refused and another is asked for.
 
 **Archives** (`.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.zip`). If the program stands alone, only it is installed. If it needs its folder (Zen), the folder goes to `~/.local/share/relup/apps/<name>-<version>/` with a link in `~/.local/bin`; a program that is a script gets a two-line starter script instead, since through a link it may not find its own files. A `.tar.xz` is unpacked with the system's `xz`. An update unpacks the new folder, switches the link or starter, then removes the old one, or leaves it for a later run while the program is still running.
 
-**Menu entries** for graphical programs, offered once. relup writes its own entry from the name, icon and file types; it never copies the program's `.desktop` file as it is. An AppImage is asked to unpack its own entry and icon; one that can't gets a plain entry with no icon.
+**Menu entries** for graphical programs, offered once. relup writes its own entry from the name, icon and file types; it never copies the program's `.desktop` file as it is. An AppImage is asked to unpack its own entry and icon; one that can't gets a plain entry with no icon. If an AppImage needs `libfuse.so.2` to start and it's missing, relup names the package that has it.
 
-When an old program folder is removed, only the files relup put there are deleted. If the program or the user added or changed anything in it, that stays, and relup says where.
+When an old program folder is removed, only the files relup put there are deleted. If the program or the user added or changed anything in it, that stays, and relup says where; empty files don't count. If the program's own file changed, it updated itself: every file relup had put there goes, changed or not.
 
 **A program that updated itself** is still the tracked program: relup updates or removes it without asking.
 
@@ -130,9 +131,9 @@ Current releases only: Fedora, Debian stable, Ubuntu (LTS and newest), Linux Min
 
 ## 4. Later, not in 0.5.0
 
-Crash recovery records; checks for missing libraries, FUSE and the Ubuntu sandbox; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures. A second source besides GitHub: not planned.
+Crash recovery records; checks for missing libraries and the Ubuntu sandbox; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures. A second source besides GitHub: not planned.
 
-What leaving them out costs: after a crash or power cut in the middle of an install, relup may not have recorded a file it had just put in place; it then treats it as already installed (§3.3). An AppImage that needs a missing library installs but doesn't start. The log doesn't have the package tool's reason for a failure, can't tell the user's "no" to it from an error, and doesn't list other packages it added or removed.
+What leaving them out costs: after a crash or power cut in the middle of an install, relup may not have recorded a file it had just put in place; it then treats it as already installed (§3.3). A program that needs a missing library (other than an AppImage's `libfuse.so.2`) installs but doesn't start. The log doesn't have the package tool's reason for a failure, can't tell the user's "no" to it from an error, and doesn't list other packages it added or removed.
 
 ## 5. How it's built
 
@@ -182,4 +183,3 @@ The first attempt spent phase 3 on signatures and keys. About 170 review finding
 ## 8. Open
 
 - The TUI's design, at the start of phase 7.
-- Zen's rolling build is now tagged `twilight-1`, which looks like a version, so `add` offers it as a second program (seen 2026-12-22).

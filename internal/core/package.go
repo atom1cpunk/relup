@@ -17,7 +17,7 @@ import (
 // own updates, or the user, may have changed it. A package that is gone is
 // the empty ProgramState, as for a program relup never installed; so is a
 // program whose command is gone from ~/.local/bin. log gets what was changed
-// outside relup.
+// outside relup; it's nil for a run that doesn't record that (RecordChanged).
 func InstalledNow(ctx context.Context, log *store.Log, sys *system.System, s store.State, name string) (store.ProgramState, error) {
 	st, ok := s.Program(name)
 	if !ok {
@@ -46,6 +46,18 @@ func InstalledNow(ctx context.Context, log *store.Log, sys *system.System, s sto
 		return otherPackage(st, p), nil // of a release relup doesn't know
 	}
 	return st, nil
+}
+
+// RecordChanged records have, which InstalledNow returned, when it's another
+// version of the package than relup recorded.
+func RecordChanged(l *store.Lock, d store.Dirs, s store.State, have store.ProgramState) error {
+	if was, _ := s.Program(have.Name); have.Package == "" || have.PackageVersion == was.PackageVersion {
+		return nil
+	}
+	return l.UpdateState(d, func(s *store.State) error {
+		s.SetProgram(have)
+		return nil
+	})
 }
 
 // otherPackage returns the record st for the installed package p, which isn't

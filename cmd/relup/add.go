@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,33 +17,62 @@ import (
 
 // cmdAdd adds a program from a github.com link or owner/repo (no search
 // yet), and installs it. It asks about the product or the file only when
-// it's unclear, and without a person that's exit 3.
+// it's unclear, and without a person that's exit 3. A program that is tracked
+// already but isn't installed (its download failed, or the user said no to
+// the package tool) is installed.
 func cmdAdd(ctx context.Context, a *app, args []string) int {
+	code, tracked := a.add(ctx, args)
+	if tracked == "" {
+		return code
+	}
+	return a.withPrograms(ctx, []string{tracked}, func(r *updateRun, us []*updating) int {
+		r.add = true
+		if us[0].out == outPending {
+			if err := r.check(ctx, us[0]); err != nil {
+				return a.fail("adding needs GitHub: %v", err)
+			}
+		}
+		if ctx.Err() == nil {
+			r.install(ctx, us)
+		}
+		if ctx.Err() != nil {
+			return exitFailure // stopped: main's exit code says how
+		}
+		if us[0].out == outCurrent {
+			a.say("%s %s is already installed; %s updates it from now on.\n", us[0].p.Name, us[0].n.best.Version, name)
+		}
+		return r.exit
+	})
+}
+
+// add is cmdAdd for a program that isn't tracked yet. For one that is, but
+// isn't installed, it only returns its name, as notInstalled.
+func (a *app) add(ctx context.Context, args []string) (code int, notInstalled string) {
 	owner, repoName, ok := github.ParseRef(args[0])
 	if !ok {
-		return a.fail("%q isn't a github.com link or owner/repo (searching by name comes in a later version)", safetext.Line(args[0]))
+		return a.fail("%q isn't a github.com link or owner/repo (searching by name comes in a later version)", safetext.Line(args[0])), ""
 	}
 	t, sys, err := a.target()
 	if err != nil {
-		return a.fail("%v", err)
+		return a.fail("%v", err), ""
 	}
 	l, err := a.lock(ctx)
 	if err != nil {
-		return a.fail("%v", err)
+		return a.fail("%v", err), ""
 	}
 	defer func() { _ = l.Release() }()
 	cfg, err := a.changingConfig(ctx, l)
 	if code, done := a.answered(err); done {
-		return code
+		return code, ""
 	}
-	_, err = a.changingState(ctx, l) // stops for a newer or damaged file before any question
+	st, err := a.changingState(ctx, l) // stops for a newer or damaged file before any question
 	if code, done := a.answered(err); done {
-		return code
+		return code, ""
 	}
 
 	s, hasToken := a.session(true, 0)
 	defer func() {
-		if ctx.Err() == nil { // stopped: nothing more is said
+		if ctx.Err() == nil && notInstalled == "" { // stopped: nothing more is said
 			a.tokenNotes(s, hasToken)
 		}
 	}()
@@ -53,18 +83,18 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	var nf *github.NotFoundError
 	switch {
 	case ctx.Err() != nil:
-		return exitFailure
+		return exitFailure, ""
 	case errors.As(err, &nf):
 		a.fail("%s/%s doesn't exist on GitHub", owner, repoName)
 		if !a.person || a.flags.yes {
-			return exitSkipped // with a person it would be a search
+			return exitSkipped, "" // with a person it would be a search
 		}
-		return exitFailure
+		return exitFailure, ""
 	case err != nil:
-		return a.fail("%v", err)
+		return a.fail("%v", err), ""
 	}
 	if repo.ID == selfRepoID {
-		return a.fail("%s updates itself: run '%s self-update'", name, name)
+		return a.fail("%s updates itself: run '%s self-update'", name, name), ""
 	}
 	full := repo.Owner + "/" + repo.Name
 
@@ -73,20 +103,33 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 		err = offline(from)
 	}
 	if ctx.Err() != nil {
-		return exitFailure // stopped: main's exit code says how
+		return exitFailure, "" // stopped: main's exit code says how
 	}
 	if err != nil {
-		return a.fail("%v", err)
+		return a.fail("%v", err), ""
 	}
 	products := core.Products(releases, t)
 	var choosable []core.Product
-	tracked := ""
+	var tracked []string
 	for _, p := range core.Choosable(products) {
 		if as := trackedAs(cfg, repo.ID, p.Prefix); as != "" {
-			tracked = as
+			tracked = append(tracked, as)
 			continue
 		}
 		choosable = append(choosable, p)
+	}
+	if len(choosable) == 0 && len(tracked) == 1 {
+		have, err := core.InstalledNow(ctx, nil, sys, st, tracked[0])
+		if err != nil {
+			return a.fail("%v", err), ""
+		}
+		i, err := core.FindProgram(cfg, tracked[0])
+		if err != nil {
+			return a.fail("%v", err), ""
+		}
+		if have.Name == "" && !cfg.Programs[i].ReportOnly {
+			return exitOK, tracked[0]
+		}
 	}
 	for _, p := range products {
 		if p.Rolling && p.HasFile {
@@ -96,10 +139,10 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	var product core.Product
 	switch len(choosable) {
 	case 0:
-		if tracked != "" {
-			return a.fail("%s is already tracked as %s", full, tracked) // refused
+		if len(tracked) > 0 {
+			return a.fail("%s is already tracked as %s", full, strings.Join(tracked, " and ")), "" // refused
 		}
-		return a.fail("no recent release of %s has a file for this system", full)
+		return a.fail("no recent release of %s has a file for this system", full), ""
 	case 1:
 		product = choosable[0]
 	default:
@@ -109,7 +152,7 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 		}
 		i, err := a.choose(ctx, full+" publishes several programs. Which one?", names)
 		if code, done := a.answered(err); done {
-			return code
+			return code, ""
 		}
 		product = choosable[i]
 	}
@@ -118,23 +161,28 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	for _, pr := range products {
 		p.Prefixes = append(p.Prefixes, pr.Prefix)
 	}
-	if product.OnlyPrereleases {
-		yes, err := a.confirm(ctx, safetext.Line(product.Name)+" has only pre-releases so far. Follow pre-releases?")
-		if code, done := a.answered(err); done {
-			return code
+	find := func() (core.Search, error) {
+		search, err := core.FindRelease(ctx, s, repo.ID, core.ReleaseOptions{Program: full, Prefix: p.Product, Prereleases: p.Prereleases}, core.Matcher(p, t))
+		if err == nil {
+			err = offline(search.From)
 		}
-		p.Prereleases = yes
+		return search, err
 	}
-
-	search, err := core.FindRelease(ctx, s, repo.ID, core.ReleaseOptions{Program: full, Prefix: p.Product, Prereleases: p.Prereleases}, core.Matcher(p, t))
-	if err == nil {
-		err = offline(search.From)
+	search, err := find()
+	if err == nil && !search.Choice.Found() && product.OnlyPrereleases {
+		p.Prereleases, err = a.followPrereleases(ctx, cmp.Or(product.Name, full))
+		if code, done := a.answered(err); done {
+			return code, ""
+		}
+		if p.Prereleases {
+			search, err = find()
+		}
 	}
 	if ctx.Err() != nil {
-		return exitFailure
+		return exitFailure, ""
 	}
 	if err != nil {
-		return a.fail("%v", err)
+		return a.fail("%v", err), ""
 	}
 	ch := search.Choice
 	var summary string
@@ -143,28 +191,34 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	case !ch.Found() && !p.Prereleases && product.OnlyPrereleases:
 		summary = "nothing to install until a release that isn't a pre-release"
 	case !ch.Found():
-		return a.fail("no release of %s has a file for this system", full)
+		return a.fail("no release of %s has a file for this system", full), ""
 	default:
 		asset, err = a.pickFile(ctx, full, ch.Best)
 		if code, done := a.answered(err); done {
-			return code
+			return code, ""
 		}
 		p.FilePattern = core.FilePattern(asset.Name, ch.Best.Version, t)
 		summary = fmt.Sprintf("%s, %s", ch.Best.Version, safetext.Line(asset.Name))
 	}
 
-	n := newProgram{repo: repo, several: len(choosable) > 1 || tracked != "", summary: summary, best: ch.Best, asset: asset, recent: search.FirstPage}
+	n := newProgram{repo: repo, several: len(choosable) > 1 || len(tracked) > 0, summary: summary, best: ch.Best, asset: asset, recent: search.FirstPage}
 	if asset.Name == "" || core.KindOfFile(asset.Name) == core.Package {
 		p.Name, err = a.programName(ctx, cfg, n, core.NameInFile(asset.Name, repo.Name), p.Product)
 		if code, done := a.answered(err); done {
-			return code
+			return code, ""
 		}
 		if code := a.track(l, p, n); code != exitOK || asset.Name == "" {
-			return code
+			return code, ""
 		}
-		return a.addPackage(ctx, l, s, sys, p, n)
+		return a.addPackage(ctx, l, s, sys, p, n), ""
 	}
-	return a.addFile(ctx, l, s, cfg, sys, p, n)
+	return a.addFile(ctx, l, s, cfg, sys, p, n), ""
+}
+
+// followPrereleases asks whether to follow the pre-releases of a product that
+// has no other recent releases.
+func (a *app) followPrereleases(ctx context.Context, product string) (bool, error) {
+	return a.confirm(ctx, safetext.Line(product)+" has only pre-releases so far. Follow pre-releases?")
 }
 
 // A newProgram is what add found out about the program it adds, or update

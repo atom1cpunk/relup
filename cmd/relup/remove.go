@@ -41,13 +41,20 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 	}
 	have, _ := st.Program(p.Name)
 	if have.Package != "" {
-		if have, err = core.InstalledNow(ctx, a.log, sys, st, p.Name); err != nil {
+		if have, err = core.InstalledNow(ctx, a.log, sys, st, p.Name); err == nil {
+			err = core.RecordChanged(l, a.dirs, st, have)
+		}
+		if err != nil {
 			return a.fail("%v", err)
 		}
 	}
 
 	if have.Package == "" && have.Command == "" {
-		yes, err := a.confirm(ctx, p.Name+" isn't installed. Stop tracking it?")
+		question := p.Name + " isn't installed. Stop tracking it?"
+		if p.ReportOnly { // it may be, but not by relup
+			question = "Stop tracking " + p.Name + "?"
+		}
+		yes, err := a.confirm(ctx, question)
 		if code, done := a.answered(err); done {
 			return code
 		}

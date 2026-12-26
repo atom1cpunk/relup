@@ -433,3 +433,12 @@ func TestDownloadLimits(t *testing.T) {
 		}
 	})
 }
+
+// TestOfflineMessage checks that the message has the cause, not the address
+// asked for.
+func TestOfflineMessage(t *testing.T) {
+	err := &UnavailableError{Offline: true, Err: fmt.Errorf("asking: %w", &url.Error{Op: "Get", URL: "https://api.github.com/x", Err: errors.New("no such host")})}
+	if got, want := err.Error(), "offline: no such host"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
+	}
+}

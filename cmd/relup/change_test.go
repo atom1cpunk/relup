@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -381,5 +382,50 @@ func TestChangeNameMenuTaken(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(entry); string(data) != "mine" {
 		t.Errorf("the user's entry is %q", data)
+	}
+}
+
+// TestChangeMenuFirst checks that the menu question of an AppImage comes
+// before the package it replaces is uninstalled: stopping there changes
+// nothing.
+func TestChangeMenuFirst(t *testing.T) {
+	w := packageWorld(t, "", "install")
+	w.vars["PATH"] = w.dirs().Bin
+	w.gh.AddRepo(githubtest.Repo{ID: 5, Owner: "o", Name: "app", Releases: []githubtest.Release{
+		{ID: 51, TagName: "v1.0", PublishedAt: testNow, Assets: []githubtest.Asset{
+			{ID: 511, Name: "app.x86_64.rpm", Data: []byte("app\t(none):1.0-1\tx86_64\n")},
+			{ID: 512, Name: "app-x86_64.AppImage", Data: elfHeader(true)},
+		}},
+	}})
+	w.answer("", "add", "o/app")
+	w.answer("1\n2\ny\n", "change", "app") // Ctrl-D at the menu question
+	if p := w.config().Programs[0]; !strings.HasPrefix(w.packages(), "app\t") || p.FilePattern != "app.x86_64.rpm" || p.Menu != "" {
+		t.Errorf("after a stop at the menu question the packages are %q, the program %+v; want nothing changed", w.packages(), p)
+	}
+	code, stderr := w.answer("1\n2\ny\ny\n", "change", "app")
+	if _, st := w.installed("app"); code != exitOK || st.Menu.Path == "" || w.packages() != "" || strings.Count(stderr, "applications menu?") != 1 {
+		t.Errorf("change = %d, %q, recorded %+v; want the AppImage with its menu entry, asked once", code, stderr, st)
+	}
+}
+
+// TestChangeProductStableFurtherBack checks that a product whose newest page
+// of releases has only pre-releases isn't said to have no other.
+func TestChangeProductStableFurtherBack(t *testing.T) {
+	w := installWorld(t)
+	files := func(id int64) []githubtest.Asset {
+		return []githubtest.Asset{{ID: id, Name: "app-linux-amd64", Data: []byte(script1)}}
+	}
+	releases := []githubtest.Release{{ID: 1, TagName: "v1.0", PublishedAt: testNow, Assets: files(1)}}
+	for i := range int64(100) {
+		releases = append(releases, githubtest.Release{ID: 1000 + i, TagName: fmt.Sprintf("lite-v2.%d", 200-i), Prerelease: i < 99, PublishedAt: testNow.Add(-time.Duration(i+1) * time.Hour), Assets: files(2000 + i)})
+	}
+	w.gh.AddRepo(githubtest.Repo{ID: 30, Owner: "o", Name: "app", Releases: releases})
+	w.answer("1\n", "add", "o/app")
+	code, stderr := w.answer("2\n1\n1\ny\n", "change", "app")
+	if p := w.config().Programs[0]; code != exitOK || p.Product != "lite-" || p.Prereleases || strings.Contains(stderr, "only pre-releases") {
+		t.Errorf("change = %d, %q, the program %+v; want lite's stable 2.101, with no question about pre-releases", code, stderr, p)
+	}
+	if _, st := w.installed("app"); st.Version != "2.101" {
+		t.Errorf("installed %q, want 2.101", st.Version)
 	}
 }

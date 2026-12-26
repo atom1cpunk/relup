@@ -1,7 +1,10 @@
 package install
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -40,6 +43,18 @@ func AppImageMenu(ctx context.Context, path, dir string) (m Menu, graphical bool
 		return Menu{}, true, nil
 	}
 	return unpackMenu(ctx, path, dir)
+}
+
+// NeedsFUSE reports whether the AppImage f needs the library libfuse.so.2 to
+// start. The older of the two programs an AppImage begins with loads it, and
+// has its name in its first 200 KB; the newer one has its own copy.
+func NeedsFUSE(f io.ReaderAt) (bool, error) {
+	start := make([]byte, 256<<10)
+	n, err := f.ReadAt(start, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	return bytes.Contains(start[:n], []byte("libfuse.so.2")), nil
 }
 
 func unpackMenu(ctx context.Context, path, dir string) (m Menu, graphical bool, err error) {

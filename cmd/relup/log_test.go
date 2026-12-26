@@ -119,16 +119,19 @@ func TestLogPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.put(dnf, "#!/bin/sh\nprintf 'pa\\t(none):2.0-1\\tx86_64\\npb\\t(none):1.0-1\\tx86_64\\n' > \"$HOME/rpmdb\"\nexit 7\n")
-	code, stderr := w.answer("n\n", "update", "--quiet")
+	code, stderr := w.answer("", "update", "--quiet")
 	if code != exitFailure || !strings.HasSuffix(stderr, "Log: "+w.dirs().LogFile()+"\nThe package tool's log: /var/log/dnf5.log\n") {
 		t.Errorf("update = %d, %q; want both logs named", code, stderr)
 	}
 	wantLog(t, w.logText(), "pa: giving package pa to dnf, 1.0-1 → 2.0-1", "pb: giving package pb to dnf, 1.0-1 → 2.0-1",
 		"pa: installed 2.0-1 (dnf exit 7)", "pb: not updated: 1.0-1 is installed (dnf exit 7)",
-		"you said no: The packages weren't all installed. Try them one by one?",
 		"pa: result: updated (before: 1.0, release chosen: 2.0)", "pb: result: failed (before: 1.0, release chosen: 2.0)", "finished, exit 1")
 	w.setPackages("pa\t(none):3.0-1\tx86_64\n")
 	w.run("list")
+	if text := w.logText(); strings.Contains(text, "changed outside") {
+		t.Errorf("list, which records nothing, logged a change:\n%s", text)
+	}
+	w.run("update")
 	wantLog(t, w.logText(), "pa: changed outside relup: 2.0-1 → 3.0-1", "pb: changed outside relup: package pb is not installed now, it was 1.0-1")
 }
 
@@ -418,7 +421,7 @@ func TestLogDanglingLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.logText()
-	w.run("list")
+	w.run("update")
 	_, err := os.Lstat(filepath.Join(w.dirs().Bin, "app"))
 	if text := w.logText(); err == nil && strings.Contains(text, "~/.local/bin/app is gone") {
 		t.Errorf("~/.local/bin/app is there, its folder is gone, but the log says:\n%s", text)
@@ -449,5 +452,23 @@ func TestLogNoPersonReason(t *testing.T) {
 	w.run("add", "o/send")
 	if _, out, _ := w.run("log", "send"); !strings.Contains(out, "needs a person") {
 		t.Errorf("log send doesn't say why it wasn't installed:\n%s\n%s", out, w.logText())
+	}
+}
+
+// TestLogChangedOnce checks that a package the system updated is logged once,
+// and that the record has its version from then on.
+func TestLogChangedOnce(t *testing.T) {
+	w := packageWorld(t, thisPackage, "refuse")
+	w.mustAdd("send")
+	w.setPackages(newerPackage)
+	w.logText()
+	w.run("update")
+	wantLog(t, w.logText(), "send: changed outside relup: 1.19.1+66-66.fc45 → 1.20.0+70-70.fc45")
+	if _, st := w.installed("send"); st.PackageVersion != "1.20.0+70-70.fc45" || st.Version != "1.20.0+70" || st.SHA256 != "" {
+		t.Errorf("recorded %+v; want the installed package, of no known release", st)
+	}
+	w.run("update")
+	if text := w.logText(); strings.Contains(text, "changed outside") {
+		t.Errorf("the same change is logged again:\n%s", text)
 	}
 }

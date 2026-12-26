@@ -14,7 +14,7 @@ import (
 
 // Fake package tools. A package file is one line, "name<tab>version<tab>arch";
 // the database is a file of such lines. dnf5 does what the file "dnf" says:
-// install, refuse, as when the user answers no, or install only "one by one".
+// install, or refuse, as when the user answers no.
 const (
 	fakeRPM = `db="$HOME/rpmdb"
 case "$1" in
@@ -28,7 +28,6 @@ esac`
 echo "dnf5 $1"
 [ "$(cat "$HOME/dnf")" = refuse ] && exit 1
 [ "$1" = remove ] && { grep -v "^${2%.*}	" "$db" > "$db.new"; mv "$db.new" "$db"; exit 0; }
-[ "$(cat "$HOME/dnf")" = "one by one" ] && [ $# -gt 2 ] && exit 1
 shift
 for file; do
 	name=$(cut -f1 "$file")

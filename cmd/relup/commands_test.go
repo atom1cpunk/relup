@@ -39,6 +39,7 @@ type world struct {
 	tty        *bytes.Buffer // that terminal's screen, when set
 	stdin      string
 	tools      *system.Tools // the package tools, when a test needs them
+	libs       string        // the folder of the system's libraries
 	version    buildVersion  // relup's own; testRelease when not set
 }
 
@@ -95,7 +96,7 @@ func (w *world) runCtx(ctx context.Context, stdin io.Reader, args ...string) (in
 			RootCAs: w.gh.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
 		},
 		detect: func() (*system.System, error) {
-			return &system.System{OS: system.OSRelease{ID: "fedora", VersionID: "45", PrettyName: "Fedora Linux 45"}, Format: system.RPM, Arch: "x86_64", Tools: w.tools}, nil
+			return &system.System{OS: system.OSRelease{ID: "fedora", VersionID: "45", PrettyName: "Fedora Linux 45"}, Format: system.RPM, Arch: "x86_64", Tools: w.tools, Libs: w.libs}, nil
 		},
 		readSecret: func(context.Context) (string, error) { return w.stdin, nil },
 		lockWait:   300 * time.Millisecond,
@@ -168,7 +169,7 @@ func TestAdd(t *testing.T) {
 		t.Errorf("the program = %+v", p)
 	}
 
-	// Again: refused, already tracked; nothing changes.
+	// Again: refused, already installed; nothing changes.
 	code, _, stderr = w.run("add", "keepassxreboot/keepassxc")
 	if code != exitFailure || !strings.Contains(stderr, "already tracked as keepassxc") {
 		t.Errorf("add again = %d, %q; want refused, already tracked", code, stderr)

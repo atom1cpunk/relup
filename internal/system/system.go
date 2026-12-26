@@ -76,6 +76,19 @@ type System struct {
 	Format Format
 	Arch   string // in Format's spelling; runtime.GOARCH's for None
 	Tools  *Tools
+	Libs   string // the folder of the system's libraries
+}
+
+// PackageForFUSE returns the package that has the library libfuse.so.2, or ""
+// when the library is there.
+func (s *System) PackageForFUSE() string {
+	if s.Format != RPM {
+		return ""
+	}
+	if _, err := os.Stat(filepath.Join(s.Libs, "libfuse.so.2")); err == nil {
+		return ""
+	}
+	return "fuse-libs"
 }
 
 // Detect reads which system this is.
@@ -92,7 +105,7 @@ func Detect() (*System, error) {
 }
 
 func detect(osr OSRelease, tools *Tools, goarch string) *System {
-	s := &System{OS: osr, Format: FormatOf(osr), Tools: tools}
+	s := &System{OS: osr, Format: FormatOf(osr), Tools: tools, Libs: "/usr/lib64"}
 	for _, name := range s.Format.tools() {
 		if _, err := tools.Path(name); err != nil {
 			s.Format = None

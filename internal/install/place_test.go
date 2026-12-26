@@ -113,6 +113,12 @@ func TestRemoveFolder(t *testing.T) {
 			map[string]string{"zen-1": "folder", "zen-1/zen": "folder", "zen-1/zen/lib": "folder", "zen-1/zen/lib/mine": "-rw------- m"}},
 		{"a file changed, its size the same", func(t *testing.T, f string) { write(t, filepath.Join(f, "zen", "lib", "data"), "DATA", 0o644) },
 			map[string]string{"zen-1": "folder", "zen-1/zen": "folder", "zen-1/zen/lib": "folder", "zen-1/zen/lib/data": "-rw-r--r-- DATA"}},
+		{"an empty file added", func(t *testing.T, f string) { write(t, filepath.Join(f, "zen", ".parentlock"), "", 0o600) }, map[string]string{}},
+		{"the program updated itself", func(t *testing.T, f string) {
+			write(t, filepath.Join(f, "zen", "zen"), "newer program", 0o755)
+			write(t, filepath.Join(f, "zen", "lib", "data"), "newer data", 0o644)
+			write(t, filepath.Join(f, "zen", "mine"), "m", 0o600)
+		}, map[string]string{"zen-1": "folder", "zen-1/zen": "folder", "zen-1/zen/mine": "-rw------- m"}},
 		{"a file gone", func(t *testing.T, f string) {
 			if err := os.Remove(filepath.Join(f, "zen", "zen")); err != nil {
 				t.Fatal(err)

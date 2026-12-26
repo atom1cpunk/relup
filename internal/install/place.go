@@ -136,7 +136,7 @@ func (p Places) PlaceFolder(unpacked, program, name, version string) (store.Fold
 	if err := p.Log.Change("create", "folder "+folder, func() error { return os.Rename(unpacked, folder) }); err != nil {
 		return fail(err)
 	}
-	return store.Folder{Path: folder, Files: files}, nil
+	return store.Folder{Path: folder, Program: program, Files: files}, nil
 }
 
 // LinkCommand makes the command name a link to the program at target,
@@ -260,9 +260,11 @@ func list(folder fs.FS) ([]store.File, error) {
 	return files, err
 }
 
-// RemoveFolder removes a program's folder: the files relup put there, and
-// the folders that leaves empty. What was added or changed since stays, and
-// left is true. A folder that is gone already is no error.
+// RemoveFolder removes a program's folder: the files relup put there, empty
+// files, and the folders that leaves empty. What was added or changed since
+// stays, and left is true. When the program itself changed, it updated
+// itself: the changed files are its own then, and go too. A folder that is
+// gone already is no error.
 func (p Places) RemoveFolder(f store.Folder) (left bool, err error) {
 	if filepath.Dir(f.Path) != filepath.Clean(p.Apps) {
 		return false, fmt.Errorf("removing %s: it isn't in %s", f.Path, p.Apps)
@@ -302,9 +304,18 @@ func (p Places) removeFolder(f store.Folder) (left bool, err error) {
 	for _, f := range f.Files {
 		ours[f.Path] = f
 	}
+	changed := func(f store.File) bool {
+		was := ours[f.Path]
+		return f.Size != was.Size || f.Link != was.Link || !f.ModTime.Equal(was.ModTime)
+	}
+	updatedItself := slices.ContainsFunc(now, func(n store.File) bool { return n.Path == f.Program && changed(n) })
+	if updatedItself {
+		p.Log.Printf("%s updated itself", filepath.Join(folder, filepath.FromSlash(f.Program)))
+	}
 	for _, f := range now {
-		was, ok := ours[f.Path]
-		if !ok || f.Size != was.Size || f.Link != was.Link || !f.ModTime.Equal(was.ModTime) {
+		_, known := ours[f.Path]
+		empty := f.Size == 0 && f.Link == ""
+		if !empty && (!known || changed(f) && !updatedItself) {
 			left = true
 			p.Log.Debugf("left %s: added or changed since", filepath.Join(folder, filepath.FromSlash(f.Path)))
 			continue

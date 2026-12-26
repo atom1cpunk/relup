@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -326,5 +327,88 @@ func TestAddOwnNameHidden(t *testing.T) {
 	code, _, stderr := w.run("add", "o/cargo-release", "--yes")
 	if body, _ := w.installed("cargo-release"); body == "" {
 		t.Errorf("add = %d, %q; want cargo-release installed", code, stderr)
+	}
+}
+
+// TestAddAgain checks that add installs a program that is tracked but isn't
+// installed, without asking, and nothing else that is tracked.
+func TestAddAgain(t *testing.T) {
+	w := installWorld(t)
+	w.addOnly("o/tool")
+	code, stderr := w.answer("", "add", "o/tool")
+	if body, st := w.installed("tool"); code != exitOK || body != script2 || st.Version != "2.0" || strings.Contains(stderr, "[y/N]") {
+		t.Errorf("add of a tracked program = %d, %q, installed %q; want 2.0, with no question", code, stderr, body)
+	}
+	if n := len(w.config().Programs); n != 1 {
+		t.Errorf("%d programs tracked, want 1", n)
+	}
+	if code, stderr := w.answer("", "add", "o/tool"); code != exitFailure || !strings.Contains(stderr, "already tracked as tool") {
+		t.Errorf("add of an installed program = %d, %q; want it refused", code, stderr)
+	}
+
+	usr := filepath.Join(t.TempDir(), "usr")
+	w.put(filepath.Join(usr, "old"), "the distribution's")
+	w.vars["PATH"] += ":" + usr
+	w.mustAdd("old")
+	if code, stderr := w.answer("", "add", "o/old"); code != exitFailure || !strings.Contains(stderr, "already tracked as old") {
+		t.Errorf("add of a program that is only reported = %d, %q; want it refused", code, stderr)
+	}
+}
+
+// TestAddAgainPackage checks add after a no to dnf.
+func TestAddAgainPackage(t *testing.T) {
+	w := packageWorld(t, "", "refuse")
+	w.answer("", "add", "o/send")
+	w.put(filepath.Join(w.home, "dnf"), "install")
+	code, stderr := w.answer("", "add", "o/send")
+	if _, st := w.installed("send"); code != exitOK || st.Version != "1.19.1" || strings.Contains(stderr, "[y/N]") {
+		t.Errorf("add after a no to dnf = %d, %q, recorded %+v; want it installed", code, stderr, st)
+	}
+}
+
+// TestAddStableFurtherBack checks a program whose newest page of releases has
+// only pre-releases, as PCSX2's has: its stable release is found.
+func TestAddStableFurtherBack(t *testing.T) {
+	w := installWorld(t)
+	var releases []githubtest.Release
+	for i := range int64(101) {
+		releases = append(releases, githubtest.Release{ID: 1000 + i, TagName: fmt.Sprintf("v2.9.%d", 200-i), Prerelease: i < 100, PublishedAt: testNow.Add(-time.Duration(i) * time.Hour),
+			Assets: []githubtest.Asset{{ID: 2000 + i, Name: "emu-linux-amd64", Data: []byte(script1)}}})
+	}
+	w.gh.AddRepo(githubtest.Repo{ID: 30, Owner: "o", Name: "emu", Releases: releases})
+	code, stderr := w.answer("", "add", "o/emu")
+	if _, st := w.installed("emu"); code != exitOK || st.Version != "2.9.100" || strings.Contains(stderr, "pre-releases") || w.config().Programs[0].Prereleases {
+		t.Errorf("add = %d, %q, installed %q; want the stable 2.9.100, with no question", code, stderr, st.Version)
+	}
+}
+
+// TestAddNeedsFUSE checks that relup says when an AppImage can't start without
+// a package that isn't installed.
+func TestAddNeedsFUSE(t *testing.T) {
+	const line = "zen needs the package fuse-libs to start."
+	for _, tt := range []struct {
+		name, runtime string
+		installed     bool
+		want          bool
+	}{
+		{"needed, and missing", "error loading libfuse.so.2", false, true},
+		{"needed, and there", "error loading libfuse.so.2", true, false},
+		{"not needed", "libfuse", false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := installWorld(t)
+			w.libs = t.TempDir()
+			if tt.installed {
+				w.put(filepath.Join(w.libs, "libfuse.so.2"), "")
+			}
+			w.addRelease(30, "desktop", "zen-x86_64.AppImage", append(elfHeader(true), tt.runtime...))
+			code, _, stderr := w.run("add", "o/desktop", "--yes")
+			if code != exitOK || strings.Contains(stderr, line) != tt.want {
+				t.Errorf("add = %d, %q; want %q said: %v", code, stderr, line, tt.want)
+			}
+			if text := w.logText(); strings.Contains(text, line) != tt.want {
+				t.Errorf("the log has %q: %v, want %v", line, !tt.want, tt.want)
+			}
+		})
 	}
 }
