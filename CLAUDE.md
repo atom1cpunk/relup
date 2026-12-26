@@ -18,7 +18,7 @@ relup installs the newest versions of programs straight from their GitHub releas
 
 ## Files
 
-- On `main` (and, through rebasing, on `go`): `relup`, `README.md` (short), `docs/*.md` (`using-relup`, `adding-programs`, `single-file-programs`, `verification`, `configuration`), `CHANGELOG.md` (Keep a Changelog), `CONTRIBUTING.md` (Bash tests and Bash rules), `LICENSE`, `docs/*.png`, `tests/`, `.claude/hooks/check-relup.sh` (`bash -n` and `shellcheck` after every edit of `relup`), `.github/workflows/tests.yml`.
+- On `main` (and, through rebasing, on `go`): `relup`, `README.md` (short), `docs/*.md` (`using-relup`, `adding-programs`, `single-file-programs`, `verification`, `configuration`), `CHANGELOG.md` (Keep a Changelog), `CONTRIBUTING.md` (Bash tests and Bash rules), `LICENSE`, `docs/*.png` (`main` only), `tests/`, `.claude/hooks/check-relup.sh` (`bash -n` and `shellcheck` after every edit of `relup`), `.github/workflows/tests.yml`.
 - Only on `go` (they reach `main` with 0.5.0): `GO-PLAN.md` (the 0.5.0 plan), `LIVE-CHECKLIST.md` (the checks done by hand before each pre-release), the Go code (`go.mod`, `cmd/relup/`, `internal/`), `.golangci.yml`, `.claude/hooks/check-go.sh` (`gofmt` and `golangci-lint` on the package after every edit of a Go file), `.claude/skills/fresh-review/` (the review in a fresh helper), `.github/workflows/go.yml`. Public: no personal details or machine-specific notes.
 - Not committed: `TODO.md` (the user's notes; at the start of a session sort its Inbox with the user: decisions into this file or `GO-PLAN.md`, finished items out), `LANGUAGE-SURVEY.md`, `GO-VS-RUST.md` (background only).
 

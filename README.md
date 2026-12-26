@@ -1,139 +1,88 @@
 # relup
 
-*Update programs installed from GitHub releases, one at a time or all at once.*
+*Installs the newest versions of programs straight from their GitHub releases.*
 
-An interactive Bash tool that keeps programs you installed by hand up to date, straight from their GitHub releases.
+You choose a program; relup gets its newest release from the project on GitHub, checks the download, and installs it, without waiting for your distribution's package manager or software store. After that, one command updates everything you installed this way.
 
-If you download `.rpm` packages, AppImages or single executables from GitHub release pages instead of using a package repository, `relup` remembers where each one came from, tells you when a newer release exists, and updates one program or all of them in a single step. It can even keep itself up to date.
+> **Status:** 0.5.0 is a new program, written in Go, and this is its first alpha. It works on **Fedora, x86_64**. Expect rough edges. The stable version is [0.4.1](https://github.com/atom1cpunk/relup/tree/v0.4.1), the older Bash program, which gets security fixes only.
 
-> **Status:** early development (v0.4.1). It installs **`.rpm` packages via `dnf`** (Fedora, RHEL and relatives) and **single-file programs** (AppImages, executables, scripts, also when packed in a `.zip`, `.tar.gz` or `.tar.xz` archive). Other package formats are planned, see the [roadmap](#roadmap). GitHub is the only release source.
+## What it does
 
-## Features
+- **Adds a program from a link.** Give it a GitHub link or `owner/repo`; relup picks the file for your system and asks only when the choice is unclear.
+- **Installs packages and single files.** `.rpm` packages go through `dnf`, which shows its own list and asks its own question. Programs, AppImages and archives go into your home folder, without root.
+- **Updates one program or all of them**, in one command.
+- **Leaves you in control.** Pin a version, go back to an older one, skip one, or only be told about new ones.
+- **Keeps its hands off your settings.** relup only replaces or deletes the program itself and the menu entry and icon it added.
 
-- **Guided setup with almost no typing.** Paste a GitHub URL, type `owner/repo`, or just the program's name. `relup` works out the rest, notices a copy you already have, and asks once before saving.
-- **Two kinds of programs.** System packages (`.rpm`, installed with `dnf`) and [single-file programs](docs/single-file-programs.md) (AppImages, executables, scripts, installed into a folder like `~/.local/bin`).
-- **Verified downloads.** Checksums, OpenPGP signatures and GitHub's immutable releases (see [below](#how-relup-keeps-you-safe)).
-- **Update one or all.** Interactive menu or plain commands, with a dry run that shows exactly what would happen.
-- **Gentle on GitHub's rate limit.** Answers are cached, and you can reuse your `gh` login.
-- **Plain-text config.** One small file per program, parsed as data and never executed.
+relup is not a package manager: it resolves no dependencies (`dnf` does that for packages; the one exception is what an AppImage needs to start), and GitHub is its only source.
 
-## Requirements
+## Install the alpha
 
-- Bash 4.4 or newer, `curl`, `jq` and `sha256sum`
-- For `.rpm` programs: `rpm` and `dnf`, with `sudo` access
-- For signature checks: `gpg` and `gpgv` (package `gnupg2`, on every Fedora system)
-
-On Fedora: `sudo dnf install curl jq` (the rest is normally already present).
-
-## Install
+relup is one file and needs nothing else, except `xz` to unpack `.tar.xz` archives. Download `relup-0.5.0-alpha.1-linux-amd64` from the [releases page](https://github.com/atom1cpunk/relup/releases), then:
 
 ```bash
-git clone https://github.com/atom1cpunk/relup.git
-cd relup
-install -m 755 relup ~/.local/bin/relup     # make sure ~/.local/bin is in your PATH
+sha256sum relup-0.5.0-alpha.1-linux-amd64    # compare with the digest on the releases page
+mkdir -p ~/.local/bin
+install -m 755 relup-0.5.0-alpha.1-linux-amd64 ~/.local/bin/relup-next
+relup-next --version
 ```
+
+The name `relup-next` keeps it apart from 0.4.x, so you can have both. They don't share their lists of programs, and the alpha imports nothing from 0.4.x. This documentation, and relup's own messages, write `relup`: type `relup-next` instead.
+
+`relup-next self-update` installs the next pre-release when there is one.
 
 ## Quick start
 
-Run `relup`. On first run it offers to add your first program: paste a release page such as `https://github.com/localsend/localsend/releases`, type `owner/repo`, or type the program's name to search GitHub.
+```bash
+relup add https://github.com/localsend/localsend    # a link, or: relup add localsend/localsend
+relup check                                         # what's new?
+relup update                                        # update everything
+relup remove localsend
+```
 
-<p align="center">
-  <img src="docs/add-program.png" alt="The first step of adding a program: relup asks for a GitHub address, owner/repo or the program's name to look it up, with b for the menu and q to quit" width="720">
-</p>
-
-`relup` picks the latest release, the right file for your system and CPU, and the package or command name. It also tells you if the program is already installed. Then it shows a summary and asks one question, such as **Install and track this program? [Y/n, c = change]**. Press `c` to pick another version, file or command name. [Adding programs](docs/adding-programs.md) explains every step.
-
-Once you track programs, `relup` opens the main menu:
-
-<p align="center">
-  <img src="docs/main-menu.png" alt="The relup main menu: check for updates, update one or all programs, list, add, edit, uninstall, settings, quit" width="720">
-</p>
-
-Every question shows its default in brackets (Enter accepts it). `q` cancels at any question; in the menu, `b` goes back to the menu.
+`add` downloads and installs the program straight away. If you already have it, relup says so and updates that copy from then on.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `relup` | Open the interactive menu |
-| `relup add [URL\|owner/repo\|name]` | Start tracking a program (guided) |
-| `relup list` | List tracked programs, installed versions, install dates and what was verified (works offline) |
-| `relup check` | Compare installed and latest versions for every program |
-| `relup update <id>` | Update one program |
-| `relup update --all` | Update every program that has a newer release |
-| `relup update <id> --dry-run` | Show what an update would do, without downloading or installing (also with `--all`; short form `-n`) |
-| `relup edit <id>` | Edit a program's config in `$VISUAL` / `$EDITOR` |
-| `relup remove <id>` | Uninstall a program and/or stop tracking it |
-| `relup config` | Edit `relup`'s own settings |
-| `relup --help`, `relup --version` | Help and version |
+| `relup add <link \| owner/repo>` | Add a program and install it |
+| `relup list` | Show your programs and their versions, without asking GitHub |
+| `relup check` | Ask GitHub what's new; changes nothing |
+| `relup update [program…]` | Update the named programs, or all of them |
+| `relup remove <program>` | Uninstall a program, or only stop tracking it |
+| `relup pin <program> [version]` | Hold a program at its version, or install another version and hold that |
+| `relup unpin <program>` | Release a pinned program |
+| `relup skip <program> <version>` | Pass over one version |
+| `relup change <program>` | Change its file, product, pre-releases or name, or only report new versions |
+| `relup info [program]` | Everything about a program; without one, about this system |
+| `relup log [program]` | What relup did lately, or everything it did with one program |
+| `relup token set`, `relup token remove` | Set or remove a GitHub token |
+| `relup self-update` | Update relup itself |
 
-`relup check` exits with **0** when everything is up to date, **10** when updates are available and **1** when a program could not be checked. Run in a terminal, it offers to install what it found; in a script it never installs anything. [Using relup](docs/using-relup.md) shows the menu, `list`, `check` and a dry run in detail.
+Every command takes `--yes`, `--quiet`, `--no-color`, `--debug`, `--help` and `--version`. [Using relup](docs/using-relup.md) explains the commands, scripts and exit codes.
 
-### Unattended use and `-y`
+## What it checks
 
-`-y` / `--yes` answers yes to ordinary questions. These always ask, even with `-y`:
+**The file relup installs is the file GitHub lists for the program you chose.** Downloads use HTTPS only, and each file's SHA-256 must equal the digest GitHub lists for it. If it differs, nothing is installed.
 
-- uninstalling a program, or replacing its config;
-- installing a download that has no published checksum;
-- trusting a signing key, or installing a release that is no longer signed or no longer immutable;
-- replacing a file `relup` didn't install whose version it can't tell.
+relup doesn't judge whether a project can be trusted: whoever controls a project's GitHub account can publish a bad release, and relup would install it. Only add projects you trust. [Verification](docs/verification.md) has the details.
 
-With no input to answer a question (for example `relup -y update --all` from cron), the answer is **no**: that program is skipped, the others carry on, and `relup` exits with an error so the skipped program doesn't go unnoticed. Run `relup update <id>` once in a terminal to answer it. For a trusted program that publishes no checksum, set `VERIFY_CHECKSUM='skip'` in its config.
+## Not there yet
 
-## How relup keeps you safe
+- Searching by name (`relup add localsend`)
+- Debian, Ubuntu, Linux Mint and Arch
+- A full-screen interface
 
-- **Checksums.** Every download is checked against the SHA-256 digest GitHub lists for it, or a checksum file in the same release. A mismatch always blocks the install.
-- **Signatures.** For projects that sign their releases with OpenPGP, `relup` shows you the key once. After you confirm its fingerprint, it installs only releases signed with that key.
-- **Immutable releases.** `relup` tells you when a release's files can't have been changed after publishing. It warns if a project that used immutable releases stops.
-- **Nothing is ever downgraded, and nothing unknown is ever run.** A file `relup` finds on disk is identified by its checksum, never by running it.
-
-[Verification](docs/verification.md) explains each check, what it does and doesn't protect against, and how a release is chosen.
-
-## Configuration
-
-Each tracked program has a small file in `~/.config/relup/apps.d/`, written by `relup add`:
-
-```ini
-NAME='Ente Auth'
-SOURCE='github'
-REPO='ente-io/ente'
-TAG_PREFIX='auth-v'
-ASSET_REGEX='(x86_64|amd64).*\.rpm$'
-INSTALL='rpm'
-PKG='enteauth'
-VERIFY_CHECKSUM='auto'
-VERIFY_SIGNATURE='auto'
-```
-
-Edit it with `relup edit <id>`, and `relup`'s own settings with `relup config`. [Configuration](docs/configuration.md) lists every key and setting, where files are kept, and how to use a GitHub token.
-
-To keep `relup` itself up to date: `relup add atom1cpunk/relup`.
+These are planned for 0.5.0, in that order.
 
 ## More documentation
 
-- [Using relup](docs/using-relup.md): the menu, listing, checking, previewing and removing
-- [Adding programs](docs/adding-programs.md): the add wizard, searching by name, versions and pre-releases, copies you already have
-- [Single-file programs](docs/single-file-programs.md): AppImages, executables, archives
-- [Verification](docs/verification.md): checksums, signatures, immutable releases, version comparison
-- [Configuration](docs/configuration.md): program configs, settings, files, rate limits and tokens
-- [Contributing](CONTRIBUTING.md): running the tests
-
-## Roadmap
-
-Planned:
-- More signature formats: minisign and similar
-- A tidier main menu with a short status line (programs tracked, last check)
-- A first-run settings wizard, and restoring the default settings
-- More install types (`.deb`)
-- Logging
-- Pin / skip a version, and keep the previous version for rollback
-- Checking several programs in parallel
-
-**GitHub is the only release source.** Other sources, such as GitLab, are not planned until `relup`'s features and design have settled.
-
-## Security notes
-
-`relup` runs `sudo dnf install`, `upgrade` and `remove` on `.rpm` files, and copies single-file programs into a folder (using `sudo` only if that folder isn't writable), in both cases from the repositories you configure. Only track projects you trust. With `USE_GH_AUTH=yes`, `relup` borrows your `gh` login for read-only GitHub API requests.
+- [Using relup](docs/using-relup.md): every command, the log, scripts, exit codes
+- [Adding programs](docs/adding-programs.md): how relup chooses the file and the name, and programs you already have
+- [Packages, single files and archives](docs/single-file-programs.md): what is installed where, menu entries, and AppImages that don't start
+- [Verification](docs/verification.md): what is checked, and what isn't
+- [Configuration](docs/configuration.md): relup's files, the GitHub token
 
 ## License
 

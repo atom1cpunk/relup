@@ -1,65 +1,92 @@
 # Using relup
 
-## The menu
+Back to the [README](../README.md).
 
-Running `relup` with no command opens the main menu once you track at least one program:
+A program is named as `relup list` shows it (`localsend`), or by its repository (`localsend/localsend`) when only one of your programs comes from there.
 
-<p align="center">
-  <img src="main-menu.png" alt="The relup main menu: check for updates, update one or all programs, list, add, edit, uninstall, settings, quit" width="720">
-</p>
+## Seeing what you have
 
-The menu stays at the top of a cleared screen (set `CLEAR_SCREEN=no` to keep earlier output). Every question in the menu, including yes/no questions, also accepts `b` to drop what you are doing and go straight back to the menu, and `q` to quit `relup`. The hint is shown next to each question. After each job, `relup` waits so you can read the output, then lets you return to the menu (Enter) or quit (`q`).
+- **`relup list`** shows each program's repository, installed version, the newest version known, and when that was last checked. It doesn't ask GitHub, so it works offline.
+- **`relup check`** asks GitHub what's new for every program. It changes nothing. Offline, or at GitHub's limit, it shows the saved answers with their age.
+- **`relup info <program>`** shows everything about one program: its choices, what's installed, every file relup manages for it, and whether the download matched GitHub's digest. **`relup info`** alone shows your system and where relup keeps its files.
 
-While `relup` asks GitHub about your programs (checking or updating), a status line shows which program it is on, for example `Checking for updates 2/5: localsend...`. It disappears when the results appear.
+A `-` means "none" or "not known".
 
-## Listing tracked programs
+## Updating
 
-`relup list` (or option 4 in the menu) shows every program you track, where it comes from, the installed version and date, and what was verified when `relup` last installed it:
+`relup update` updates every program that's installed; `relup update localsend gum` only those. relup downloads and checks everything first, then installs the single files, then the packages. Several packages go to `dnf` together, so there's one list and one question. If one program fails, the others still go on.
 
-- `signature`: signed by the key you trust;
-- `immutable`: an immutable release whose checksum matched;
-- `checksum`;
-- `none`;
-- `-` when nothing is recorded yet.
+If you answer no to `dnf`, those packages stay as they are, and relup says which versions you still have. To install only one of several, name it: `relup update gum`.
 
-It works offline. Options 6 and 7 show the same list and then ask which program to edit or uninstall:
+A named program that isn't installed is offered. relup never replaces a version with an older one by itself.
 
-<p align="center">
-  <img src="list-installed.png" alt="The list of tracked programs with id, name, GitHub repository, installed version and install date, followed by the question which program to pick" width="720">
-</p>
+## Holding a version
 
-## Checking for updates
+- **`relup pin gum`** holds gum at the installed version. **`relup pin gum 2.0.0`** installs 2.0.0, older or newer, and holds it. `update` leaves a pinned program alone.
+- **`relup unpin gum`** releases it; the next `update` installs the newest version.
+- **`relup skip gum 2.0.2`** passes over that one version. The next one is offered as usual.
 
-`relup check` (or option 1 in the menu) compares what you have installed with the latest release of every tracked program:
+A pin holds back relup only. If your distribution also provides the package, the system's own updates can still change it.
 
-<p align="center">
-  <img src="check-for-updates.png" alt="relup check output: a table of tracked programs with installed version, latest version, release date, install date and status, all up to date" width="720">
-</p>
+## Changing a program's choices
 
-- **RELEASED** is the date the latest release was published on GitHub.
-- **INSTALLED ON** is when the program was installed or last upgraded.
-- Build suffixes are ignored when comparing, so `1.19.0+65` installed counts as up to date against a `1.19.0` release (as with `localsend` above). See [how versions are compared](verification.md#how-a-release-is-chosen).
+`relup change <program>` asks what to change:
 
-When updates are found, `relup` offers to install them straight away: `Update localsend to 1.20.0 now?`, or `Update all 2 (…) now?` for several. It only asks in the menu or when you run `relup check` yourself in a terminal, and `-y` never answers it, so `relup check` in a script or cron job never installs anything.
+- **The file**: another file of the newest release, such as an AppImage instead of an `.rpm`.
+- **The program in the repository**, when it publishes several.
+- **Pre-releases**: follow them or not.
+- **The name**, and with it the command.
+- **New versions**: install them, or only report them.
 
-`relup check` ends with an exit code that scripts can use: **0** everything is up to date, **10** updates are available, **1** at least one program could not be checked.
+A new file is downloaded and checked before anything changes. When a package is involved, the old one is uninstalled before the new one is installed, so you never have both. The program's settings stay.
 
-## Previewing an update
+## Removing
 
-`relup update --all --dry-run` (or `relup update <id> --dry-run`, short form `-n`) shows what would happen and changes nothing:
+`relup remove <program>` asks one question: uninstall it, or stop tracking it and leave the program where it is. Uninstalling deletes the program and the menu entry and icon relup added; packages are removed with `dnf`. **Your settings and data are never touched.** A program that runs from its own folder has to be closed first.
 
-```
-Relup: 0.4.0 -> 0.4.1  (released 2026-12-12)
-  File:      relup (170 KB)
-  From:      https://github.com/atom1cpunk/relup/releases/download/v0.4.1/relup
-  Checksum:  sha256 digest published by GitHub
-  Signature: none published
-  Release:   immutable on GitHub (its files can't be changed after publishing)
-  Would run: install -m 755 <downloaded relup> /home/you/.local/bin/relup
-```
+## Updating relup
 
-Nothing is downloaded or installed, and no prompts appear. It also tells you how a missing checksum would be handled (`none published; you would be asked before installing`), which makes it a quick way to test a new program's configuration. A dry run may still refresh the local GitHub cache.
+`relup self-update` replaces relup with its newest release, after the same check as for any program, and only if the new version starts. `check` and `update` tell you when there is one; relup never updates itself unasked. A pre-release is updated to the next pre-release or release.
 
-## Removing a program
+## The log
 
-`relup remove <id>` (or option 7 in the menu) asks whether to uninstall the program and delete its config, or only delete the config (the program stays installed). Either way it asks for confirmation, even with `-y`. The signing key you trusted for the program is deleted with its config, unless another tracked program uses the same key.
+relup writes down what it does: what you asked and answered, each download and its check, each change to a package or file, and how it ended.
+
+- **`relup log`** shows the last ten actions.
+- **`relup log gum`** shows everything relup did with gum, even after you removed it.
+- **`--debug`**, with any command, adds more to the log: why a release and file were chosen, and each request to GitHub.
+
+When something fails, relup says where its log is, and for a package where `dnf`'s is. Your GitHub token is never logged, and only you can read the file. At 1 MB relup starts a new one and keeps the one before.
+
+relup doesn't see why `dnf` failed, so a no to `dnf` looks like any other failure in the log. A package that something else updated is logged as "changed outside relup" the next time relup changes or updates something.
+
+## Scripts
+
+Without a terminal, relup asks nothing. An ordinary question takes its default; anything that needs a person is skipped and reported.
+
+- **Packages are never installed or removed without a person**, because `dnf` asks for a password and a confirmation. Single files and archives are, except an AppImage that needs a package you don't have (see [AppImages](single-file-programs.md#appimages)).
+- **`--yes`** answers yes to ordinary questions, such as adding a menu entry. `relup remove --yes` uninstalls. It doesn't choose from a list, replace a file relup doesn't recognise, or accept a repository's new owner.
+- **`--quiet`** shows only errors and the final summary.
+
+When the output is piped, `list`, `check` and `update` write one line per program, its fields separated by tabs, with no header:
+
+| Command | Fields |
+|---|---|
+| `list` | name, repository, installed version, newest version, when it was checked |
+| `check` | name, installed version, newest version, status: `update`, `current`, `pinned`, `unknown`, `none`, `unclear` or `failed` |
+| `update` | name, version before, newest version, result: `updated`, `installed`, `current`, `pinned`, `none`, `unclear`, `skipped` or `failed` |
+
+Messages go to standard error, so they don't mix with these lines.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Done, or nothing to do |
+| `1` | Something failed |
+| `2` | Wrong usage |
+| `3` | Something was skipped because it needs a person |
+| `4` | `check` found updates |
+| `130`, `143`, `129` | Stopped by Ctrl-C, SIGTERM or SIGHUP |
+
+Ctrl-C stops a lookup, a download or a question at once. While relup is putting a program in place, it finishes that program first.

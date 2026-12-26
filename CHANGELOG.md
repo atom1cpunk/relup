@@ -4,6 +4,40 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.5.0-alpha.1] - unreleased
+
+The first pre-release of a new relup, written from scratch in Go. It isn't an update of 0.4.x: install it beside it, as `relup-next`. It imports nothing from 0.4.x. Fedora on x86_64 only for now.
+
+### Added
+- **One program with nothing to install around it.** `curl`, `jq` and Bash are no longer needed; `xz` is, for `.tar.xz` archives.
+- **Programs that need their folder**, such as Zen from its `.tar.xz`, and menu entries with icons for AppImages and archives.
+- **`pin`, `unpin` and `skip`**: hold a program at a version, older or newer, or pass over one version.
+- **`change`**: switch a program to another file (from an `.rpm` to an AppImage and back), another program of the same repository, pre-releases, another name, or to only being told about new versions.
+- **`info`**: everything about a program, with every file relup manages for it, or about this system.
+- **`log`**: what relup did lately, or everything it did with one program, even a removed one. `--debug` logs more.
+- **AppImages that need `fuse-libs`**: relup offers to install it before it installs the AppImage.
+- **`token`**: save a GitHub token, readable only by you.
+- **`self-update`**: relup updates itself, and only when the new version starts.
+- **More archives:** `.tar`, `.tar.bz2` and `.tar.zst`.
+- **Output for scripts:** one tab-separated line per program when piped.
+
+### Changed
+- **`add` installs without asking first.** For packages, `dnf` still asks. If the program is already installed, relup tracks that copy.
+- **Several packages are updated together**, with one list and one question from `dnf`, which now has the terminal.
+- **Repositories are followed by their GitHub ID**, so a rename is followed and someone who takes over an old name isn't.
+- **A download must match the SHA-256 digest GitHub lists**, and nothing overrides that. Without a digest, relup says so and goes on.
+- **relup never touches a program's settings or data**, not even when uninstalling.
+- **`update` without names updates everything**; `--all` is gone.
+- **Exit codes:** `check` exits with `4` when there are updates (it was `10`); `3` means that something needs a person.
+- **Settings are one file**, `config.json`; there are no global settings.
+
+### Removed
+- Signatures, signing keys, checksum files and the checks on immutable releases.
+- The dry run, `edit` and `config`.
+
+### Not there yet
+- The menu, and adding a program by its name. Both are planned for 0.5.0.
+
 ## [0.4.1] - 2026-12-12
 
 ### Changed
@@ -122,7 +156,8 @@ First public release.
 - Interactive menu, `--help`, and plain-text per-program config files that are parsed as data, never executed.
 - Support for `.rpm` packages installed with `dnf`.
 
-[Unreleased]: https://github.com/atom1cpunk/relup/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/atom1cpunk/relup/compare/v0.5.0-alpha.1...HEAD
+[0.5.0-alpha.1]: https://github.com/atom1cpunk/relup/compare/v0.4.1...v0.5.0-alpha.1
 [0.4.1]: https://github.com/atom1cpunk/relup/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/atom1cpunk/relup/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/atom1cpunk/relup/compare/v0.3.0...v0.3.1

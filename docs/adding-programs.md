@@ -1,79 +1,50 @@
 # Adding programs
 
-`relup add` (or **Add a program** in the menu) starts a short guided setup. It works out almost everything by itself and asks only when there is a real choice.
+Back to the [README](../README.md).
 
-<p align="center">
-  <img src="add-program.png" alt="The first step of adding a program: relup asks for a GitHub address, owner/repo or the program's name to look it up, with b for the menu and q to quit" width="720">
-</p>
+```bash
+relup add https://github.com/BurntSushi/ripgrep
+relup add BurntSushi/ripgrep
+```
 
-Every question shows its default in brackets (press Enter to accept it), and you can type `q` at any question to cancel (in the menu: `b` to go back to the menu, `q` to quit). With no input at all (nothing on stdin, or Ctrl-D), a question counts as unanswered: the command stops and exits with an error instead of carrying on.
+Any link to the repository works, such as its releases page. relup finds the newest release, chooses the file for your system, downloads it, checks it and installs it. It doesn't ask first: adding a program means installing it. For a package, `dnf` still shows its list and asks.
 
-## Finding the repository
+If the download failed or you said no, the program stays on your list. Run the same `add` again to install it.
 
-Enter one of:
+Searching by name isn't there yet.
 
-- a GitHub address, such as `https://github.com/localsend/localsend/releases`;
-- `owner/repo`, such as `localsend/localsend`;
-- the program's name, such as `jellyfin` or `jellyfin desktop`.
+## Which file
 
-For a name, `relup` searches GitHub's repository names, most stars first, and also lists the repositories of the account with exactly that name, if there is one. The results are grouped by owner. Each group has a heading saying whose repositories they are: the account's name, whether it is a user or an organization, its website, and **✓ verified by GitHub** (green in a terminal) for an organization GitHub has verified. Verified organizations come first. Pick a repository by its number, or type `owner/repo`.
+relup only considers files for your system and processor. It takes the first of these that the release has:
 
-A verified organization is GitHub's strongest sign that an account belongs to the project. It doesn't say the software is safe, and a single developer's account can't be verified at all. An account can't fake the mark through its own name or website: `relup` keeps only letters, digits, spaces and a few punctuation marks in them, and takes the word "verified" out.
+1. your system's package (`.rpm`)
+2. a plain program
+3. an AppImage
+4. an archive
 
-## Choosing the program and the file
+If several files suit equally, it asks. It remembers the choice as a name pattern (`KeePassXC-{version}-x86_64.AppImage`) and uses it for later releases. `relup change` lets you pick another file.
 
-**Several programs in one repository.** Some repositories publish several programs, told apart by their release tags (Ente's `auth-v…`, `ensu-v…`, `ente-cli-v…`). You pick one by its name (Ente Auth, Ensu, Ente CLI), taken from its files, or from its release titles when the files are named alike. Only programs with something `relup` can install are offered. A program that only publishes pre-releases (nightly builds such as Zen's Twilight) is mentioned rather than offered when another one has final releases. With one program left there is no question.
+## Which version
 
-**The kind of file** is chosen without asking: your system's own package format (`.rpm` on Fedora and relatives, where `dnf` is available) when the release has one, otherwise the AppImage or executable. The `INSTALL_TYPE` setting changes this (`rpm`, `binary`, or `ask` to be asked); with `rpm` or `binary`, the summary says when the release didn't have that kind and the other was taken.
+The highest version among the recent releases, not the latest date. Pre-releases count only if you follow them; when a project has published nothing else yet, relup asks whether to. Rolling builds aren't supported: tags without a version, and tags such as `nightly-…` or `twilight-1`.
 
-**The build** is the one for this machine's CPU (the `ARCH` setting changes this). You only pick a file when several still fit, and see every build only when none is made for your machine.
+## Several programs in one repository
 
-`relup` then reads the package name from the file's header, or derives the command name for a single-file program.
+Some projects publish several programs from one repository, as [ente-io/ente](https://github.com/ente-io/ente) does. If more than one fits your system, relup asks which one you want. Run `add` again for another.
 
-## The version
+## The name
 
-The version is the latest final release, without a question. A project with no final releases yet gets its newest pre-release, and updates keep bringing pre-releases.
+A program gets its own name, in relup and as a command: `rg` from ripgrep's archive, `zen` from `zen-x86_64.AppImage`. If that name is already taken in relup, you're asked for another. `relup change` renames a program later.
 
-To pick another, answer `c` at the summary's question and choose **Version**:
+If the name would hide a command that's already on your system, relup says so. You can install it under another name, or have relup only report new versions.
 
-- **Latest**;
-- **Pre-releases** (alpha, beta, rc), listed only when there are some newer than the latest final release;
-- **Previous versions**.
+## Programs you already have
 
-Each list has `0` to go back. Whatever you choose gets the same checks as any install (its own checksum, signature and immutable flag), and `relup` never installs an older version over a newer one. After a previous version, the next update offers the latest again.
+- **A package that's already installed**, from relup 0.4.x, by hand or from Fedora: relup recognises it from the downloaded file, tracks it, and offers the newer version through `dnf` if there is one.
+- **A file in `~/.local/bin`** that matches one of the project's recent releases: relup recognises it, says which version it is, and updates it if it's older.
+- **Any other file there with that name**: relup asks before replacing it. `--yes` doesn't answer that question.
+- **A program installed elsewhere or in another way**, for example Fedora's package when the project publishes only a single file: relup can't update that copy. It offers to only report new versions.
 
-When you choose a pre-release, `relup` asks whether to keep getting pre-releases for updates. The answer is saved as `PRERELEASES` in the program's config, and you can change it any time with `relup edit <id>`.
+## If a project moves
 
-## A copy you already have
-
-`relup` checks whether the program is already installed: with `rpm` for a package, or at the destination for a single file (identified by its checksum; see [Single-file programs](single-file-programs.md#remembering-the-version)).
-
-If it isn't where `relup` would put it, `relup` also looks in your `PATH`, `~/Applications` and `/opt` for a file named like the program (`Zen.AppImage`, `zen-x86_64.AppImage`). If it finds one, it asks whether to track that file where it is or to install its own copy.
-
-These are only mentioned, since installing would add a second copy:
-
-- a file that belongs to an rpm package;
-- a folder in `/opt`, or a file inside another installation's folder (a link such as `/usr/local/bin/zen` pointing into `/opt/zen/`);
-- an installed package with a similar name (`brave-origin` when the release has `brave-origin-nightly`);
-- a Flatpak of the program. `relup` is meant for installing programs without Flatpak: it never installs Flatpaks, it only tells you when one is already there.
-
-Nothing it finds is run. If nothing turns up, the summary says where it looked. `relup` also warns if another config already tracks the same file.
-
-## The summary
-
-Last, `relup` shows a short summary and asks one question:
-
-- **Install and track this program? [Y/n, c = change]** when it isn't installed;
-- **Track this program and update it to 2.0.0?** when an older version is installed;
-- **Track this program?** when it is up to date, or when it is a copy `relup` didn't install and doesn't know the version of.
-
-That one question covers installing too; there is no second "Proceed?". The questions that are [always asked](../README.md#unattended-use-and--y) still come when they apply: a download with no published checksum, replacing a copy whose version is unknown, and trusting a signing key.
-
-`c` lets you change, where there is a choice:
-
-- the **version** (see [above](#the-version));
-- the **command name** of a single-file program. A name that is a shell command or already a command elsewhere on your PATH is refused. A name you choose is kept, also for a program from an archive;
-- the **file**: any file `relup` could install from the release, of either kind and for any CPU;
-- **Track only, don't install now** (switched back with **Install it now as well**). `relup update <id>` installs it later.
-
-Then the summary is shown again.
+relup follows a repository by its GitHub ID, so a renamed one is still found, and someone who takes over the old name isn't followed. If the repository gets a new owner, relup asks once, at the next update, whether to keep following it.
