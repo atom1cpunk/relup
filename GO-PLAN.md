@@ -68,7 +68,8 @@ These rules prevent accidents. They aren't more security layers.
 - **Already installed:** relup says so, tracks the copy that's there and updates it from then on.
   - **A package:** its name is read from the release's file, and its installed version from the package database.
   - **A file at `~/.local/bin/<name>`:** recognised when its SHA-256 matches a recent release's digest. Otherwise (a program that came out of an archive, or the user's own script) relup asks once before replacing it, default no; `--yes` doesn't answer it.
-  - **Anywhere else, or a different kind** (the distribution's package, when the project publishes only a single file): relup can't update it. It says so and offers to only report new versions.
+  - **A command elsewhere** (the distribution's package, when the project publishes only a single file): relup asks the package database which package it belongs to, and shows that package and its version. The user keeps it, and new versions are only reported, or replaces it: once GitHub's file is downloaded and checked, the package tool removes the package, with its own question, and relup installs the file. relup recommends neither: the two builds can differ (Fedora's btop shows the GPU, GitHub's doesn't). Without a person, it's kept. `change` offers the replacement later.
+  - A kept copy's version is read from the package database each time, never recorded, so it's right after the system updates it. A copy that belongs to no package, or that isn't the only one, is only reported; relup never runs it to ask its version.
 - **The repository's owner changed:** relup asks once whether to keep following it, since it may no longer be the program the user chose. No default, and `--yes` doesn't answer it.
 
 ### 3.4 Versions
@@ -83,7 +84,7 @@ These rules prevent accidents. They aren't more security layers.
 
 **Packages (`.rpm`, `.deb`, `.pkg.tar.zst`).** relup runs the system's tool on the checked files: `dnf install`, `apt-get install` or `pacman -U`. The tool has the terminal: its own list of changes, its own question, its own errors. relup doesn't judge them, and never passes a flag that answers yes or turns off one of the tool's checks. Several packages go to the tool together, for one question. Afterwards the package database says what is installed, and relup records that.
 
-**Single files.** One program or AppImage, as `~/.local/bin/<name>`. It must be a program for this processor, an AppImage, or a script with a `#!` line. A name that would hide an existing command is refused and another is asked for.
+**Single files.** One program or AppImage, as `~/.local/bin/<name>`. It must be a program for this processor, an AppImage, or a script with a `#!` line. A name that would hide an existing command is refused; what `add` does then is in §3.3.
 
 **Archives** (`.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.zip`). If the program stands alone, only it is installed. If it needs its folder (Zen), the folder goes to `~/.local/share/relup/apps/<name>-<version>/` with a link in `~/.local/bin`; a program that is a script gets a two-line starter script instead, since through a link it may not find its own files. A `.tar.xz` is unpacked with the system's `xz`. An update unpacks the new folder, switches the link or starter, then removes the old one, or leaves it for a later run while the program is still running.
 

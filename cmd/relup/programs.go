@@ -83,7 +83,7 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 	var rows [][]string
 	var problems []string
 	for _, p := range cfg.Programs {
-		installed, err := core.InstalledNow(ctx, nil, sys, st, p.Name)
+		installed, err := a.installedNow(ctx, sys, st, p)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
 		}
@@ -154,7 +154,7 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 	var notes, problems []string
 	exit := exitOK
 	for _, p := range cfg.Programs {
-		installed, err := core.InstalledNow(ctx, nil, sys, st, p.Name)
+		installed, err := a.installedNow(ctx, sys, st, p)
 		if err != nil {
 			exit = combineExit(exit, exitFailure)
 			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
@@ -227,6 +227,8 @@ func checkStatus(c core.Check, err error, now time.Time) (string, string) {
 		status, word = "no release with a file for this system", "none"
 	case c.Program.Pinned != "":
 		status, word = "pinned at "+c.Program.Pinned, "pinned"
+	case c.Update && c.Program.ReportOnly:
+		status, word = "new version on GitHub, only reported", "update"
 	case c.Update:
 		status, word = "update available", "update"
 	case c.CantCompare:
@@ -304,21 +306,27 @@ func cmdInfo(ctx context.Context, a *app, args []string) int {
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	in, err := core.InstalledNow(ctx, nil, sys, st, p.Name)
+	in, err := a.installedNow(ctx, sys, st, p)
 	if err != nil {
 		return a.fail("%v", err)
 	}
 	rec, _ := st.Program(p.Name) // its files, those of a program that is gone too
 	if in.Version == "" {
-		return a.pairs(append(append(rows, []string{"Installed", "unknown"}), fileRows(rec)...))
+		unknown := "unknown"
+		if path := a.hiddenBy(p.Name); p.ReportOnly && path != "" {
+			unknown = "version unknown, as " + path
+		}
+		return a.pairs(append(append(rows, []string{"Installed", unknown}), fileRows(rec)...))
 	}
 	digest := "matches GitHub's digest"
 	if in.NoDigest {
 		digest = "no digest"
 	}
-	rows = append(rows,
-		[]string{"Installed", in.Version + ", " + a.when(in.Installed)},
-	)
+	installed := in.Version
+	if !in.Installed.IsZero() {
+		installed += ", " + a.when(in.Installed)
+	}
+	rows = append(rows, []string{"Installed", installed})
 	if in.SHA256 != "" {
 		rows = append(rows, []string{"Download", digest})
 	}

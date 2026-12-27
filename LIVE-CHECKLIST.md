@@ -9,7 +9,7 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [2] `relup add nosuch/repo` → says it doesn't exist; with `--yes`, exit `3`.
 - [ ] [4] An rpm that's already installed (one from 0.4.x, one from Fedora's repositories) → relup says it's installed and tracks it; `relup list` shows its version and `relup update` updates it.
 - [ ] [4] A program already in `~/.local/bin` → tracked, with its version, when it matches a release; otherwise relup asks before replacing it.
-- [ ] [4] A program Fedora packages but the project publishes only as a single file → relup says it can't update that copy and offers to only report new versions.
+- [ ] [4] A program Fedora packages but the project publishes only as a single file → relup shows that package's version and asks: keep it (`list` and `check` show its version, also after `dnf upgrade`), or replace it (dnf asks, then only GitHub's copy is there).
 - [ ] [5] `relup add keepassxc` → a list with no default; picking one goes on as with a link. With `--yes`, exit `3`.
 
 ## Installing
@@ -22,7 +22,7 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [4] Zen's `.tar.xz` → its folder, a link that starts it, a menu entry with its icon.
 - [ ] [4] Bitwarden's rpm → dnf's own list and question; `rpm -q` shows the version.
 - [ ] [4] Answering no to dnf → nothing installed, and relup says so.
-- [ ] [4] A name that would hide a system command → refused, another asked for.
+- [ ] [4] A name that would hide a command no package owns → not installed; relup says where that command is and only reports new versions.
 
 ## Updating and removing
 

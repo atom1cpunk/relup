@@ -279,8 +279,10 @@ func testRenamedArchive(t *testing.T, hidden bool) {
 		usr := filepath.Join(t.TempDir(), "usr")
 		w.put(filepath.Join(usr, "tool"), "the distribution's")
 		w.vars["PATH"] += ":" + usr
-		if code, stderr := w.answer("2\nmytool\n", "add", "o/suite"); code != exitOK {
-			t.Fatalf("add = %d, %q", code, stderr)
+		for _, step := range [][]string{{"", "add", "o/suite"}, {"4\nmytool\n", "change", "tool"}, {"5\n", "change", "mytool"}, {"y\n", "update", "mytool"}} {
+			if code, stderr := w.answer(step[0], step[1:]...); code != exitOK {
+				t.Fatalf("%v = %d, %q", step[1:], code, stderr)
+			}
 		}
 	} else {
 		w.mustAdd("suite")

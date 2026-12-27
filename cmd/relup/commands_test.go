@@ -62,7 +62,9 @@ func newWorld(t *testing.T) *world {
 	}})
 	gh.AddRepo(githubtest.Repo{ID: selfRepoID, Owner: "atom1cpunk", Name: "relup"})
 	home := t.TempDir()
-	return &world{t: t, gh: gh, home: home, vars: map[string]string{}}
+	w := &world{t: t, gh: gh, home: home, vars: map[string]string{}}
+	w.fakeTools("", "refuse")
+	return w
 }
 
 // run runs relup in the world and returns its exit code, stdout and stderr.

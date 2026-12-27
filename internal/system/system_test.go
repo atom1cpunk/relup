@@ -382,6 +382,35 @@ func installedArgs(t *testing.T, f Format, name string) []string {
 	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 }
 
+// TestOwner checks which package a file is said to belong to.
+func TestOwner(t *testing.T) {
+	const lib = `printf 'app-libs\t(none):1.0-1\ti686\napp\t2:1.4.7-2.fc45\tx86_64\n'`
+	tests := []struct {
+		name   string
+		format Format
+		rpm    string
+		want   Package
+	}{
+		{"this processor's", RPM, lib, Package{"app", "2:1.4.7-2.fc45", "x86_64", Installed}},
+		{"for any processor", RPM, `printf 'app\t(none):1.0-1\tnoarch\n'`, Package{"app", "1.0-1", "noarch", Installed}},
+		{"no package's", RPM, `echo "file $5 is not owned by any package"; exit 1`, Package{}},
+		{"not asked yet", Deb, lib, Package{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &System{Format: tt.format, Arch: "x86_64", Tools: fakeTools(t, map[string]string{"rpm": tt.rpm})}
+			got, err := s.Owner(t.Context(), "/usr/bin/app")
+			if err != nil || got != tt.want {
+				t.Errorf("Owner(/usr/bin/app) = %+v, %v; want %+v", got, err, tt.want)
+			}
+		})
+	}
+	s := &System{Format: RPM, Arch: "x86_64", Tools: fakeTools(t, map[string]string{"rpm": lib})}
+	if got, err := s.Owner(t.Context(), "bin/app"); err == nil {
+		t.Errorf("Owner(bin/app) = %+v, want the relative path refused", got)
+	}
+}
+
 // TestInstalledRealRPM asks the real rpm on an rpm system (Debian and
 // Ubuntu can have an rpm with an empty database).
 func TestInstalledRealRPM(t *testing.T) {

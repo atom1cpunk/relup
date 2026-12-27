@@ -123,19 +123,15 @@ func TestAddHiding(t *testing.T) {
 	t.Run("--yes only reports", func(t *testing.T) {
 		w := setup(t)
 		code, _, stderr := w.run("add", "o/tool", "--yes")
-		if body, _ := w.installed("tool"); code != exitOK || body != "" || !strings.Contains(stderr, "Only report new versions") {
+		if body, _ := w.installed("tool"); code != exitOK || body != "" || !strings.Contains(stderr, "New versions are only reported") {
 			t.Errorf("add = %d, %q, installed %q; want it only tracked", code, stderr, body)
 		}
 	})
-	t.Run("a person takes another name", func(t *testing.T) {
+	t.Run("a person isn't asked about a copy without a package", func(t *testing.T) {
 		w := setup(t)
-		w.person, w.stdin = true, "2\nother\nmytool\n"
-		code, _, stderr := w.run("add", "o/tool")
-		if body, st := w.installed("mytool"); code != exitOK || body != script2 || st.Version != "2.0" || !strings.Contains(stderr, "That would hide") {
-			t.Errorf("add = %d, %q, installed %q; want it as mytool", code, stderr, body)
-		}
-		if got := w.config().Programs[0].Name; got != "mytool" {
-			t.Errorf("tracked as %q, want mytool", got)
+		code, stderr := w.answer("", "add", "o/tool")
+		if body, _ := w.installed("tool"); code != exitOK || body != "" || !strings.Contains(stderr, "/usr/tool, version unknown. New versions are only reported") {
+			t.Errorf("add = %d, %q, installed %q; want it only tracked, with no question", code, stderr, body)
 		}
 	})
 }

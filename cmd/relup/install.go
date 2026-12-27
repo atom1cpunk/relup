@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,63 +21,6 @@ func (u coreUI) Say(line string) { u.a.say("%s\n", line) }
 
 func (u coreUI) Choose(ctx context.Context, question string, options []string) (int, error) {
 	return u.a.choose(ctx, question, options)
-}
-
-// hiddenBy returns the path of the command that a command called command in
-// ~/.local/bin would hide, or "".
-func (a *app) hiddenBy(command string) string {
-	for _, dir := range filepath.SplitList(a.getenv("PATH")) {
-		if !filepath.IsAbs(dir) || filepath.Clean(dir) == a.dirs.Bin {
-			continue
-		}
-		path := filepath.Join(dir, command)
-		info, err := os.Stat(path) //nolint:gosec // G703: only looked at, in the user's own PATH; the name is checked by core.CheckName
-		if err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
-			return path
-		}
-	}
-	return ""
-}
-
-// commandName returns the name a single file is installed under: programName,
-// unless it would hide a command that's there already. Then a person chooses
-// another name, or that relup only reports new versions, which is also what
-// happens with nobody to ask.
-func (a *app) commandName(ctx context.Context, cfg store.Config, programName string) (chosen string, reportOnly bool, err error) {
-	hidden := a.hiddenBy(programName)
-	if hidden == "" {
-		return programName, false, nil
-	}
-	a.log.For(programName).Printf("would hide %s", hidden)
-	const report = "Only report new versions"
-	question := fmt.Sprintf("%s is already installed as %s, which relup can't update.", programName, hidden)
-	if !a.person || a.flags.yes {
-		a.log.For(programName).Printf("new versions will only be reported")
-		a.say("%s %s.\n", question, report)
-		return programName, true, nil
-	}
-	i, err := a.choose(ctx, question, []string{report, "Install this one too, under another name"})
-	if err != nil || i == 0 {
-		return programName, true, err
-	}
-	prompt := "Name: "
-	for {
-		answer, err := a.ask(ctx, prompt)
-		if err != nil {
-			return "", false, err
-		}
-		if answer == "" {
-			return "", false, errCancelled
-		}
-		answer = strings.ToLower(answer)
-		if err := core.CheckName(cfg, answer, name); err != nil {
-			prompt = fmt.Sprintf("%v. Name: ", err)
-		} else if hidden := a.hiddenBy(answer); hidden != "" {
-			prompt = fmt.Sprintf("That would hide %s. Name: ", hidden)
-		} else {
-			return answer, false, nil
-		}
-	}
 }
 
 // installer returns the core's installer for this run.
@@ -125,7 +67,7 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	if code, done := a.answered(err); done {
 		return code
 	}
-	p.Name, p.ReportOnly, err = a.commandName(ctx, cfg, p.Name)
+	copied, replace, err := a.askCopy(ctx, sys, p.Name, n.best.Version)
 	if code, done := a.answered(err); done {
 		return code
 	}
@@ -135,7 +77,8 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	if inside := core.NameInArchive(ready.Program); archive && p.Inside == "" && p.Name != inside {
 		p.Inside = inside // so updates find it in its archive
 	}
-	if code := a.track(l, p, n); code != exitOK || p.ReportOnly {
+	p.ReportOnly = copied.path != ""
+	if code := a.track(l, p, n); code != exitOK || p.ReportOnly && !replace {
 		return code
 	}
 
@@ -171,9 +114,17 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	if ok, code := a.getNeeded(ctx, in, []store.Program{p}, []core.Ready{ready}); !ok {
 		return code
 	}
+	if replace {
+		if done, code := a.replaceCopy(ctx, l, in, &p, copied, ready); !done {
+			return code
+		}
+		n.from = copied.version()
+	}
 	installed, code := a.place(ctx, l, in, p, n, ready)
 	if installed {
 		a.pathNote()
+	} else if replace {
+		a.notInstalledNow(p.Name)
 	}
 	return code
 }

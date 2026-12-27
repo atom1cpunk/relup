@@ -41,7 +41,9 @@ type updating struct {
 	// nor n.from says it.
 	before string
 	ready  core.Ready
-	out    outcome
+	// replaces is the system's copy that the program takes the place of.
+	replaces systemCopy
+	out      outcome
 }
 
 func (u *updating) installed() bool { return u.have.Name != "" }
@@ -391,9 +393,11 @@ func (r *updateRun) prepareAll(ctx context.Context, us []*updating) {
 			}
 		}
 		if archive && !u.installed() {
-			if err := r.ownName(u); err != nil {
-				r.failed(u, err)
-				continue
+			if u.replaces.path == "" { // else it takes over the copy's name
+				if err := r.ownName(u); err != nil {
+					r.failed(u, err)
+					continue
+				}
 			}
 			r.mayPlace(ctx, u)
 		}
@@ -476,7 +480,7 @@ func (r *updateRun) ownName(u *updating) error {
 // mayPlace reports whether a program that isn't installed may get its
 // command's name. If not, u has ended.
 func (r *updateRun) mayPlace(ctx context.Context, u *updating) bool {
-	if hidden := r.hiddenBy(u.p.Name); hidden != "" {
+	if hidden := r.hiddenBy(u.p.Name); hidden != "" && u.replaces.path == "" {
 		r.failed(u, fmt.Errorf("it would hide %s; '%s change %s' gives it another name", hidden, name, u.p.Name))
 		return false
 	}

@@ -3,6 +3,7 @@ package system
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -66,6 +67,28 @@ func (s *System) Installed(ctx context.Context, name string) ([]Package, error) 
 	return nil, fmt.Errorf("this system has no package tool relup uses")
 }
 
+// Owner returns the installed package that the file at path belongs to, for
+// this system's processor; empty when it belongs to none, or on a system whose
+// package tool isn't asked yet (GO-PLAN.md phase 6).
+func (s *System) Owner(ctx context.Context, path string) (Package, error) {
+	if s.Format != RPM {
+		return Package{}, nil
+	}
+	if !filepath.IsAbs(path) {
+		return Package{}, fmt.Errorf("%q isn't an absolute path", path)
+	}
+	out, _, err := s.Tools.Output(ctx, "rpm", []string{"-qf", "--qf", `%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{ARCH}\n`, "--", path}, 1)
+	if err != nil {
+		return Package{}, err
+	}
+	for _, p := range parseRPM(out, "") {
+		if validPackageName(p.Name) && (p.Arch == s.Arch || p.Arch == "noarch") {
+			return p, nil
+		}
+	}
+	return Package{}, nil
+}
+
 // validPackageName reports whether s can be a package's name in any of the
 // three formats, and nothing else: no option, no pattern, no path.
 func validPackageName(s string) bool {
@@ -85,13 +108,13 @@ func isAlnum(c byte) bool {
 }
 
 // parseRPM reads rpm -q's lines (name, epoch:version-release, arch); a
-// line for another name (rpm matches name-version forms too) or the "is not
-// installed" message is left out.
+// line for another name (rpm matches name-version forms too; "" takes any) or
+// the "is not installed" message is left out.
 func parseRPM(out []byte, name string) []Package {
 	var pkgs []Package
 	for line := range strings.Lines(string(out)) {
 		f := strings.Split(strings.TrimRight(line, "\n"), "\t")
-		if len(f) != 3 || f[0] != name {
+		if len(f) != 3 || name != "" && f[0] != name {
 			continue
 		}
 		pkgs = append(pkgs, Package{Name: f[0], Version: strings.TrimPrefix(f[1], "(none):"), Arch: f[2], State: Installed})

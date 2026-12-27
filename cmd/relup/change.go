@@ -74,12 +74,64 @@ func (r *updateRun) changePrereleases(_ context.Context, u *updating) int {
 	return r.save(u, func(p *store.Program) { p.Prereleases = follow }, text, u.p.Name)
 }
 
-func (r *updateRun) changeReportOnly(_ context.Context, u *updating) int {
+func (r *updateRun) changeReportOnly(ctx context.Context, u *updating) int {
 	only, text := !u.p.ReportOnly, "New versions of %s are only reported now."
+	if !only && !u.installed() && core.KindOfFile(u.p.FilePattern) != core.Package {
+		_, sys, err := r.target()
+		if err != nil {
+			return r.fail("%v", err)
+		}
+		c, err := r.findCopy(ctx, sys, u.p.Name)
+		if code, done := r.answered(err); done {
+			return code
+		}
+		if c.replaceable {
+			return r.replaceWithOwn(ctx, u, c)
+		}
+	}
 	if !only {
 		text = "New versions of %s are installed now."
 	}
 	return r.save(u, func(p *store.Program) { p.ReportOnly = only }, text, u.p.Name)
+}
+
+// replaceWithOwn installs the newest release of a program that was only
+// reported, in place of the system's copy c. The file is downloaded and
+// checked before the copy's package is uninstalled.
+func (r *updateRun) replaceWithOwn(ctx context.Context, u *updating, c systemCopy) int {
+	yes, err := r.confirm(ctx, fmt.Sprintf("%s %s is installed as the package %s. Uninstall it, and install GitHub's newest version?", u.p.Name, c.version(), c.pkg.Name))
+	if code, done := r.answered(err); done {
+		return code
+	}
+	if !yes {
+		r.say("Nothing changed.\n")
+		return exitOK
+	}
+	us := []*updating{u}
+	u.p.ReportOnly, u.replaces, r.add = false, c, true
+	if err := r.check(ctx, u); err != nil {
+		return r.fail("this needs GitHub: %v", err)
+	}
+	for _, step := range []func(context.Context, []*updating){r.prepareAll, r.getAllNeeded} {
+		if step(ctx, us); ctx.Err() != nil {
+			return exitFailure // stopped: main's exit code says how
+		}
+	}
+	if u.out != outPending {
+		r.say("Nothing changed.\n")
+		return r.exit
+	}
+	if done, code := r.replaceCopy(ctx, r.lock, r.in, &u.p, c, u.ready); !done {
+		return code
+	}
+	u.n.from = c.version()
+	r.placeFiles(ctx, us)
+	if u.out != outUpdated {
+		r.notInstalledNow(u.p.Name)
+		return r.exit
+	}
+	r.pathNote()
+	return r.exit
 }
 
 // changeName gives a program another name, and with it its command.
@@ -290,7 +342,7 @@ func (r *updateRun) installChange(ctx context.Context, u *updating, best core.Ca
 	}
 	there := u.out == outInstalled || u.out == outUpdated || u.out == outCurrent
 	if replace && !there {
-		r.say("%s isn't installed now: '%s update %s' tries again.\n", p.Name, name, p.Name)
+		r.notInstalledNow(p.Name)
 	}
 	return r.exit
 }

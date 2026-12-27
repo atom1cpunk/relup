@@ -13,13 +13,15 @@ import (
 )
 
 // Fake package tools. A package file is one line, "name<tab>version<tab>arch";
-// the database is a file of such lines. dnf5 does what the file "dnf" says:
+// the database is a file of such lines, and "owners" says which package a
+// command belongs to, "path<tab>name". dnf5 does what the file "dnf" says:
 // install, or refuse, as when the user answers no.
 const (
 	fakeRPM = `db="$HOME/rpmdb"
 case "$1" in
 -qp) cat "$5";;
 -q) grep "^$5	" "$db" || { echo "package $5 is not installed"; exit 1; };;
+-qf) grep "^$5	" "$HOME/owners" 2>/dev/null | { IFS="	" read -r _ pkg && grep "^$pkg	" "$db"; } || { echo "file $5 is not owned by any package"; exit 1; };;
 --eval) set -- $(echo "$2" | sed 's/.*vercmp("\(.*\)","\(.*\)").*/\1 \2/')
 	[ "$1" = "$2" ] && { echo 0; exit; }
 	[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ] && echo -1 || echo 1;;
@@ -27,6 +29,9 @@ esac`
 	fakeDNF = `db="$HOME/rpmdb"
 echo "dnf5 $1"
 [ "$(cat "$HOME/dnf")" = refuse ] && exit 1
+[ "$1" = remove ] && [ -f "$HOME/owners" ] && while IFS="	" read -r path pkg; do
+	[ "$pkg" = "${2%.*}" ] && rm "$path"
+done < "$HOME/owners"
 [ "$1" = remove ] && { grep -v "^${2%.*}	" "$db" > "$db.new"; mv "$db.new" "$db"; exit 0; }
 shift
 for file; do
@@ -46,18 +51,24 @@ func packageWorld(t *testing.T, installed, dnf string) *world {
 		{ID: 51, TagName: "v1.19.1", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{
 			{ID: 510, Name: "Send-1.19.1-linux-x86-64.rpm", Data: []byte("send_app\t(none):1.19.1+66-66.fc45\tx86_64\n")}}},
 	}})
-	bin := t.TempDir()
+	w.fakeTools(installed, dnf)
+	return w
+}
+
+// fakeTools gives the world the fake package tools.
+func (w *world) fakeTools(installed, dnf string) {
+	w.t.Helper()
+	bin := w.t.TempDir()
 	for name, body := range map[string]string{"rpm": fakeRPM, "dnf5": fakeDNF, "sudo": "shift\nexec \"$@\""} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
-			t.Fatal(err)
+			w.t.Fatal(err)
 		}
 	}
 	w.tools = system.NewTools(w.home, bin)
 	w.setPackages(installed)
 	if err := os.WriteFile(filepath.Join(w.home, "dnf"), []byte(dnf), 0o600); err != nil {
-		t.Fatal(err)
+		w.t.Fatal(err)
 	}
-	return w
 }
 
 // setPackages makes the package database hold the lines given.

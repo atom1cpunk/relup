@@ -71,6 +71,12 @@ func (in *Installer) UninstallTracked(ctx context.Context, p store.Program, st s
 	return in.uninstall(ctx, p, st, func() error { return forgetRecord(in.lock, in.dirs, p.Name) })
 }
 
+// ReplacePackage uninstalls pkg, the system's copy of p, so that p can take
+// its place, then runs saved.
+func (in *Installer) ReplacePackage(ctx context.Context, p store.Program, pkg system.Package, saved func() error) error {
+	return in.uninstall(ctx, p, store.ProgramState{Name: p.Name, Package: pkg.Name}, saved)
+}
+
 // uninstall removes a program, then runs forget, which a stop never comes
 // before.
 func (in *Installer) uninstall(ctx context.Context, p store.Program, st store.ProgramState, forget func() error) (err error) {
