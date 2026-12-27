@@ -63,7 +63,7 @@ These rules prevent accidents. They aren't more security layers.
 - `add` takes a GitHub link, `owner/repo`, or a name to search for (phase 5).
 - **Search:** programs with a file for this system come first, then exact names, then GitHub's order. A person always picks; there's no default and scripts can't pick.
 - **Several products in one repository** (Ente Auth, Ente Photos) are told apart by their tag prefix. relup asks only if more than one fits this system.
-- **Choosing the file:** for this system and processor only. The system's own package format first, then a plain program, an AppImage, an archive. relup asks only when it's truly unclear, and remembers the choice as a name pattern for later releases.
+- **Choosing the file:** for this system and processor only. The system's own package format first, then a plain program, an AppImage, an archive. One build in two kinds of archive isn't unclear: `.tar.gz` is taken. relup asks only when it's truly unclear, and remembers the choice as a name pattern for later releases.
 - **Its name** is the program's own, in relup and as a command: `zen` from `zen-x86_64.AppImage`, `rg` from inside ripgrep's archive. The repository's name is used only when the file doesn't show one.
 - **Tracked but not installed** (its download failed, or the user said no to the package tool): `add` installs it; also when the copy the user kept is gone.
 - **Already installed:** relup says so, tracks the copy that's there and updates it from then on.

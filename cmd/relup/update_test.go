@@ -475,7 +475,7 @@ func TestUpdateNeedsFUSE(t *testing.T) {
 		name, stdin, wantVersion, wantStderr string
 	}{
 		{"yes", "y\n", "2.0", "Updated app from 1.0 to 2.0"},
-		{"no", "n\n", "1.0", "zen 2.0 and app 2.0 weren't installed: they need the package fuse-libs."},
+		{"no", "n\n", "1.0", "app 2.0 and zen 2.0 weren't installed: they need the package fuse-libs."},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			w := setup(t)

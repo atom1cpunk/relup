@@ -716,7 +716,7 @@ func TestListUnreadableAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, stdout, stderr := w.run("list")
-	want := "keepassxc\tkeepassxreboot/keepassxc\t-\t-\t-\nente-auth\tente-io/ente\t-\t4.4.27\t2026-12-15T12:00:00Z\n"
+	want := "ente-auth\tente-io/ente\t-\t4.4.27\t2026-12-15T12:00:00Z\nkeepassxc\tkeepassxreboot/keepassxc\t-\t-\t-\n"
 	if code != exitFailure || stdout != want || !strings.Contains(stderr, "relup: keepassxc: ") {
 		t.Errorf("list with an unreadable answer = %d, %q, %q; want %q, exit 1, keepassxc named", code, stdout, stderr, want)
 	}
@@ -933,5 +933,18 @@ func TestBoundedLine(t *testing.T) {
 	}
 	if _, err := boundedLine(bufio.NewReaderSize(strings.NewReader(strings.Repeat("a", 100)+"\n"), 16), max); err == nil {
 		t.Error("boundedLine() of a line longer than the reader's buffer = nil error")
+	}
+}
+
+// TestSortedByName checks that list, check and update show the programs by
+// name, not in the order they were added.
+func TestSortedByName(t *testing.T) {
+	w := installWorld(t)
+	w.mustAdd("tool")
+	w.mustAdd("old")
+	for _, command := range []string{"list", "check", "update"} {
+		if _, out, stderr := w.run(command); !strings.HasPrefix(out, "old\t") || !strings.Contains(out, "\ntool\t") {
+			t.Errorf("%s = %q, %q; want old before tool", command, out, stderr)
+		}
 	}
 }

@@ -168,10 +168,10 @@ func (r *updateRun) install(ctx context.Context, us []*updating) {
 	}
 }
 
-// selectPrograms returns the programs args name, each once, or all.
+// selectPrograms returns the programs args name, each once, or all by name.
 func selectPrograms(cfg store.Config, args []string) ([]store.Program, error) {
 	if len(args) == 0 {
-		return cfg.Programs, nil
+		return byName(cfg.Programs), nil
 	}
 	var programs []store.Program
 	seen := map[int]bool{}
@@ -191,7 +191,11 @@ func selectPrograms(cfg store.Config, args []string) ([]store.Program, error) {
 // end ends a program's update with an outcome and its exit code.
 func (r *updateRun) end(u *updating, out outcome, code int) {
 	u.out = out
-	r.log.For(u.p.Name).Printf("result: %s (before: %s, release chosen: %s)", out, cmp.Or(u.n.from, u.have.Version, u.before, "not installed"), cmp.Or(u.n.best.Version, "none"))
+	text := out
+	if r.exact && out == outUpdated { // pin's version may be the older one
+		text = outInstalled
+	}
+	r.log.For(u.p.Name).Printf("result: %s (before: %s, release chosen: %s)", text, cmp.Or(u.n.from, u.have.Version, u.before, "not installed"), cmp.Or(u.n.best.Version, "none"))
 	r.exit = combineExit(r.exit, code)
 }
 

@@ -133,7 +133,8 @@ func isAlnum(c byte) bool {
 
 // parseRPM reads rpm -q's lines (name, epoch:version-release, arch); a
 // line for another name (rpm matches name-version forms too; "" takes any) or
-// the "is not installed" message is left out.
+// the "is not installed" message is left out. To rpm, epoch 0 is the same as
+// none.
 func parseRPM(out []byte, name string) []Package {
 	var pkgs []Package
 	for line := range strings.Lines(string(out)) {
@@ -141,7 +142,7 @@ func parseRPM(out []byte, name string) []Package {
 		if len(f) != 3 || name != "" && f[0] != name {
 			continue
 		}
-		pkgs = append(pkgs, Package{Name: f[0], Version: strings.TrimPrefix(f[1], "(none):"), Arch: f[2], State: Installed})
+		pkgs = append(pkgs, Package{Name: f[0], Version: strings.TrimPrefix(strings.TrimPrefix(f[1], "(none):"), "0:"), Arch: f[2], State: Installed})
 	}
 	return pkgs
 }

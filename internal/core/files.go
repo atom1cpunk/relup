@@ -75,8 +75,9 @@ func (c FileChoice) Found() bool { return c.File != "" || len(c.Ask) > 0 }
 // system's package first, then a single program, an AppImage, an archive;
 // a file tagged for this system's release over the rest; never one tagged
 // for another distribution. Builds that differ only by a build number after
-// the version, or by gnu against musl, aren't unclear: the highest build,
-// and musl (static, needs no libraries), are taken. version is the
+// the version, by gnu against musl, or by the archive's ending, aren't
+// unclear: the highest build, musl (static, needs no libraries) and .tar.gz
+// are taken. version is the
 // release's version, which file names carry in many spellings.
 func ChooseFile(names []string, version string, t Target, o FileOptions) FileChoice {
 	for _, kind := range kindsFor(t, o) {
@@ -150,6 +151,7 @@ func pick(cands []fileFacts, kind Kind, version string) FileChoice {
 	if slices.ContainsFunc(cands, func(f fileFacts) bool { return f.thisArch }) {
 		cands = slices.DeleteFunc(cands, func(f fileFacts) bool { return !f.thisArch })
 	}
+	cands = oneArchive(cands)
 	if len(cands) > 1 {
 		cands = sameBuild(cands, version)
 	}
@@ -157,6 +159,26 @@ func pick(cands []fileFacts, kind Kind, version string) FileChoice {
 		return FileChoice{File: cands[0].name, Kind: kind}
 	}
 	return FileChoice{Ask: fileNames(cands), Kind: kind}
+}
+
+// oneArchive leaves one of the archives that differ only by their ending
+// (eza's .tar.gz and .zip): the one whose ending comes first in archiveEndings.
+func oneArchive(cands []fileFacts) []fileFacts {
+	rank := func(f fileFacts) (stem string, place int) {
+		lower := strings.ToLower(f.name)
+		kind, _, ending := kindOf(lower)
+		if kind != Archive {
+			return lower, 0
+		}
+		return strings.TrimSuffix(lower, ending), slices.Index(archiveEndings, ending)
+	}
+	return slices.DeleteFunc(slices.Clone(cands), func(f fileFacts) bool {
+		stem, place := rank(f)
+		return slices.ContainsFunc(cands, func(g fileFacts) bool {
+			s, p := rank(g)
+			return s == stem && p < place
+		})
+	})
 }
 
 // sameBuild settles files that are one build in different forms: the
@@ -260,6 +282,10 @@ func classify(name string, t Target) fileFacts {
 	return f
 }
 
+// archiveEndings are the endings of the archives relup unpacks, the preferred
+// first.
+var archiveEndings = []string{".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".tzst", ".tar", ".zip"}
+
 // kindOf reads the kind from a lower-case name's ending, and returns the
 // ending the tools need to read the file (".AppImage" as the AppImage tools
 // write it; "" for a plain program), which LocalName keeps.
@@ -278,7 +304,7 @@ func kindOf(lower string) (kind Kind, format system.Format, ending string) {
 	case strings.HasSuffix(lower, ".appimage"):
 		return AppImage, system.None, ".AppImage"
 	}
-	for _, ext := range []string{".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".tzst", ".tar", ".zip"} {
+	for _, ext := range archiveEndings {
 		if strings.HasSuffix(lower, ext) {
 			return Archive, system.None, ext
 		}

@@ -533,3 +533,11 @@ func TestLogChangedOnce(t *testing.T) {
 		t.Errorf("the same change is logged again:\n%s", text)
 	}
 }
+
+// TestLogPin checks that pinning an older version isn't logged as an update.
+func TestLogPin(t *testing.T) {
+	w := installWorld(t)
+	w.mustAdd("tool")
+	w.run("pin", "tool", "1.0")
+	wantLog(t, w.logText(), "tool: result: installed (before: 2.0, release chosen: 1.0)", "tool: pinned: none → 1.0")
+}

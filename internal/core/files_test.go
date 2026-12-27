@@ -295,3 +295,25 @@ func FuzzChooseFile(f *testing.F) {
 		}
 	})
 }
+
+// TestChooseFileArchiveEnding checks that one build in two kinds of archive
+// isn't asked about, and that different builds still are.
+func TestChooseFileArchiveEnding(t *testing.T) {
+	const eza = "eza_x86_64-unknown-linux-gnu"
+	for _, tt := range []struct {
+		files []string
+		want  FileChoice
+	}{
+		{[]string{eza + ".zip", eza + ".tar.gz"}, FileChoice{File: eza + ".tar.gz", Kind: Archive}},
+		{[]string{ // eza's own release: Windows left out, musl over gnu
+			"eza.exe_x86_64-pc-windows-gnu.tar.gz", "eza.exe_x86_64-pc-windows-gnu.zip", eza + ".tar.gz", eza + ".zip",
+			"eza_x86_64-unknown-linux-musl.tar.gz", "eza_x86_64-unknown-linux-musl.zip",
+		}, FileChoice{File: "eza_x86_64-unknown-linux-musl.tar.gz", Kind: Archive}},
+		{[]string{"app-linux.tar.xz", "app-linux.zip"}, FileChoice{File: "app-linux.tar.xz", Kind: Archive}},
+		{[]string{"app-linux.tar.gz", "app-full-linux.zip"}, FileChoice{Ask: []string{"app-full-linux.zip", "app-linux.tar.gz"}, Kind: Archive}},
+	} {
+		if diff := cmp.Diff(tt.want, ChooseFile(tt.files, "1.0", fedora45, FileOptions{})); diff != "" {
+			t.Errorf("ChooseFile(%v) (-want +got):\n%s", tt.files, diff)
+		}
+	}
+}

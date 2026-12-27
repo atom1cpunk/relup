@@ -277,6 +277,13 @@ func TestInstalled(t *testing.T) {
 			want:   []Package{{"wine", "2:10.0-1.fc45", "x86_64", Installed}, {"wine", "2:10.0-1.fc45", "i686", Installed}},
 		},
 		{
+			name:   "rpm with epoch 0, which is none",
+			format: RPM,
+			tool:   map[string]string{"rpm": `printf 'sops\t0:3.13.3-1\tx86_64\n'`},
+			pkg:    "sops",
+			want:   []Package{{"sops", "3.13.3-1", "x86_64", Installed}},
+		},
+		{
 			name:   "rpm, not installed",
 			format: RPM,
 			tool:   map[string]string{"rpm": `echo "package $4 is not installed"; exit 1`},

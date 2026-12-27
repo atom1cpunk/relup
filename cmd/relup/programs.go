@@ -48,7 +48,12 @@ func (a *app) table(header []string, rows [][]string) int {
 	return output(a.stdout, a.stderr, b.String())
 }
 
-// programs reads the tracked programs, saying how to add one when there
+// byName returns the programs in the order they are shown and updated in.
+func byName(programs []store.Program) []store.Program {
+	return slices.SortedFunc(slices.Values(programs), func(p, q store.Program) int { return strings.Compare(p.Name, q.Name) })
+}
+
+// programs reads the tracked programs, sorted by name, saying how to add one when there
 // are none.
 func (a *app) programs() (store.Config, bool, int) {
 	cfg, err := a.loadConfig()
@@ -59,6 +64,7 @@ func (a *app) programs() (store.Config, bool, int) {
 		a.say("No programs yet: add one with '%s add <link | owner/repo>'.\n", name)
 		return cfg, false, exitOK
 	}
+	cfg.Programs = byName(cfg.Programs)
 	return cfg, true, exitOK
 }
 
