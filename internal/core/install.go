@@ -227,7 +227,7 @@ func (in *Installer) unpack(ctx context.Context, p store.Program, r *Ready) erro
 	if err := install.Unpack(ctx, in.sys.Tools, r.file, dir); err != nil {
 		return err
 	}
-	found, err := install.Look(os.DirFS(dir), []string{p.Inside, p.Name, p.Repo}, in.goarch)
+	found, err := install.Look(os.DirFS(dir), []string{p.Inside, p.CommandName(), p.Repo}, in.goarch)
 	if err != nil {
 		return err
 	}
@@ -277,12 +277,12 @@ func (in *Installer) Place(ctx context.Context, p store.Program, r Ready) (comma
 		st := r.state
 		st.Name = p.Name
 		if r.folder == "" {
-			st.Command, err = places.PlaceFile(r.file, p.Name)
+			st.Command, err = places.PlaceFile(r.file, p.CommandName())
 			if err != nil {
 				return err
 			}
 		} else {
-			st.Folder, err = places.PlaceFolder(r.folder, r.inside, p.Name, st.Version)
+			st.Folder, err = places.PlaceFolder(r.folder, r.inside, p.CommandName(), st.Version)
 			if err != nil {
 				return err
 			}
@@ -290,7 +290,7 @@ func (in *Installer) Place(ctx context.Context, p store.Program, r Ready) (comma
 			if r.script {
 				start = places.PlaceStarter
 			}
-			st.Command, err = start(filepath.Join(st.Folder.Path, filepath.FromSlash(r.inside)), p.Name)
+			st.Command, err = start(filepath.Join(st.Folder.Path, filepath.FromSlash(r.inside)), p.CommandName())
 			if err != nil {
 				_, rmErr := places.RemoveFolder(st.Folder)
 				return errors.Join(err, rmErr)
@@ -336,7 +336,7 @@ func (in *Installer) placeMenu(ctx context.Context, p store.Program, r Ready, st
 	if p.Menu != MenuYes || !r.Graphical {
 		return nil
 	}
-	st.Menu, err = install.PlaceMenu(in.dirs, in.log(p), filepath.Base(in.dirs.Data), p.Name, st.Command, r.menu, st.Menu)
+	st.Menu, err = install.PlaceMenu(in.dirs, in.log(p), filepath.Base(in.dirs.Data), p.CommandName(), st.Command, r.menu, st.Menu)
 	if err != nil {
 		in.say(p, err.Error())
 		return nil
@@ -418,7 +418,7 @@ type Existing struct {
 // FindExisting looks at what has the command name of the program p, and
 // whether it's one of the files of releases.
 func (in *Installer) FindExisting(ctx context.Context, p store.Program, releases []github.Release) (Existing, error) {
-	command := filepath.Join(in.dirs.Bin, p.Name)
+	command := filepath.Join(in.dirs.Bin, p.CommandName())
 	info, err := os.Lstat(command)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Existing{}, nil
@@ -449,7 +449,7 @@ func (in *Installer) FindExisting(ctx context.Context, p store.Program, releases
 
 // Adopt records the file FindExisting recognised as the installed program.
 func (in *Installer) Adopt(p store.Program, c Candidate) error {
-	st := store.ProgramState{Name: p.Name, Version: c.Version, Released: c.Release.Published, Installed: in.now, Command: filepath.Join(in.dirs.Bin, p.Name), File: c.File.File}
+	st := store.ProgramState{Name: p.Name, Version: c.Version, Released: c.Release.Published, Installed: in.now, Command: filepath.Join(in.dirs.Bin, p.CommandName()), File: c.File.File}
 	for _, a := range c.Release.Assets {
 		if a.Name == c.File.File {
 			st.SHA256 = strings.ToLower(strings.TrimPrefix(a.Digest, "sha256:"))

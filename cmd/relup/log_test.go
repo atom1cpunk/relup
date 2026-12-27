@@ -70,13 +70,14 @@ finished, exit 0
 	w.run("pin", "tool", "1.0")
 	w.run("unpin", "tool")
 	w.run("skip", "tool", "2.0")
+	w.answer("6\nnewer\n", "change", "tool")
 	w.answer("4\nnewer\n", "change", "tool")
 	w.run("remove", "newer", "--yes")
 	wantLog(t, w.logText(),
 		"tool: replacing program ~/.local/bin/tool", "tool: replaced program ~/.local/bin/tool", "tool: installed 1.0", "tool: pinned: none → 1.0",
 		"tool: pinned: 1.0 → none", "tool: skipped: none → 2.0",
-		`you chose "The name: tool": Change what about tool?`, `you typed "newer": New name: `,
-		"tool: renamed command ~/.local/bin/tool to ~/.local/bin/newer", "tool: is called newer from now on",
+		`you chose "The command: tool": Change what about tool?`, `you typed "newer": New name: `,
+		"tool: renamed command ~/.local/bin/tool to ~/.local/bin/newer", "tool: command: tool → newer", "tool: is called newer from now on",
 		"newer: deleting command ~/.local/bin/newer", "newer: deleted command ~/.local/bin/newer", "newer: not tracked any more", "newer: uninstalled", "finished, exit 0")
 }
 

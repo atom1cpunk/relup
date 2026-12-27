@@ -64,7 +64,8 @@ These rules prevent accidents. They aren't more security layers.
 - **Search:** programs with a file for this system come first, then exact names, then GitHub's order. A person always picks; there's no default and scripts can't pick.
 - **Several products in one repository** (Ente Auth, Ente Photos) are told apart by their tag prefix. relup asks only if more than one fits this system.
 - **Choosing the file:** for this system and processor only. The system's own package format first, then a plain program, an AppImage, an archive. One build in two kinds of archive isn't unclear: `.tar.gz` is taken. relup asks only when it's truly unclear, and remembers the choice as a name pattern for later releases.
-- **Its name** is the program's own, in relup and as a command: `zen` from `zen-x86_64.AppImage`, `rg` from inside ripgrep's archive. The repository's name is used only when the file doesn't show one.
+- **Its name** is the program's own, in relup and as a command: `zen` from `zen-x86_64.AppImage`, `rg` from inside ripgrep's archive. The repository's name is used only when the file doesn't show one. There are no rules for single programs: a name that isn't nice is the user's to change.
+- **The name in relup and the command are separate** once the user changes one. The name can be changed at any time and touches no file; the command, and the folder and menu entry named after it, stay until the user changes the command itself. No program can take another's name or command. A package has only the name.
 - **Tracked but not installed** (its download failed, or the user said no to the package tool): `add` installs it; also when the copy the user kept is gone.
 - **Already installed:** relup says so, tracks the copy that's there and updates it from then on.
   - **A package:** its name is read from the release's file, and its installed version from the package database.
@@ -115,7 +116,7 @@ When an old program folder is removed, only the files relup put there are delete
 | `update [program…]` | updates some or all |
 | `remove <program>` | removes or stops tracking |
 | `pin <program> [version]`, `unpin <program>`, `skip <program> <version>` | version control |
-| `change <program>` | changes the choices: file, product, pre-releases, name, whether new versions are only reported |
+| `change <program>` | changes the choices: file, product, pre-releases, name, command, whether new versions are only reported |
 | `info [program]` | everything about one program, with every file relup manages for it; without one, a check of this system |
 | `log [program]` | the last actions; or all about one program, even one that was removed |
 | `token set`, `token remove` | the GitHub token |

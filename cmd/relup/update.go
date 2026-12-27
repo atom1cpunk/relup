@@ -450,23 +450,31 @@ func (r *updateRun) comparePackage(ctx context.Context, u *updating) {
 	}
 }
 
-// ownName gives a program that was added without being installed the name it
-// has in its archive ("rg", not "ripgrep"), as add does when it installs it.
-// It keeps the name it has when that isn't the one add gave it, or when its
-// own can't be used.
+// ownName gives the command of a program that was added without being
+// installed the name it has in its archive ("rg", not "ripgrep"), as add does
+// when it installs it; the program is called so too, unless the user renamed
+// it. The command keeps its name when that isn't the one add gave it, or when
+// its own can't be used.
 func (r *updateRun) ownName(u *updating) error {
-	was, own := u.p.Name, core.NameInArchive(u.ready.Program)
+	was, own := u.p.CommandName(), core.NameInArchive(u.ready.Program)
 	if own == was || was != core.NameInFile(u.n.asset.Name, u.p.Repo) || r.hiddenBy(own) != "" {
 		return nil
 	}
+	p := u.p
 	err := r.lock.UpdateConfig(r.dirs, func(c *store.Config) error {
-		if core.CheckName(*c, own, name) != nil {
+		if core.CheckName(core.Others(*c, u.p), own, name) != nil {
 			return errNothingToSave
 		}
 		for i := range c.Programs {
-			if c.Programs[i].Name == was {
-				c.Programs[i].Name = own
+			q := &c.Programs[i]
+			if q.Name != u.p.Name {
+				continue
 			}
+			if q.Name == was {
+				q.Name = own
+			}
+			q.SetCommand(own)
+			p.Name, p.Command = q.Name, q.Command
 		}
 		return nil
 	})
@@ -476,16 +484,17 @@ func (r *updateRun) ownName(u *updating) error {
 	if err != nil {
 		return err
 	}
-	u.p.Name = own
-	r.say("%s is now called %s, as its command.\n", was, own)
+	if u.p = p; p.Name == own {
+		r.say("%s is now called %s, as its command.\n", was, own)
+	}
 	return nil
 }
 
 // mayPlace reports whether a program that isn't installed may get its
 // command's name. If not, u has ended.
 func (r *updateRun) mayPlace(ctx context.Context, u *updating) bool {
-	if hidden := r.hiddenBy(u.p.Name); hidden != "" && u.replaces.path == "" {
-		r.failed(u, fmt.Errorf("it would hide %s; '%s change %s' gives it another name", hidden, name, u.p.Name))
+	if hidden := r.hiddenBy(u.p.CommandName()); hidden != "" && u.replaces.path == "" {
+		r.failed(u, fmt.Errorf("it would hide %s; '%s change %s' gives its command another name", hidden, name, u.p.Name))
 		return false
 	}
 	there, err := r.in.FindExisting(ctx, u.p, u.n.recent)
@@ -500,7 +509,7 @@ func (r *updateRun) mayPlace(ctx context.Context, u *updating) bool {
 		return true
 	}
 	if there.From.Version == "" {
-		replace, code := r.mayReplace(ctx, filepath.Join(r.dirs.Bin, u.p.Name))
+		replace, code := r.mayReplace(ctx, filepath.Join(r.dirs.Bin, u.p.CommandName()))
 		if !replace {
 			r.end(u, outSkipped, code)
 		}

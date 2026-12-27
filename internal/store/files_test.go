@@ -103,7 +103,7 @@ func TestFormats(t *testing.T) {
 		want  string
 	}{
 		{"config.json", Config{Format: ConfigFormat, Programs: []Program{{}}},
-			`{"format":1,"programs":[{"name":"","repo_id":0,"owner":"","repo":"","product":"","prefixes":[],"prereleases":false,` +
+			`{"format":2,"programs":[{"name":"","repo_id":0,"owner":"","repo":"","command":"","product":"","prefixes":[],"prereleases":false,` +
 				`"single_file":false,"file_pattern":"","inside":"","menu":"","report_only":false,"pinned":"","skipped":[]}]}`},
 		{"state.json", State{Format: StateFormat, Programs: []ProgramState{{}}},
 			`{"format":1,"programs":[{"name":"","version":"","released":"0001-01-01T00:00:00Z","installed":"0001-01-01T00:00:00Z",` +
@@ -324,5 +324,25 @@ func TestUpdateState(t *testing.T) {
 	want := State{Format: StateFormat, Programs: []ProgramState{{Name: "zen"}}}
 	if diff := cmp.Diff(want, s, cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("LoadState() differs (-want +got):\n%s", diff)
+	}
+}
+
+// TestCommandName checks that a program keeps its command under every name
+// it's given, and that a file from before there was one reads the same.
+func TestCommandName(t *testing.T) {
+	d, _ := testDirs(t)
+	writeRaw(t, d.ConfigFile(), `{"format": 1, "programs": [{"name": "zen", "repo_id": 7}]}`)
+	c, status, err := LoadConfig(d)
+	if err != nil || status != Loaded || c.Programs[0].CommandName() != "zen" {
+		t.Fatalf("LoadConfig() of format 1 = %+v, %v, %v; want the command zen", c, status, err)
+	}
+	p := c.Programs[0]
+	p.Rename("browser")
+	if p.Name != "browser" || p.CommandName() != "zen" {
+		t.Errorf("Rename(browser) = %+v; want the command to stay zen", p)
+	}
+	p.Rename("zen")
+	if p.Name != "zen" || p.Command != "" {
+		t.Errorf("Rename(zen) = %+v; want it as it was", p)
 	}
 }

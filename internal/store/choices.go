@@ -24,6 +24,7 @@ func followedIn(c Config) []followed {
 			{"repository", p.Owner + "/" + p.Repo},
 			{"product", p.Product},
 			{"file", p.FilePattern},
+			{"command", p.CommandName()},
 			{"program in the archive", p.Inside},
 			{"pre-releases", strconv.FormatBool(p.Prereleases)},
 			{"single file", strconv.FormatBool(p.SingleFile)},

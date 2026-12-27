@@ -10,16 +10,48 @@ import (
 	"github.com/atom1cpunk/relup/internal/store"
 )
 
-// Rename gives the program called was another name, with its command and its
-// menu entry. The caller has checked the name (CheckName).
-func (in *Installer) Rename(ctx context.Context, was, name string) error {
+// Rename changes what the program p is called in relup, and no file of the
+// program. The caller has checked the name (CheckName).
+func (in *Installer) Rename(ctx context.Context, p store.Program, name string) error {
+	return ChangeStep(ctx, nil, func(context.Context) error {
+		err := in.lock.UpdateState(in.dirs, func(s *store.State) error {
+			for i := range s.Programs {
+				if s.Programs[i].Name == p.Name {
+					s.Programs[i].Name = name
+					return nil
+				}
+			}
+			return errNothingToSave
+		})
+		if err != nil && !errors.Is(err, errNothingToSave) {
+			return err
+		}
+		return in.changeChoices(p, func(q *store.Program) { q.Rename(name) })
+	})
+}
+
+// changeChoices saves a change to what the user chose for the program p.
+func (in *Installer) changeChoices(p store.Program, change func(*store.Program)) error {
+	return in.lock.UpdateConfig(in.dirs, func(c *store.Config) error {
+		for i := range c.Programs {
+			if c.Programs[i].Name == p.Name {
+				change(&c.Programs[i])
+				return nil
+			}
+		}
+		return errNothingToSave
+	})
+}
+
+// RenameCommand gives the command of the program p another name, and its menu
+// entry with it. The caller has checked the name (CheckName).
+func (in *Installer) RenameCommand(ctx context.Context, p store.Program, name string) error {
 	return ChangeStep(ctx, nil, func(ctx context.Context) error {
-		p := store.Program{Name: was}
 		s, _, err := store.LoadState(in.dirs)
 		if err != nil {
 			return err
 		}
-		st, recorded := s.Program(was)
+		st, recorded := s.Program(p.Name)
 		if st.Command != "" {
 			before := st.Command
 			if st.Menu.Path != "" {
@@ -39,24 +71,14 @@ func (in *Installer) Rename(ctx context.Context, was, name string) error {
 			}
 		}
 		if recorded {
-			st.Name = name
 			err = in.lock.UpdateState(in.dirs, func(s *store.State) error {
-				for i := range s.Programs {
-					if s.Programs[i].Name == was {
-						s.Programs[i] = st
-					}
-				}
+				s.SetProgram(st)
 				return nil
 			})
 		}
-		return errors.Join(err, in.lock.UpdateConfig(in.dirs, func(c *store.Config) error {
-			for i := range c.Programs {
-				if p := &c.Programs[i]; p.Name == was {
-					p.Name = name
-					p.Inside = cmp.Or(p.Inside, was) // so updates find it in its archive
-				}
-			}
-			return nil
+		return errors.Join(err, in.changeChoices(p, func(q *store.Program) {
+			q.Inside = cmp.Or(q.Inside, q.CommandName()) // so updates find it in its archive
+			q.SetCommand(name)
 		}))
 	})
 }

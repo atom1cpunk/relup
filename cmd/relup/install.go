@@ -111,7 +111,7 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 		}
 	}
 	if there.Found && there.From.Version == "" {
-		if replace, code := a.mayReplace(ctx, filepath.Join(a.dirs.Bin, p.Name)); !replace {
+		if replace, code := a.mayReplace(ctx, filepath.Join(a.dirs.Bin, p.CommandName())); !replace {
 			return code
 		}
 	}

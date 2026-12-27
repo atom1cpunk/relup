@@ -42,8 +42,14 @@ func cmdChange(ctx context.Context, a *app, args []string) int {
 			{"The file: " + file, r.changeFile},
 			{"The program in the repository: " + product, r.changeProduct},
 			{"Pre-releases: " + pre, r.changePrereleases},
-			{"The name: " + p.Name, r.changeName},
+			{"The name in relup: " + p.Name, r.changeName},
 			{"New versions: " + versions, r.changeReportOnly},
+		}
+		if !u.fromPackage() { // a package has its own
+			choices = append(choices, struct {
+				text   string
+				change func(context.Context, *updating) int
+			}{"The command: " + p.CommandName(), r.changeCommand})
 		}
 		var texts []string
 		for _, c := range choices {
@@ -145,32 +151,58 @@ func (r *updateRun) replaceWithOwn(ctx context.Context, u *updating, c systemCop
 	return r.exit
 }
 
-// changeName gives a program another name, and with it its command.
+// fromPackage reports whether the program is, or will be, a package.
+func (u *updating) fromPackage() bool {
+	return u.have.Package != "" || !u.installed() && core.KindOfFile(u.p.FilePattern) == core.Package
+}
+
+// changeName changes what a program is called in relup. Its command and other
+// files stay as they are.
 func (r *updateRun) changeName(ctx context.Context, u *updating) int {
-	isPackage := u.have.Package != "" || !u.installed() && core.KindOfFile(u.p.FilePattern) == core.Package
+	answer, err := r.askName(ctx, u, func(string) string { return "" })
+	if err == nil {
+		err = r.in.Rename(ctx, u.p, answer)
+	}
+	if code, done := r.answered(err); done {
+		return code
+	}
+	r.say("%s is now called %s in %s.\n", u.p.Name, answer, name)
+	return exitOK
+}
+
+// changeCommand gives a program's command another name.
+func (r *updateRun) changeCommand(ctx context.Context, u *updating) int {
+	answer, err := r.askName(ctx, u, r.hiddenBy)
+	if err == nil {
+		err = r.in.RenameCommand(ctx, u.p, answer)
+	}
+	if code, done := r.answered(err); done {
+		return code
+	}
+	r.say("The command of %s is now %s.\n", u.p.Name, answer)
+	return exitOK
+}
+
+// askName asks for a name for u, or its command, until there's one that can
+// be used. hides returns the command that a name would hide, or "".
+func (r *updateRun) askName(ctx context.Context, u *updating, hides func(string) string) (string, error) {
 	prompt := "New name: "
 	for {
 		answer, err := r.ask(ctx, prompt)
 		if err == nil && answer == "" {
 			err = errCancelled
 		}
-		if code, done := r.answered(err); done {
-			return code
+		if err != nil {
+			return "", err
 		}
 		answer = strings.ToLower(answer)
-		if err := core.CheckName(r.cfg, answer, name); err != nil {
+		if err := core.CheckName(core.Others(r.cfg, u.p), answer, name); err != nil {
 			prompt = fmt.Sprintf("%v. New name: ", err)
-			continue
-		}
-		if hidden := r.hiddenBy(answer); hidden != "" && !isPackage {
+		} else if hidden := hides(answer); hidden != "" {
 			prompt = fmt.Sprintf("That would hide %s. New name: ", hidden)
-			continue
+		} else {
+			return answer, nil
 		}
-		if err := r.in.Rename(ctx, u.p.Name, answer); err != nil {
-			return r.fail("%v", err)
-		}
-		r.say("%s is now called %s.\n", u.p.Name, answer)
-		return exitOK
 	}
 }
 

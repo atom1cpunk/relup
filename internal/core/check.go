@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -194,14 +195,20 @@ func CheckName(c store.Config, name, reserved string) error {
 	return nil
 }
 
-// nameTaken reports whether a program is called name, or name is reserved;
+// Others returns c without the program p, for checking a new name for p.
+func Others(c store.Config, p store.Program) store.Config {
+	c.Programs = slices.DeleteFunc(slices.Clone(c.Programs), func(q store.Program) bool { return q.Name == p.Name })
+	return c
+}
+
+// nameTaken reports whether a program or its command is called name, or name is reserved;
 // case is ignored, so two names never differ only by it.
 func nameTaken(c store.Config, name, reserved string) bool {
 	if reserved != "" && strings.EqualFold(name, reserved) {
 		return true
 	}
 	for _, p := range c.Programs {
-		if strings.EqualFold(p.Name, name) {
+		if strings.EqualFold(p.Name, name) || strings.EqualFold(p.CommandName(), name) {
 			return true
 		}
 	}

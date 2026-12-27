@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -16,7 +17,7 @@ import (
 // Go's JSON reader would otherwise let an older build drop fields it
 // doesn't know.
 const (
-	ConfigFormat = 1
+	ConfigFormat = 2 // 2: Program.Command
 	StateFormat  = 1
 )
 
@@ -28,10 +29,13 @@ type Config struct {
 
 // A Program is one program relup follows, with the user's choices.
 type Program struct {
-	Name   string `json:"name"`    // the short name commands use: "localsend"
+	Name   string `json:"name"`    // what it's called in relup: "localsend"
 	RepoID int64  `json:"repo_id"` // GitHub's ID: renames and transfers keep it
 	Owner  string `json:"owner"`   // the repository's last known owner and name
 	Repo   string `json:"repo"`
+	// Command is the file name of its command, which stays when the user
+	// gives the program another Name; "" while it's Name. See CommandName.
+	Command string `json:"command"`
 	// Product is the chosen product's tag prefix, "" for plain version
 	// tags; Prefixes are the repository's prefixes when it was chosen,
 	// so a renamed one is noticed.
@@ -56,6 +60,24 @@ type Program struct {
 	Pinned string `json:"pinned"`
 	// Skipped are the versions that are never offered.
 	Skipped []string `json:"skipped"`
+}
+
+// CommandName returns the file name of p's command in Dirs.Bin. Its folder,
+// menu entry and icon are named after it too.
+func (p Program) CommandName() string { return cmp.Or(p.Command, p.Name) }
+
+// SetCommand makes name the file name of p's command.
+func (p *Program) SetCommand(name string) {
+	if p.Command = name; name == p.Name {
+		p.Command = ""
+	}
+}
+
+// Rename makes name what p is called in relup; its command stays.
+func (p *Program) Rename(name string) {
+	command := p.CommandName()
+	p.Name = name
+	p.SetCommand(command)
 }
 
 // State is state.json: what relup did.
