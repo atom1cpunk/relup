@@ -52,14 +52,9 @@ func (a *app) hiddenBy(command string) string {
 	return ""
 }
 
-// findCopy looks for a copy of p that is installed outside relup. When the
-// user gave p's command another name, the copy has the one before, which is
-// p.Inside.
+// findCopy looks for a copy of p that is installed outside relup.
 func (a *app) findCopy(ctx context.Context, sys *system.System, p store.Program) (systemCopy, error) {
 	paths := a.commandsBehind(p.CommandName())
-	if len(paths) == 0 && p.Inside != "" {
-		paths = a.commandsBehind(p.Inside)
-	}
 	if len(paths) == 0 {
 		return systemCopy{}, nil
 	}

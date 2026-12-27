@@ -45,7 +45,19 @@ func cmdChange(ctx context.Context, a *app, args []string) int {
 			{"The name in relup: " + p.Name, r.changeName},
 			{"New versions: " + versions, r.changeReportOnly},
 		}
-		if !u.fromPackage() { // a package has its own
+		kept := false // a package of the system's, which has its own command too
+		if p.ReportOnly && !u.installed() {
+			_, sys, err := a.target()
+			if err != nil {
+				return a.fail("%v", err)
+			}
+			c, err := a.findCopy(ctx, sys, p)
+			if code, done := a.answered(err); done {
+				return code
+			}
+			kept = c.replaceable
+		}
+		if !u.fromPackage() && !kept {
 			choices = append(choices, struct {
 				text   string
 				change func(context.Context, *updating) int
@@ -115,6 +127,9 @@ func (r *updateRun) replaceWithOwn(ctx context.Context, u *updating, c systemCop
 	}
 	if u.out != outPending { // it said why
 		return r.exit
+	}
+	if u.isPackage() { // the package tool puts it in the other's place itself
+		return r.save(u, func(p *store.Program) { p.ReportOnly = false }, "New versions of %s are installed now.", u.p.Name)
 	}
 	newest := u.n.best.Version
 	if c.newerThan(newest) {

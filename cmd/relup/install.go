@@ -65,10 +65,21 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	if code, done := a.answered(err); done {
 		return code
 	}
-	copied, replace, err := a.askCopy(ctx, sys, p.Name, n.best.Version)
-	result.text = copied.kept(n.best.Version, a.person && !a.flags.yes && copied.replaceable)
-	if code, done := a.answered(err); done {
-		return code
+	there, err := in.FindExisting(ctx, p, n.recent)
+	if ctx.Err() != nil {
+		return exitFailure
+	}
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	var copied systemCopy
+	replace := false
+	if there.From.Version == "" { // else it's the project's own file, and the one that runs
+		copied, replace, err = a.askCopy(ctx, sys, p.Name, n.best.Version)
+		result.text = copied.kept(n.best.Version, a.person && !a.flags.yes && copied.replaceable)
+		if code, done := a.answered(err); done {
+			return code
+		}
 	}
 	if archive && p.Name != provisional {
 		a.log.For(provisional).Called(p.Name)
@@ -89,13 +100,6 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	}
 	result.text = "tracked from now on, not installed"
 
-	there, err := in.FindExisting(ctx, p, n.recent)
-	if ctx.Err() != nil {
-		return exitFailure
-	}
-	if err != nil {
-		return a.fail("%v", err)
-	}
 	if there.From.Version != "" {
 		if err := in.Adopt(p, there.From); err != nil {
 			return a.fail("%v", err)

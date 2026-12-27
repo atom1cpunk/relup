@@ -35,6 +35,7 @@ func InstalledNow(ctx context.Context, log *store.Log, sys *system.System, s sto
 		}
 		return st, nil
 	}
+	st.PackageVersion = strings.TrimPrefix(st.PackageVersion, "0:") // as 0.5.0-alpha.1 recorded some
 	p, err := installedPackage(ctx, sys, st.Package)
 	if err == nil && p.State != system.Installed {
 		log.For(name).Printf("changed outside relup: package %s is %s now, it was %s", st.Package, p.State, st.PackageVersion)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 
 	"github.com/atom1cpunk/relup/internal/install"
 	"github.com/atom1cpunk/relup/internal/store"
@@ -14,19 +15,26 @@ import (
 // program. The caller has checked the name (CheckName).
 func (in *Installer) Rename(ctx context.Context, p store.Program, name string) error {
 	return ChangeStep(ctx, nil, func(context.Context) error {
+		isPackage := KindOfFile(p.FilePattern) == Package
 		err := in.lock.UpdateState(in.dirs, func(s *store.State) error {
+			// A record that has the name already is of a program that isn't
+			// tracked any more.
+			s.Programs = slices.DeleteFunc(s.Programs, func(st store.ProgramState) bool { return st.Name == name })
 			for i := range s.Programs {
-				if s.Programs[i].Name == p.Name {
-					s.Programs[i].Name = name
-					return nil
+				if st := &s.Programs[i]; st.Name == p.Name {
+					st.Name, isPackage = name, st.Package != ""
 				}
 			}
-			return errNothingToSave
+			return nil
 		})
-		if err != nil && !errors.Is(err, errNothingToSave) {
+		if err != nil {
 			return err
 		}
-		return in.changeChoices(p, func(q *store.Program) { q.Rename(name) })
+		return in.changeChoices(p, func(q *store.Program) {
+			if q.Rename(name); isPackage {
+				q.SetCommand(name) // it has no command of relup's to keep
+			}
+		})
 	})
 }
 
