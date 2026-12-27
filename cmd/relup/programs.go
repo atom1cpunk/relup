@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/atom1cpunk/relup/internal/github"
 	"github.com/atom1cpunk/relup/internal/safetext"
 	"github.com/atom1cpunk/relup/internal/store"
+	"github.com/atom1cpunk/relup/internal/system"
 )
 
 // none is shown for a field with no value.
@@ -313,8 +315,14 @@ func cmdInfo(ctx context.Context, a *app, args []string) int {
 	rec, _ := st.Program(p.Name) // its files, those of a program that is gone too
 	if in.Version == "" {
 		unknown := "unknown"
-		if path := a.hiddenBy(p.Name); p.ReportOnly && path != "" {
-			unknown = "version unknown, as " + path
+		if p.ReportOnly {
+			c, err := a.findCopy(ctx, sys, p)
+			if err != nil {
+				return a.fail("%v", err)
+			}
+			if c.path != "" {
+				unknown = "version unknown, as " + c.path
+			}
 		}
 		return a.pairs(append(append(rows, []string{"Installed", unknown}), fileRows(rec)...))
 	}
@@ -332,6 +340,16 @@ func cmdInfo(ctx context.Context, a *app, args []string) int {
 	}
 	if in.Package != "" {
 		rows = append(rows, []string{"Package", in.Package + " " + in.PackageVersion})
+		pkgs, err := sys.Installed(ctx, in.Package)
+		if err != nil {
+			return a.fail("%v", err)
+		}
+		i := slices.IndexFunc(pkgs, func(p system.Package) bool { return p.Version == in.PackageVersion })
+		if i >= 0 {
+			if origin := sys.Origin(ctx, pkgs[i]); origin != "" {
+				rows = append(rows, []string{"Installed by", strings.TrimPrefix(origin, "by ")})
+			}
+		}
 	}
 	return a.pairs(append(rows, fileRows(rec)...))
 }

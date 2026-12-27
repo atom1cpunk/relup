@@ -437,7 +437,7 @@ func (r *updateRun) comparePackage(ctx context.Context, u *updating) {
 	}
 	u.before = have.Version
 	if err == nil && (check == core.PackageSame || check == core.PackageNewer && !r.exact) {
-		if err = r.in.RecordPackage(u.p, u.ready, have); err == nil {
+		if err = r.in.RecordPackage(ctx, u.p, u.ready, have); err == nil {
 			r.end(u, outCurrent, exitOK)
 		}
 	}

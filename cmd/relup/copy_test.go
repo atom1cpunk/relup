@@ -29,6 +29,13 @@ func (w *world) setOwners(lines string) {
 	}
 }
 
+func (w *world) setOrigin(repo string) {
+	w.t.Helper()
+	if err := os.WriteFile(filepath.Join(w.home, "origin"), []byte(repo+"\n"), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
 // TestAddCopy checks what add does about a program that is installed as a
 // package of the system's.
 func TestAddCopy(t *testing.T) {
@@ -41,7 +48,7 @@ func TestAddCopy(t *testing.T) {
 		wantStderr             string
 	}{
 		{"kept", "o/tool", "1\n", "install", false, exitOK, "", toolPackage, true, "tool 1.0 is already installed, as the package tool-pkg. GitHub has 2.0."},
-		{"--yes keeps it", "o/tool", "", "install", true, exitOK, "", toolPackage, true, "New versions are only reported."},
+		{"--yes keeps it", "o/tool", "", "install", true, exitOK, "", toolPackage, true, "Added tool (o/tool): 1.0 stays, new versions are only reported."},
 		{"replaced", "o/tool", "2\n", "install", false, exitOK, script2, "", false, "Updated tool from 1.0 to 2.0."},
 		{"no to dnf", "o/tool", "2\n", "refuse", false, exitFailure, "", toolPackage, true, "tool wasn't removed"},
 	}
@@ -162,5 +169,68 @@ func TestChangeCopyArchive(t *testing.T) {
 	code, stderr := w.answer("5\ny\n", "change", "arc")
 	if body, _ := w.installed("arc"); code != exitOK || body != string(elfHeader(false)) || w.packages() != "" {
 		t.Errorf("change = %d, %q, packages %q; want arc replaced", code, stderr, w.packages())
+	}
+}
+
+// TestCopyNewer checks that a copy newer than GitHub's version is never
+// replaced, by add or by change.
+func TestCopyNewer(t *testing.T) {
+	const newer = "tool-pkg\t(none):3.0-1.fc45\tx86_64\n"
+	w, _ := copyWorld(t, "install")
+	w.setPackages(newer)
+	if code, stderr := w.answer("", "add", "o/tool"); code != exitOK || strings.Contains(stderr, "Replace it") || !strings.Contains(stderr, "3.0 stays") {
+		t.Errorf("add = %d, %q; want 3.0 kept without a question", code, stderr)
+	}
+	if code, stderr := w.answer("5\ny\n", "change", "tool"); code != exitOK || w.packages() != newer || !strings.Contains(stderr, "tool 3.0 is newer than GitHub's 2.0, so it stays.") {
+		t.Errorf("change = %d, %q, packages %q; want 3.0 kept", code, stderr, w.packages())
+	}
+	if !w.config().Programs[0].ReportOnly {
+		t.Error("new versions are installed from now on; want them only reported")
+	}
+}
+
+// TestChangeCopyNamesVersion checks that the question says which version
+// comes instead: with 2.0 skipped it's 1.0.
+func TestChangeCopyNamesVersion(t *testing.T) {
+	w, _ := copyWorld(t, "install")
+	w.mustAdd("tool")
+	w.run("skip", "tool", "2.0")
+	if _, stderr := w.answer("5\nn\n", "change", "tool"); !strings.Contains(stderr, "install GitHub's 1.0?") {
+		t.Errorf("change asked %q; want it to name 1.0", stderr)
+	}
+}
+
+// TestAddCopyGone checks that add installs a program whose copy was kept and
+// then removed by the user.
+func TestAddCopyGone(t *testing.T) {
+	w, usr := copyWorld(t, "install")
+	w.mustAdd("tool")
+	if err := os.Remove(filepath.Join(usr, "tool")); err != nil {
+		t.Fatal(err)
+	}
+	code, stderr := w.answer("", "add", "o/tool")
+	if body, _ := w.installed("tool"); code != exitOK || body != script2 || w.config().Programs[0].ReportOnly {
+		t.Errorf("add = %d, %q, the program is %q; want 2.0 installed", code, stderr, body)
+	}
+}
+
+// TestCopyRenamed checks that a copy is still found after its program got
+// another name in relup.
+func TestCopyRenamed(t *testing.T) {
+	w, _ := copyWorld(t, "install")
+	w.mustAdd("tool")
+	w.answer("4\nmine\n", "change", "tool")
+	if code, out, _ := w.run("check"); code != exitUpdates || out != "mine\t1.0\t2.0\tupdate\n" {
+		t.Errorf("check = %d, %q; want 1.0 found", code, out)
+	}
+}
+
+// TestInfoOrigin checks that info says what installed a package.
+func TestInfoOrigin(t *testing.T) {
+	w, _ := copyWorld(t, "install")
+	w.setOrigin("fedora")
+	w.mustAdd("tool")
+	if code, out, _ := w.run("info", "tool"); code != exitOK || !strings.Contains(out, "Installed by\tdnf from \"fedora\"\n") {
+		t.Errorf("info = %d, %q; want where the package is from", code, out)
 	}
 }

@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
+
+	"github.com/atom1cpunk/relup/internal/safetext"
 )
 
 // State is an installed package's state.
@@ -88,6 +91,27 @@ func (s *System) Owner(ctx context.Context, path string) (Package, error) {
 	}
 	return Package{}, nil
 }
+
+// Origin says what installed the package p, and from where: `by dnf from
+// "fedora"`; "" when the package tool can't tell. It's only shown.
+func (s *System) Origin(ctx context.Context, p Package) string {
+	if s.Format != RPM || !validPackageName(p.Name) || !validPackageName(p.Arch) {
+		return ""
+	}
+	out, _, err := s.Tools.Output(ctx, "dnf5", []string{"-q", "-C", "repoquery", "--installed", "--qf", `%{from_repo}\n`, "--", p.Name + "." + p.Arch})
+	repo, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	switch {
+	case err != nil, repo == "", strings.HasPrefix(repo, "<"), hashed.MatchString(repo):
+		return ""
+	case repo == "@commandline":
+		return "by dnf from a downloaded .rpm"
+	}
+	return fmt.Sprintf("by dnf from %q", safetext.Line(repo))
+}
+
+// hashed matches what dnf has instead of a repository's name for some
+// packages, such as those that came with the system.
+var hashed = regexp.MustCompile(`^[0-9a-f]{32,}$`)
 
 // validPackageName reports whether s can be a package's name in any of the
 // three formats, and nothing else: no option, no pattern, no path.

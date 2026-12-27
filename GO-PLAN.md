@@ -42,8 +42,9 @@ These rules prevent accidents. They aren't more security layers.
 - `~/.cache/relup/`: saved GitHub answers and the temporary folder. It can be deleted at any time.
 - `~/.config/relup/token`: the optional GitHub token, readable by the user only. `GITHUB_TOKEN` wins when it's set.
 - `~/.local/state/relup/relup.log`: the log. What the user asked and answered; each change to packages and to relup's files, a line before it and one after (`config.json` and `state.json`, which are replaced whole, get one after or none); relup's own work (downloads, digest checks, GitHub errors, choices changed); package versions changed outside relup; how it ended.
+  - It's short: what was fetched, what was found, what relup did about it. `add` ends with one line saying what came of it. How relup knew, and steps that changed nothing, are for `--debug`.
   - Each action has its own number. The core logs its own work, so the TUI gets it too. A front end adds only the request, the answers, what it refused, and the results.
-  - `--debug` adds why a release and file were chosen, each GitHub request, and the saved answers used. There are no settings and no other levels.
+  - `--debug` adds each download's start, why a release and file were chosen, each GitHub request, and the saved answers used. There are no settings and no other levels.
   - relup never decides anything by the log, and never reads a package manager's.
   - Never logged: the token, hidden input, request headers, a link's password and anything after its `?`, the arguments of a mistyped command.
   - Readable by the user only. At 1 MB it becomes `relup.log.1`, replacing the one before. If it can't be written, relup warns once and goes on.
@@ -64,12 +65,12 @@ These rules prevent accidents. They aren't more security layers.
 - **Several products in one repository** (Ente Auth, Ente Photos) are told apart by their tag prefix. relup asks only if more than one fits this system.
 - **Choosing the file:** for this system and processor only. The system's own package format first, then a plain program, an AppImage, an archive. relup asks only when it's truly unclear, and remembers the choice as a name pattern for later releases.
 - **Its name** is the program's own, in relup and as a command: `zen` from `zen-x86_64.AppImage`, `rg` from inside ripgrep's archive. The repository's name is used only when the file doesn't show one.
-- **Tracked but not installed** (its download failed, or the user said no to the package tool): `add` installs it.
+- **Tracked but not installed** (its download failed, or the user said no to the package tool): `add` installs it; also when the copy the user kept is gone.
 - **Already installed:** relup says so, tracks the copy that's there and updates it from then on.
   - **A package:** its name is read from the release's file, and its installed version from the package database.
   - **A file at `~/.local/bin/<name>`:** recognised when its SHA-256 matches a recent release's digest. Otherwise (a program that came out of an archive, or the user's own script) relup asks once before replacing it, default no; `--yes` doesn't answer it.
-  - **A command elsewhere** (the distribution's package, when the project publishes only a single file): relup asks the package database which package it belongs to, and shows that package and its version. The user keeps it, and new versions are only reported, or replaces it: once GitHub's file is downloaded and checked, the package tool removes the package, with its own question, and relup installs the file. relup recommends neither: the two builds can differ (Fedora's btop shows the GPU, GitHub's doesn't). Without a person, it's kept. `change` offers the replacement later.
-  - A kept copy's version is read from the package database each time, never recorded, so it's right after the system updates it. A copy that belongs to no package, or that isn't the only one, is only reported; relup never runs it to ask its version.
+  - **A command elsewhere** (the distribution's package, when the project publishes only a single file): relup asks the package database which package it belongs to, and shows that package, its version, and the repository dnf installed it from. The user keeps it, and new versions are only reported, or replaces it: once GitHub's file is downloaded and checked, the package tool removes the package, with its own question, and relup installs the file. relup recommends neither: the two builds can differ (Fedora's btop shows the GPU, GitHub's doesn't). Without a person, it's kept. `change` offers the replacement later.
+  - A kept copy's version is read from the package database each time, never recorded, so it's right after the system updates it. A copy that belongs to no package, that isn't the only one, or that is newer than GitHub's, is only reported; relup never runs it to ask its version.
 - **The repository's owner changed:** relup asks once whether to keep following it, since it may no longer be the program the user chose. No default, and `--yes` doesn't answer it.
 
 ### 3.4 Versions

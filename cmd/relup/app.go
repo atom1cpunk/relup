@@ -398,6 +398,15 @@ func boundedLine(r *bufio.Reader, max int) (string, error) {
 // choose asks a person to pick one of options by number; no default. A
 // number out of range is asked again; Enter cancels.
 func (a *app) choose(ctx context.Context, question string, options []string) (int, error) {
+	i, err := a.pick(ctx, question, options)
+	if err == nil {
+		a.log.Printf("you chose %q: %s", options[i], question)
+	}
+	return i, err
+}
+
+// pick is choose for a caller that logs the answer itself.
+func (a *app) pick(ctx context.Context, question string, options []string) (int, error) {
 	var b strings.Builder
 	b.WriteString(question + "\n")
 	for i, o := range options {
@@ -415,7 +424,6 @@ func (a *app) choose(ctx context.Context, question string, options []string) (in
 			return -1, err
 		}
 		if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(options) {
-			a.log.Printf("you chose %q: %s", options[n-1], question)
 			return n - 1, nil
 		}
 		prompt = fmt.Sprintf("A number from 1 to %d (Enter cancels): ", len(options))

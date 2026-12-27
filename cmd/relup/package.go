@@ -17,15 +17,13 @@ func (a *app) addPackage(ctx context.Context, l *store.Lock, s *github.Session, 
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	defer func() {
-		if err := in.Close(); err != nil {
-			code = a.fail("%v", err)
-		}
-	}()
+	result := addResult{program: p.Name, text: "tracked from now on, not installed"}
+	defer func() { a.closeAdded(in, &result, &code) }()
 	ready, code := a.prepare(ctx, in, s, p, n.best, n.asset)
 	if code != exitOK || ready.Program == "" {
 		return code
 	}
+	result.downloaded = true
 	check, have, err := in.CheckPackage(ctx, ready)
 	if ctx.Err() != nil {
 		return exitFailure // stopped: main's exit code says how
@@ -34,19 +32,25 @@ func (a *app) addPackage(ctx context.Context, l *store.Lock, s *github.Session, 
 		return a.fail("%v", err)
 	}
 	if check != core.PackageMissing {
-		if err := in.RecordPackage(p, ready, have); err != nil {
+		if err := in.RecordPackage(ctx, p, ready, have); err != nil {
 			return a.fail("%v", err)
 		}
 		a.say("The package %s %s is already installed; %s updates it from now on.\n", have.Name, have.Version, name)
+		result.text = "tracked from now on, not updated"
 	}
 	switch check {
 	case core.PackageSame:
+		result.text = addedNewest
 		return exitOK
 	case core.PackageNewer:
+		result.text = addedNewer(ready.Package.Version)
 		a.say("It's newer than %s, so it stays.\n", ready.Package.Version)
 		return exitOK
 	}
-	return a.placePackage(ctx, in, p, n, ready)
+	if code = a.placePackage(ctx, in, p, n, ready); code == exitOK {
+		result = addResult{program: p.Name, text: addedInstalled}
+	}
+	return code
 }
 
 // placePackage hands a prepared package to the package tool. That needs a

@@ -411,6 +411,24 @@ func TestOwner(t *testing.T) {
 	}
 }
 
+// TestOrigin checks how the package tool's answer is read.
+func TestOrigin(t *testing.T) {
+	for _, tt := range []struct{ dnf, want string }{
+		{"echo fedora", `by dnf from "fedora"`},
+		{"echo copr:copr.fedorainfracloud.org:scottames:ghostty", `by dnf from "copr:copr.fedorainfracloud.org:scottames:ghostty"`},
+		{"echo @commandline", "by dnf from a downloaded .rpm"},
+		{"echo 19278be6a81040f5b6cbc7bacea5148e", ""},
+		{"echo '<unknown>'", ""},
+		{"exit 0", ""},
+		{"echo fedora; exit 1", ""},
+	} {
+		s := &System{Format: RPM, Arch: "x86_64", Tools: fakeTools(t, map[string]string{"dnf5": tt.dnf})}
+		if got := s.Origin(t.Context(), Package{Name: "app", Version: "1.0-1", Arch: "x86_64"}); got != tt.want {
+			t.Errorf("Origin() with dnf5 %q = %q, want %q", tt.dnf, got, tt.want)
+		}
+	}
+}
+
 // TestInstalledRealRPM asks the real rpm on an rpm system (Debian and
 // Ubuntu can have an rpm with an empty database).
 func TestInstalledRealRPM(t *testing.T) {

@@ -114,12 +114,22 @@ func (in *Installer) CheckPackage(ctx context.Context, r Ready) (PackageCheck, s
 	return PackageSame, have, nil
 }
 
+// DescribePackage names an installed package, its version and what installed
+// it: `package btop 1.4.7-2.fc45, by dnf from "fedora"`.
+func DescribePackage(ctx context.Context, sys *system.System, p system.Package) string {
+	text := "package " + p.Name + " " + p.Version
+	if origin := sys.Origin(ctx, p); origin != "" {
+		text += ", " + origin
+	}
+	return text
+}
+
 // RecordPackage records the package have, installed already, as the program p.
 // It's the release r is from when it has that package's version.
-func (in *Installer) RecordPackage(p store.Program, r Ready, have system.Package) error {
+func (in *Installer) RecordPackage(ctx context.Context, p store.Program, r Ready, have system.Package) error {
 	err := in.recordPackage(p, r, have)
 	if err == nil {
-		in.log(p).Printf("package %s %s is installed: recorded", have.Name, have.Version)
+		in.log(p).Printf("already installed: %s", DescribePackage(ctx, in.sys, have))
 	}
 	return err
 }

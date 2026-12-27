@@ -52,9 +52,14 @@ func (a *app) hiddenBy(command string) string {
 	return ""
 }
 
-// findCopy looks for a copy of command that is installed outside relup.
-func (a *app) findCopy(ctx context.Context, sys *system.System, command string) (systemCopy, error) {
-	paths := a.commandsBehind(command)
+// findCopy looks for a copy of p that is installed outside relup. A program
+// the user renamed in relup is found by the name its command had, which is
+// p.Inside.
+func (a *app) findCopy(ctx context.Context, sys *system.System, p store.Program) (systemCopy, error) {
+	paths := a.commandsBehind(p.Name)
+	if len(paths) == 0 && p.Inside != "" {
+		paths = a.commandsBehind(p.Inside)
+	}
 	if len(paths) == 0 {
 		return systemCopy{}, nil
 	}
@@ -68,7 +73,7 @@ func (a *app) findCopy(ctx context.Context, sys *system.System, command string) 
 			return c, err
 		}
 	}
-	_, err = os.Lstat(filepath.Join(a.dirs.Bin, command)) //nolint:gosec // G703: only looked at; the name is checked by core.CheckName
+	_, err = os.Lstat(filepath.Join(a.dirs.Bin, p.Name)) //nolint:gosec // G703: only looked at; the name is checked by core.CheckName
 	c.replaceable = errors.Is(err, os.ErrNotExist)
 	return c, nil
 }
@@ -82,39 +87,71 @@ func (a *app) installedNow(ctx context.Context, sys *system.System, st store.Sta
 	if err != nil || have.Name != "" || !p.ReportOnly {
 		return have, err
 	}
-	c, err := a.findCopy(ctx, sys, p.Name)
+	c, err := a.findCopy(ctx, sys, p)
 	if err != nil || c.pkg.Name == "" {
 		return have, err
 	}
 	return store.ProgramState{Name: p.Name, Version: c.version(), Package: c.pkg.Name, PackageVersion: c.pkg.Version}, nil
 }
 
+// newerThan reports whether the copy is newer than the release version
+// newest: replacing it would be a downgrade.
+func (c systemCopy) newerThan(newest string) bool {
+	cmp, ok := version.Compare(c.version(), newest)
+	return ok && cmp > 0
+}
+
+// stays says that the copy is kept, for the user.
+func (c systemCopy) stays() string {
+	what := c.path
+	if v := c.version(); v != "" {
+		what = v
+	}
+	return what + " stays, new versions are only reported"
+}
+
+// kept says the same for the log; asked is whether the user chose it.
+func (c systemCopy) kept(newest string, asked bool) string {
+	who := "kept"
+	if asked {
+		who = "you chose to keep it"
+	}
+	return fmt.Sprintf("%s; new versions (now %s) are only reported", who, newest)
+}
+
 // askCopy looks for a copy of a new program that is installed already, and
 // says what it found. A person chooses whether newest, the version on GitHub,
-// replaces a package; every other copy stays, and new versions are only
-// reported.
+// replaces a package that isn't newer; every other copy stays, and new
+// versions are only reported.
 func (a *app) askCopy(ctx context.Context, sys *system.System, program, newest string) (c systemCopy, replace bool, err error) {
-	c, err = a.findCopy(ctx, sys, program)
+	c, err = a.findCopy(ctx, sys, store.Program{Name: program})
 	if err != nil || c.path == "" {
 		return c, false, err
 	}
 	log := a.log.For(program)
-	log.Printf("would hide %s", c.path)
-	found := fmt.Sprintf("%s is already installed as %s, version unknown.", program, c.path)
-	if c.pkg.Name != "" {
-		log.Printf("it belongs to package %s %s", c.pkg.Name, c.pkg.Version)
-		found = fmt.Sprintf("%s %s is already installed, as the package %s.", program, c.version(), c.pkg.Name)
+	if c.pkg.Name == "" {
+		log.Printf("already installed: %s, version unknown, not from a package", c.path)
+		a.say("%s is already installed as %s, version unknown.\n", program, c.path)
+		return c, false, nil
 	}
-	if c.replaceable && a.person && !a.flags.yes {
-		i, err := a.choose(ctx, fmt.Sprintf("%s GitHub has %s.", found, newest), []string{
-			"Keep it, and only report new versions",
-			fmt.Sprintf("Replace it with GitHub's %s (uninstalls the package %s)", newest, c.pkg.Name),
-		})
-		return c, i == 1, err
+	log.Printf("already installed: %s", core.DescribePackage(ctx, sys, c.pkg))
+	found := fmt.Sprintf("%s %s is already installed, as the package %s", program, c.version(), c.pkg.Name)
+	if origin := sys.Origin(ctx, c.pkg); origin != "" {
+		found += " (" + origin + ")"
 	}
-	log.Printf("new versions will only be reported")
-	a.say("%s New versions are only reported.\n", found)
-	return c, false, nil
+	c.replaceable = c.replaceable && !c.newerThan(newest)
+	if !c.replaceable || !a.person || a.flags.yes {
+		a.say("%s.\n", found)
+		return c, false, nil
+	}
+	i, err := a.pick(ctx, fmt.Sprintf("%s. GitHub has %s.", found, newest), []string{
+		"Keep it, and only report new versions",
+		fmt.Sprintf("Replace it with GitHub's %s (uninstalls the package %s)", newest, c.pkg.Name),
+	})
+	if err == nil && i == 1 {
+		log.Printf("you chose to replace it with GitHub's %s", newest)
+	}
+	return c, i == 1, err
 }
 
 // replaceCopy uninstalls the package of the system's copy of p, once p's own

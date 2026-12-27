@@ -47,12 +47,11 @@ func TestLogFile(t *testing.T) {
 	w := installWorld(t)
 	w.mustAdd("tool")
 	want := `you ran: relup add o/tool --yes
-tool: added, from o/tool (GitHub ID 9), file tool-linux-amd64
-tool: downloading tool-linux-amd64 of release v2.0, 17 bytes
-tool: downloaded tool-linux-amd64, SHA-256 matches GitHub
+tool: downloaded tool-linux-amd64 (1 KB), SHA-256 matches GitHub
 tool: creating program ~/.local/bin/tool
 tool: created program ~/.local/bin/tool
 tool: installed 2.0
+tool: tracked from now on
 finished, exit 0
 `
 	if diff := cmp.Diff(want, w.logText()); diff != "" {
@@ -63,7 +62,7 @@ finished, exit 0
 		t.Errorf("the log's folder: %v, %v; want it private", info.Mode(), err)
 	}
 	w.mustAdd("old")
-	wantLog(t, w.logText(), "old: downloaded old-linux-amd64; GitHub has no digest, its size matches")
+	wantLog(t, w.logText(), "old: downloaded old-linux-amd64 (1 KB); GitHub has no digest, its size matches")
 	if info, err := os.Stat(w.dirs().State); err != nil || info.Mode().Perm() != 0o700 {
 		t.Errorf("%v, %v", info, err)
 	}
@@ -254,7 +253,7 @@ func TestLogCommand(t *testing.T) {
 	}
 	code, out, _ := w.run("log", "other")
 	got := logStart.ReplaceAllString(out, "")
-	wantLog(t, got, "you ran: relup add o/suite --yes", "suite: downloaded suite-1.0-linux-amd64.tar, SHA-256 matches GitHub", "suite: is called st from now on",
+	wantLog(t, got, "you ran: relup add o/suite --yes", "suite: downloaded suite-1.0-linux-amd64.tar (2 KB), SHA-256 matches GitHub", "suite: is called st from now on",
 		"st: installed 1.0", "you ran: relup update", "st: result: current (before: 1.0, release chosen: 1.0)", "finished, exit 0", "other: uninstalled")
 	if code != exitOK || strings.Contains(got, "tool") {
 		t.Errorf("log other = %d, with another program's lines:\n%s", code, got)
@@ -277,14 +276,76 @@ func TestLogHidden(t *testing.T) {
 	w.put(filepath.Join(usr, "tool"), "the distribution's")
 	w.vars["PATH"] += ":" + usr
 	w.mustAdd("tool")
-	wantLog(t, w.logText(), "tool: would hide "+usr+"/tool", "tool: new versions will only be reported", "finished, exit 0")
+	wantLog(t, w.logText(), "tool: already installed: "+usr+"/tool, version unknown, not from a package",
+		"tool: kept; new versions (now 2.0) are only reported", "finished, exit 0")
+}
+
+// TestLogAlreadyInstalled checks that the log of an add says what was there,
+// what installed it, and what relup did about it.
+func TestLogAlreadyInstalled(t *testing.T) {
+	t.Run("a package from a file", func(t *testing.T) {
+		w := packageWorld(t, thisPackage, "refuse")
+		w.setOrigin("@commandline")
+		w.mustAdd("send")
+		want := `you ran: relup add o/send --yes
+send: downloaded Send-1.19.1-linux-x86-64.rpm (1 KB), SHA-256 matches GitHub
+send: already installed: package send_app 1.19.1+66-66.fc45, by dnf from a downloaded .rpm
+send: tracked from now on; already the newest, nothing installed; download deleted
+finished, exit 0
+`
+		if diff := cmp.Diff(want, w.logText()); diff != "" {
+			t.Errorf("the log (-want +got):\n%s", diff)
+		}
+	})
+	t.Run("a newer package", func(t *testing.T) {
+		w := packageWorld(t, newerPackage, "refuse")
+		w.mustAdd("send")
+		wantLog(t, w.logText(), "send: tracked from now on; newer than GitHub's 1.19.1+66-66.fc45, nothing installed; download deleted")
+	})
+	t.Run("a single file", func(t *testing.T) {
+		w := installWorld(t)
+		w.put(filepath.Join(w.dirs().Bin, "tool"), script2)
+		w.mustAdd("tool")
+		want := `you ran: relup add o/tool --yes
+tool: already installed: ~/.local/bin/tool 2.0, not from a package
+tool: tracked from now on; already the newest, nothing installed
+finished, exit 0
+`
+		if diff := cmp.Diff(want, w.logText()); diff != "" {
+			t.Errorf("the log (-want +got):\n%s", diff)
+		}
+	})
+	t.Run("the system's, kept", func(t *testing.T) {
+		w, _ := copyWorld(t, "install")
+		w.setOrigin("fedora")
+		w.answer("1\n", "add", "o/tool")
+		want := `you ran: relup add o/tool
+tool: already installed: package tool-pkg 1.0-2.fc45, by dnf from "fedora"
+tool: you chose to keep it; new versions (now 2.0) are only reported
+finished, exit 0
+`
+		if diff := cmp.Diff(want, w.logText()); diff != "" {
+			t.Errorf("the log (-want +got):\n%s", diff)
+		}
+	})
+	t.Run("the system's, no to dnf", func(t *testing.T) {
+		w, _ := copyWorld(t, "refuse")
+		w.answer("2\n", "add", "o/tool")
+		wantLog(t, w.logText(), "tool: you chose to replace it with GitHub's 2.0", "tool: package tool-pkg 1.0-2.fc45 is still installed (dnf exit 1)",
+			"tool: kept; new versions (now 2.0) are only reported; download deleted", "finished, exit 1")
+	})
+	t.Run("no to dnf", func(t *testing.T) {
+		w := packageWorld(t, "", "refuse")
+		w.answer("", "add", "o/send")
+		wantLog(t, w.logText(), "send: not installed (dnf exit 1)", "send: tracked from now on, not installed; download deleted")
+	})
 }
 
 // TestLogSelfUpdate checks that replacing relup itself is logged.
 func TestLogSelfUpdate(t *testing.T) {
 	w, _ := selfWorld(t, "0.5.0", map[string]string{"0.6.0": saying("0.6.0")})
 	w.run("self-update")
-	wantLog(t, w.logText(), "relup: downloaded relup-0.6.0-linux-amd64, SHA-256 matches GitHub", "relup: replaced program ~/relup-itself", "relup: installed 0.6.0")
+	wantLog(t, w.logText(), "relup: downloaded relup-0.6.0-linux-amd64 (1 KB), SHA-256 matches GitHub", "relup: replaced program ~/relup-itself", "relup: installed 0.6.0")
 }
 
 func TestLogLinkPassword(t *testing.T) {
@@ -391,7 +452,7 @@ func TestLogTokenLikeFile(t *testing.T) {
 	w := installWorld(t)
 	w.addRelease(31, "spotlight", "spotlight_linux_amd64", []byte(script1))
 	w.mustAdd("spotlight")
-	if text := w.logText(); !strings.Contains(text, "downloading spotlight_linux_amd64 ") {
+	if text := w.logText(); !strings.Contains(text, "downloaded spotlight_linux_amd64 ") {
 		t.Errorf("the log hides the file's name:\n%s", text)
 	}
 }

@@ -14,7 +14,8 @@ import (
 
 // Fake package tools. A package file is one line, "name<tab>version<tab>arch";
 // the database is a file of such lines, and "owners" says which package a
-// command belongs to, "path<tab>name". dnf5 does what the file "dnf" says:
+// command belongs to, "path<tab>name"; "origin" is the repository dnf5 says
+// every package is from. dnf5 does what the file "dnf" says:
 // install, or refuse, as when the user answers no.
 const (
 	fakeRPM = `db="$HOME/rpmdb"
@@ -27,6 +28,7 @@ case "$1" in
 	[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ] && echo -1 || echo 1;;
 esac`
 	fakeDNF = `db="$HOME/rpmdb"
+[ "$1" = -q ] && { cat "$HOME/origin" 2>/dev/null; exit 0; }
 echo "dnf5 $1"
 [ "$(cat "$HOME/dnf")" = refuse ] && exit 1
 [ "$1" = remove ] && [ -f "$HOME/owners" ] && while IFS="	" read -r path pkg; do

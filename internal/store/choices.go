@@ -36,7 +36,8 @@ func followedIn(c Config) []followed {
 	return out
 }
 
-// logChoices writes what changed between two versions of config.json.
+// logChoices writes what changed between two versions of config.json. What
+// came of adding a program is add's to say.
 func (l *Log) logChoices(before, after []followed) {
 	var known []string // the names in before that after has, or has renamed
 	for _, now := range after {
@@ -47,7 +48,7 @@ func (l *Log) logChoices(before, after []followed) {
 			})
 		}
 		if i < 0 {
-			l.For(now.name).Printf("added, from %s (GitHub ID %d), file %s", now.choices[0][1], now.repoID, cmp.Or(now.choices[2][1], "none yet"))
+			l.For(now.name).Debugf("added, from %s (GitHub ID %d), file %s", now.choices[0][1], now.repoID, cmp.Or(now.choices[2][1], "none yet"))
 			continue
 		}
 		was := before[i]

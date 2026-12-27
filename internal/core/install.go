@@ -122,15 +122,15 @@ func (in *Installer) Prepare(ctx context.Context, s *github.Session, p store.Pro
 			log.Failed("getting "+a.Name, err)
 		}
 	}()
-	log.Printf("downloading %s of release %s, %d bytes", a.Name, c.Release.Tag, a.Size)
+	log.Debugf("downloading %s of release %s", a.Name, c.Release.Tag)
 	file, err := Download(ctx, s, in.tmp, p.RepoID, a)
 	if err != nil {
 		return Ready{}, err
 	}
 	if a.Digest == "" {
-		log.Printf("downloaded %s; GitHub has no digest, its size matches", a.Name)
+		log.Printf("downloaded %s (%s); GitHub has no digest, its size matches", a.Name, SizeText(a.Size))
 	} else {
-		log.Printf("downloaded %s, SHA-256 matches GitHub", a.Name)
+		log.Printf("downloaded %s (%s), SHA-256 matches GitHub", a.Name, SizeText(a.Size))
 	}
 	sum, err := sha256File(ctx, file)
 	if err != nil {
@@ -158,6 +158,14 @@ func (in *Installer) Prepare(ctx context.Context, s *github.Session, p store.Pro
 		return Ready{}, fmt.Errorf("%s: %w", a.Name, err)
 	}
 	return r, nil
+}
+
+// SizeText shows a file's size.
+func SizeText(n int64) string {
+	if n < 1<<20 {
+		return fmt.Sprintf("%d KB", (n+1023)>>10)
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
 }
 
 // checkProgram checks that a downloaded file is a program for this
@@ -215,7 +223,7 @@ func (in *Installer) unpack(ctx context.Context, p store.Program, r *Ready) erro
 		return err
 	}
 	in.ui.Say(fmt.Sprintf("Unpacking %s…", p.Name)) // a large .tar.xz takes many seconds
-	in.log(p).Printf("unpacking %s", r.state.File)
+	in.log(p).Debugf("unpacking %s", r.state.File)
 	if err := install.Unpack(ctx, in.sys.Tools, r.file, dir); err != nil {
 		return err
 	}
@@ -452,7 +460,7 @@ func (in *Installer) Adopt(p store.Program, c Candidate) error {
 		return nil
 	})
 	if err == nil {
-		in.log(p).Printf("%s was there already, and is %s: recorded", st.Command, st.Version)
+		in.log(p).Printf("already installed: %s %s, not from a package", st.Command, st.Version)
 	}
 	return err
 }

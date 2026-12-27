@@ -81,7 +81,7 @@ func (r *updateRun) changeReportOnly(ctx context.Context, u *updating) int {
 		if err != nil {
 			return r.fail("%v", err)
 		}
-		c, err := r.findCopy(ctx, sys, u.p.Name)
+		c, err := r.findCopy(ctx, sys, u.p)
 		if code, done := r.answered(err); done {
 			return code
 		}
@@ -96,21 +96,32 @@ func (r *updateRun) changeReportOnly(ctx context.Context, u *updating) int {
 }
 
 // replaceWithOwn installs the newest release of a program that was only
-// reported, in place of the system's copy c. The file is downloaded and
-// checked before the copy's package is uninstalled.
+// reported, in place of the system's copy c, unless c is newer. The file is
+// downloaded and checked before the copy's package is uninstalled.
 func (r *updateRun) replaceWithOwn(ctx context.Context, u *updating, c systemCopy) int {
-	yes, err := r.confirm(ctx, fmt.Sprintf("%s %s is installed as the package %s. Uninstall it, and install GitHub's newest version?", u.p.Name, c.version(), c.pkg.Name))
+	us := []*updating{u}
+	u.p.ReportOnly, u.replaces, r.add = false, c, true
+	if err := r.check(ctx, u); err != nil {
+		return r.fail("this needs GitHub: %v", err)
+	}
+	if ctx.Err() != nil {
+		return exitFailure // stopped: main's exit code says how
+	}
+	if u.out != outPending { // it said why
+		return r.exit
+	}
+	newest := u.n.best.Version
+	if c.newerThan(newest) {
+		r.say("%s %s is newer than GitHub's %s, so it stays.\n", u.p.Name, c.version(), newest)
+		return exitOK
+	}
+	yes, err := r.confirm(ctx, fmt.Sprintf("%s %s is installed as the package %s. Uninstall it, and install GitHub's %s?", u.p.Name, c.version(), c.pkg.Name, newest))
 	if code, done := r.answered(err); done {
 		return code
 	}
 	if !yes {
 		r.say("Nothing changed.\n")
 		return exitOK
-	}
-	us := []*updating{u}
-	u.p.ReportOnly, u.replaces, r.add = false, c, true
-	if err := r.check(ctx, u); err != nil {
-		return r.fail("this needs GitHub: %v", err)
 	}
 	for _, step := range []func(context.Context, []*updating){r.prepareAll, r.getAllNeeded} {
 		if step(ctx, us); ctx.Err() != nil {

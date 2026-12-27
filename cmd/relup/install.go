@@ -46,12 +46,9 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	defer func() {
-		if err := in.Close(); err != nil {
-			code = a.fail("%v", err)
-		}
-	}()
 	var ready core.Ready
+	var result addResult
+	defer func() { a.closeAdded(in, &result, &code) }()
 	own := core.NameInFile(n.asset.Name, n.repo.Name)
 	archive, provisional := core.KindOfFile(n.asset.Name) == core.Archive, ""
 	if archive {
@@ -60,6 +57,7 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 		if ready, code = a.prepare(ctx, in, s, p, n.best, n.asset); code != exitOK || ready.Program == "" {
 			return code
 		}
+		result.downloaded = true
 		own, p.Inside = core.NameInArchive(ready.Program), ready.Chosen
 	}
 
@@ -68,6 +66,7 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 		return code
 	}
 	copied, replace, err := a.askCopy(ctx, sys, p.Name, n.best.Version)
+	result.text = copied.kept(n.best.Version, a.person && !a.flags.yes && copied.replaceable)
 	if code, done := a.answered(err); done {
 		return code
 	}
@@ -78,9 +77,17 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 		p.Inside = inside // so updates find it in its archive
 	}
 	p.ReportOnly = copied.path != ""
-	if code := a.track(l, p, n); code != exitOK || p.ReportOnly && !replace {
+	if p.ReportOnly && !replace {
+		n.summary = copied.stays()
+	}
+	if code := a.track(l, p, n); code != exitOK {
 		return code
 	}
+	result.program = p.Name
+	if p.ReportOnly && !replace {
+		return exitOK
+	}
+	result.text = "tracked from now on, not installed"
 
 	there, err := in.FindExisting(ctx, p, n.recent)
 	if ctx.Err() != nil {
@@ -95,7 +102,9 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 		}
 		a.say("%s %s is already installed; %s updates it from now on.\n", p.Name, there.From.Version, name)
 		if !there.From.OlderThan(n.best) {
+			result.text = addedNewest
 			if there.From.Release.ID != n.best.Release.ID {
+				result.text = addedNewer(n.best.Version)
 				a.say("It's newer than %s, so it stays.\n", n.best.Version)
 			}
 			return exitOK
@@ -110,23 +119,60 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 		if ready, code = a.prepare(ctx, in, s, p, n.best, n.asset); code != exitOK || ready.Program == "" {
 			return code
 		}
+		result.downloaded = true
 	}
 	if ok, code := a.getNeeded(ctx, in, []store.Program{p}, []core.Ready{ready}); !ok {
 		return code
 	}
 	if replace {
+		result.text = copied.kept(n.best.Version, false) // until its package is gone
 		if done, code := a.replaceCopy(ctx, l, in, &p, copied, ready); !done {
 			return code
 		}
-		n.from = copied.version()
+		n.from, result.text = copied.version(), "tracked from now on, not installed"
 	}
 	installed, code := a.place(ctx, l, in, p, n, ready)
 	if installed {
+		result = addResult{program: p.Name, text: addedInstalled}
 		a.pathNote()
 	} else if replace {
 		a.notInstalledNow(p.Name)
 	}
 	return code
+}
+
+// An addResult is what the log says came of an add: its last line about the
+// program.
+type addResult struct {
+	program    string // "" until it's tracked
+	text       string
+	downloaded bool // a file was downloaded that isn't installed
+}
+
+const (
+	addedInstalled = "tracked from now on"
+	addedNewest    = "tracked from now on; already the newest, nothing installed"
+)
+
+// addedNewer is addResult's text for a program newer than any release.
+func addedNewer(newest string) string {
+	return fmt.Sprintf("tracked from now on; newer than GitHub's %s, nothing installed", newest)
+}
+
+// closeAdded closes add's installer, which deletes what was downloaded, and
+// logs what came of the add.
+func (a *app) closeAdded(in *core.Installer, r *addResult, code *int) {
+	err := in.Close()
+	if r.program != "" {
+		text := r.text
+		if r.downloaded && err == nil {
+			text += "; download deleted"
+		}
+		a.log.For(r.program).Printf("%s", text)
+	}
+	if err != nil {
+		*code = a.fail("%v", err)
+	}
 }
 
 // mayReplace asks a person whether a file relup doesn't know may be
@@ -149,7 +195,7 @@ func (a *app) mayReplace(ctx context.Context, path string) (replace bool, code i
 // prepare downloads and checks a release of a program. The Ready program is
 // empty when the run ends here, with code.
 func (a *app) prepare(ctx context.Context, in *core.Installer, s *github.Session, p store.Program, c core.Candidate, asset github.Asset) (core.Ready, int) {
-	a.say("Downloading %s (%s)…\n", safetext.Line(asset.Name), sizeText(asset.Size))
+	a.say("Downloading %s (%s)…\n", safetext.Line(asset.Name), core.SizeText(asset.Size))
 	ready, err := in.Prepare(ctx, s, p, c, asset)
 	if ctx.Err() != nil {
 		return core.Ready{}, exitFailure // stopped: main's exit code says how
@@ -271,12 +317,4 @@ func (a *app) pathNote() {
 	if !slices.ContainsFunc(filepath.SplitList(a.getenv("PATH")), func(dir string) bool { return filepath.Clean(dir) == a.dirs.Bin }) {
 		a.say("%s isn't in your PATH, so your shell won't find it by name.\n", a.dirs.Bin)
 	}
-}
-
-// sizeText shows a file's size.
-func sizeText(n int64) string {
-	if n < 1<<20 {
-		return fmt.Sprintf("%d KB", (n+1023)>>10)
-	}
-	return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
 }

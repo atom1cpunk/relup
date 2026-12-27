@@ -18,8 +18,8 @@ import (
 // cmdAdd adds a program from a github.com link or owner/repo (no search
 // yet), and installs it. It asks about the product or the file only when
 // it's unclear, and without a person that's exit 3. A program that is tracked
-// already but isn't installed (its download failed, or the user said no to
-// the package tool) is installed.
+// already but isn't installed (its download failed, the user said no to the
+// package tool, or the copy that was kept is gone) is installed.
 func cmdAdd(ctx context.Context, a *app, args []string) int {
 	code, tracked := a.add(ctx, args)
 	if tracked == "" {
@@ -127,8 +127,20 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		if err != nil {
 			return a.fail("%v", err), ""
 		}
-		if have.Name == "" && !cfg.Programs[i].ReportOnly {
-			return exitOK, tracked[0]
+		p := cfg.Programs[i]
+		var there systemCopy
+		if p.ReportOnly {
+			if there, err = a.findCopy(ctx, sys, p); err != nil {
+				return a.fail("%v", err), ""
+			}
+		}
+		if have.Name == "" && there.path == "" {
+			if p.ReportOnly { // the copy it was kept for is gone
+				if err := a.changeProgram(l, p.Name, func(q *store.Program) { q.ReportOnly = false }); err != nil {
+					return a.fail("%v", err), ""
+				}
+			}
+			return exitOK, p.Name
 		}
 	}
 	for _, p := range products {
@@ -207,7 +219,11 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		if code, done := a.answered(err); done {
 			return code, ""
 		}
-		if code := a.track(l, p, n); code != exitOK || asset.Name == "" {
+		code := a.track(l, p, n)
+		if code == exitOK && asset.Name == "" {
+			a.log.For(p.Name).Printf("tracked from now on; %s", n.summary)
+		}
+		if code != exitOK || asset.Name == "" {
 			return code, ""
 		}
 		return a.addPackage(ctx, l, s, sys, p, n), ""

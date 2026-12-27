@@ -123,14 +123,14 @@ func TestAddHiding(t *testing.T) {
 	t.Run("--yes only reports", func(t *testing.T) {
 		w := setup(t)
 		code, _, stderr := w.run("add", "o/tool", "--yes")
-		if body, _ := w.installed("tool"); code != exitOK || body != "" || !strings.Contains(stderr, "New versions are only reported") {
+		if body, _ := w.installed("tool"); code != exitOK || body != "" || !strings.Contains(stderr, "new versions are only reported") {
 			t.Errorf("add = %d, %q, installed %q; want it only tracked", code, stderr, body)
 		}
 	})
 	t.Run("a person isn't asked about a copy without a package", func(t *testing.T) {
 		w := setup(t)
 		code, stderr := w.answer("", "add", "o/tool")
-		if body, _ := w.installed("tool"); code != exitOK || body != "" || !strings.Contains(stderr, "/usr/tool, version unknown. New versions are only reported") {
+		if body, _ := w.installed("tool"); code != exitOK || body != "" || !strings.Contains(stderr, "/usr/tool stays, new versions are only reported") {
 			t.Errorf("add = %d, %q, installed %q; want it only tracked, with no question", code, stderr, body)
 		}
 	})
