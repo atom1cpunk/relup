@@ -83,6 +83,10 @@ func (u *updating) fromPackage() bool {
 // files stay as they are.
 func (r *updateRun) changeName(ctx context.Context, u *updating) int {
 	answer, err := r.askName(ctx, u, func(string) string { return "" })
+	if err == nil && answer == u.p.Name {
+		r.say("Nothing changed.\n")
+		return exitOK
+	}
 	if err == nil {
 		err = r.in.Rename(ctx, u.p, answer)
 	}
@@ -96,6 +100,10 @@ func (r *updateRun) changeName(ctx context.Context, u *updating) int {
 // changeCommand gives a program's command another name.
 func (r *updateRun) changeCommand(ctx context.Context, u *updating) int {
 	answer, err := r.askName(ctx, u, r.hiddenBy)
+	if err == nil && answer == u.p.CommandName() {
+		r.say("Nothing changed.\n")
+		return exitOK
+	}
 	if err == nil {
 		err = r.in.RenameCommand(ctx, u.p, answer)
 	}

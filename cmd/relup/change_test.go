@@ -173,6 +173,38 @@ func TestChangeNamePackage(t *testing.T) {
 	}
 }
 
+// TestChangeSameName checks that giving a program or its command the name it
+// has already changes nothing, and that it can still be uninstalled.
+func TestChangeSameName(t *testing.T) {
+	for _, tt := range []struct{ name, stdin string }{
+		{"name", "1\nTool\n"},
+		{"command", "4\ntool\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := installWorld(t)
+			w.mustAdd("tool")
+			_, before := w.installed("tool")
+			code, stderr := w.answer(tt.stdin, "change", "tool")
+			_, st := w.installed("tool")
+			if diff := cmp.Diff(before, st); code != exitOK || !strings.Contains(stderr, "Nothing changed.") || diff != "" {
+				t.Errorf("change = %d, %q; the record (-want +got):\n%s", code, stderr, diff)
+			}
+			code, _, stderr = w.run("remove", "tool", "--yes")
+			if body, _ := w.installed("tool"); code != exitOK || body != "" {
+				t.Errorf("remove = %d, %q, the program is %q; want it gone", code, stderr, body)
+			}
+		})
+	}
+	t.Run("package", func(t *testing.T) {
+		w := packageWorld(t, thisPackage, "install")
+		w.mustAdd("send")
+		code, stderr := w.answer("1\nsend\n", "change", "send")
+		if _, st := w.installed("send"); code != exitOK || st.Package != "send_app" {
+			t.Errorf("change = %d, %q, recorded %+v; want the package kept", code, stderr, st)
+		}
+	})
+}
+
 // TestChangeNameBeforeInstall checks that a program that was renamed before
 // it was installed keeps that name when its archive shows its command's.
 func TestChangeNameBeforeInstall(t *testing.T) {

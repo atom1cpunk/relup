@@ -14,6 +14,9 @@ import (
 // Rename changes what the program p is called in relup, and no file of the
 // program. The caller has checked the name (CheckName).
 func (in *Installer) Rename(ctx context.Context, p store.Program, name string) error {
+	if name == p.Name { // its own record isn't the leftover that goes below
+		return nil
+	}
 	return ChangeStep(ctx, nil, func(context.Context) error {
 		isPackage := KindOfFile(p.FilePattern) == Package
 		err := in.lock.UpdateState(in.dirs, func(s *store.State) error {
