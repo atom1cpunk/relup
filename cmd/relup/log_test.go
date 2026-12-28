@@ -70,8 +70,8 @@ finished, exit 0
 	w.run("pin", "tool", "1.0")
 	w.run("unpin", "tool")
 	w.run("skip", "tool", "2.0")
-	w.answer("6\nnewer\n", "change", "tool")
 	w.answer("4\nnewer\n", "change", "tool")
+	w.answer("1\nnewer\n", "change", "tool")
 	w.run("remove", "newer", "--yes")
 	wantLog(t, w.logText(),
 		"tool: replacing program ~/.local/bin/tool", "tool: replaced program ~/.local/bin/tool", "tool: installed 1.0", "tool: pinned: none → 1.0",
@@ -245,7 +245,7 @@ func TestLogCommand(t *testing.T) {
 	w.mustAdd("tool")
 	w.mustAdd("suite") // called st, as its command
 	w.run("update")
-	w.answer("4\nother\n", "change", "st")
+	w.answer("1\nother\n", "change", "st")
 	w.run("remove", "other", "--yes")
 
 	_, out, _ := w.run("log")
@@ -268,17 +268,6 @@ func TestLogCommand(t *testing.T) {
 	if _, out, _ := w.run("log"); strings.Count(out, "you ran: ") != logShown || strings.Contains(out, "add") {
 		t.Errorf("log shows %q, want the last %d actions", out, logShown)
 	}
-}
-
-// TestLogHidden checks that the log says why a program was only tracked.
-func TestLogHidden(t *testing.T) {
-	w := installWorld(t)
-	usr := filepath.Join(t.TempDir(), "usr")
-	w.put(filepath.Join(usr, "tool"), "the distribution's")
-	w.vars["PATH"] += ":" + usr
-	w.mustAdd("tool")
-	wantLog(t, w.logText(), "tool: already installed: "+usr+"/tool, version unknown, not from a package",
-		"tool: kept; new versions (now 2.0) are only reported", "finished, exit 0")
 }
 
 // TestLogAlreadyInstalled checks that the log of an add says what was there,
@@ -316,24 +305,11 @@ finished, exit 0
 			t.Errorf("the log (-want +got):\n%s", diff)
 		}
 	})
-	t.Run("the system's, kept", func(t *testing.T) {
-		w, _ := copyWorld(t, "install")
+	t.Run("the distribution's", func(t *testing.T) {
+		w, usr := copyWorld(t)
 		w.setOrigin("fedora")
-		w.answer("1\n", "add", "o/tool")
-		want := `you ran: relup add o/tool
-tool: already installed: package tool-pkg 1.0-2.fc45, by dnf from "fedora"
-tool: you chose to keep it; new versions (now 2.0) are only reported
-finished, exit 0
-`
-		if diff := cmp.Diff(want, w.logText()); diff != "" {
-			t.Errorf("the log (-want +got):\n%s", diff)
-		}
-	})
-	t.Run("the system's, no to dnf", func(t *testing.T) {
-		w, _ := copyWorld(t, "refuse")
-		w.answer("2\n", "add", "o/tool")
-		wantLog(t, w.logText(), "tool: you chose to replace it with GitHub's 2.0", "tool: package tool-pkg 1.0-2.fc45 is still installed (dnf exit 1)",
-			"tool: kept; new versions (now 2.0) are only reported; download deleted", "finished, exit 1")
+		w.answer("", "add", "o/tool")
+		wantLog(t, w.logText(), "told you: tool is already installed, as "+usr+`/tool (package tool-pkg 1.0-2.fc45, by dnf from "fedora"). To use GitHub's, uninstall it with 'sudo dnf remove tool-pkg', then add it again`, "finished, exit 1")
 	})
 	t.Run("no to dnf", func(t *testing.T) {
 		w := packageWorld(t, "", "refuse")

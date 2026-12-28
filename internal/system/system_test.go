@@ -418,6 +418,25 @@ func TestOwner(t *testing.T) {
 	}
 }
 
+// TestRemoveCommand checks the command shown to the user on each system.
+func TestRemoveCommand(t *testing.T) {
+	for _, tt := range []struct {
+		format Format
+		root   string
+		want   string
+	}{
+		{RPM, "sudo", "sudo dnf remove app"},
+		{Deb, "sudo", "sudo apt remove app"},
+		{Pacman, "doas", "doas pacman -R app"},
+		{RPM, "other", "dnf remove app"},
+	} {
+		s := &System{Format: tt.format, Tools: fakeTools(t, map[string]string{tt.root: "exit 0"})}
+		if got := s.RemoveCommand("app"); got != tt.want {
+			t.Errorf("RemoveCommand(app) for %s with %s = %q, want %q", tt.format, tt.root, got, tt.want)
+		}
+	}
+}
+
 // TestOrigin checks how the package tool's answer is read.
 func TestOrigin(t *testing.T) {
 	for _, tt := range []struct{ dnf, want string }{

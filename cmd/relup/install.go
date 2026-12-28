@@ -72,12 +72,8 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	var copied systemCopy
-	replace := false
 	if there.From.Version == "" { // else it's the project's own file, and the one that runs
-		copied, replace, err = a.askCopy(ctx, sys, p.Name, n.best.Version)
-		result.text = copied.kept(n.best.Version, a.person && !a.flags.yes && copied.replaceable)
-		if code, done := a.answered(err); done {
+		if ok, code := a.installedElsewhere(ctx, sys, p.CommandName()); !ok {
 			return code
 		}
 	}
@@ -87,17 +83,10 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	if inside := core.NameInArchive(ready.Program); archive && p.Inside == "" && p.Name != inside {
 		p.Inside = inside // so updates find it in its archive
 	}
-	p.ReportOnly = copied.path != ""
-	if p.ReportOnly && !replace {
-		n.summary = copied.stays()
-	}
 	if code := a.track(l, p, n); code != exitOK {
 		return code
 	}
 	result.program = p.Name
-	if p.ReportOnly && !replace {
-		return exitOK
-	}
 	result.text = "tracked from now on, not installed"
 
 	if there.From.Version != "" {
@@ -128,19 +117,10 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	if ok, code := a.getNeeded(ctx, in, []store.Program{p}, []core.Ready{ready}); !ok {
 		return code
 	}
-	if replace {
-		result.text = copied.kept(n.best.Version, false) // until its package is gone
-		if done, code := a.replaceCopy(ctx, l, in, &p, copied, ready); !done {
-			return code
-		}
-		n.from, result.text = copied.version(), "tracked from now on, not installed"
-	}
 	installed, code := a.place(ctx, l, in, p, n, ready)
 	if installed {
 		result = addResult{program: p.Name, text: addedInstalled}
 		a.pathNote()
-	} else if replace {
-		a.notInstalledNow(p.Name)
 	}
 	return code
 }

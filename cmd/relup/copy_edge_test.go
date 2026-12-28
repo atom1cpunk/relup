@@ -11,29 +11,6 @@ import (
 	"github.com/atom1cpunk/relup/internal/store"
 )
 
-// TestCopyByPackage checks that a system package isn't uninstalled when the
-// project turns out to publish a package too: the package tool replaces it.
-func TestCopyByPackage(t *testing.T) {
-	w := packageWorld(t, "app\t(none):0.9-1\tx86_64\n", "install")
-	usr := filepath.Join(t.TempDir(), "usr")
-	w.vars["PATH"] = w.dirs().Bin + ":" + usr
-	w.setOwners(w.put(filepath.Join(usr, "app"), "the distribution's") + "\tapp\n")
-	rel := func(id int64, tag string, pre bool) githubtest.Release {
-		return githubtest.Release{ID: id, TagName: tag, Prerelease: pre, PublishedAt: testNow, Assets: []githubtest.Asset{
-			{ID: id * 10, Name: "app.x86_64.rpm", Data: []byte("app\t(none):1.0-1\tx86_64\n")}}}
-	}
-	repo := githubtest.Repo{ID: 77, Owner: "o", Name: "app", Releases: []githubtest.Release{rel(1, "v1.0-beta.1", true)}}
-	w.gh.AddRepo(repo)
-	c0, e0 := w.answer("n\n", "add", "o/app")
-	c1, e1 := w.answer("5\n", "change", "app")
-	repo.Releases = append([]githubtest.Release{rel(2, "v1.0", false)}, repo.Releases...)
-	w.gh.AddRepo(repo)
-	c2, e2 := w.answer("5\ny\n", "change", "app")
-	if w.packages() == "" {
-		t.Errorf("add = %d, %q\nchange = %d, %q\nchange = %d, %q\nthe package is gone and nothing is installed", c0, e0, c1, e1, c2, e2)
-	}
-}
-
 // TestChangeNameOldRecord checks renaming a program to the name of one that is only
 // in state.json any more: remove goes by the right record.
 func TestChangeNameOldRecord(t *testing.T) {
@@ -51,7 +28,7 @@ func TestChangeNameOldRecord(t *testing.T) {
 	}
 	files, _ := filepath.Glob(w.dirs().ConfigFile() + "*")
 	c1, e1 := w.answer("y\ny\n", "add", "o/tool")
-	c2, e2 := w.answer("4\nzen\n", "change", "tool")
+	c2, e2 := w.answer("1\nzen\n", "change", "tool")
 	c3, e3 := w.answer("1\n", "remove", "zen")
 	_, errZen := os.Stat(filepath.Join(w.dirs().Bin, "zen"))
 	_, errTool := os.Stat(filepath.Join(w.dirs().Bin, "tool"))
@@ -63,7 +40,7 @@ func TestChangeNameOldRecord(t *testing.T) {
 // TestAddLocalAndCopy checks that a release's file in ~/.local/bin is tracked, not
 // the system's copy that it hides.
 func TestAddLocalAndCopy(t *testing.T) {
-	w, _ := copyWorld(t, "install")
+	w, _ := copyWorld(t)
 	w.put(filepath.Join(w.dirs().Bin, "tool"), script2) // 2.0, from the release
 	code, stderr := w.answer("", "add", "o/tool")
 	if c, out, _ := w.run("check"); out != "tool\t2.0\t2.0\tcurrent\n" {
@@ -76,7 +53,7 @@ func TestChangeNamePackageOldName(t *testing.T) {
 	w := packageWorld(t, "", "install")
 	w.vars["PATH"] = w.dirs().Bin
 	w.answer("", "add", "o/send")
-	if code, e := w.answer("4\nlocal\n", "change", "send"); code != exitOK {
+	if code, e := w.answer("1\nlocal\n", "change", "send"); code != exitOK {
 		t.Fatalf("%d %q", code, e)
 	}
 	w.gh.AddRepo(githubtest.Repo{ID: 78, Owner: "p", Name: "send", Releases: []githubtest.Release{
@@ -119,22 +96,5 @@ func TestEpochZeroRecorded(t *testing.T) {
 	log := w.logText()
 	if st.SHA256 == "" || strings.Contains(log, "changed outside relup") || !strings.Contains(before, "send\t1.19.1\t") {
 		t.Errorf("check = %q; update = %d, %q; recorded %+v; log:\n%s\nwant the untouched package's record kept", before, code, stderr, st, log)
-	}
-}
-
-// TestCopyNoCommand checks that a kept package has no command to change, only
-// its name in relup, and is still found under another name.
-func TestCopyNoCommand(t *testing.T) {
-	w, _ := copyWorld(t, "install")
-	w.mustAdd("tool")
-	if _, stderr := w.answer("6\n\n", "change", "tool"); strings.Contains(stderr, "The command") {
-		t.Errorf("change offers %q; want no command", stderr)
-	}
-	w.answer("4\nmine\n", "change", "tool")
-	if _, stderr := w.answer("\n", "change", "mine"); strings.Contains(stderr, "The command") {
-		t.Errorf("change offers %q; want no command", stderr)
-	}
-	if code, out, _ := w.run("check"); code != exitUpdates || out != "mine\t1.0\t2.0\tupdate\n" {
-		t.Errorf("check = %d, %q; want 1.0 found", code, out)
 	}
 }

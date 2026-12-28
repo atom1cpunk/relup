@@ -1,5 +1,5 @@
 // Package system is relup's boundary with the system (GO-PLAN.md
-// §3.8): which system this is, its package format and architecture, the
+// §3.9): which system this is, its package format and architecture, the
 // versions of installed packages, installing packages, and running system
 // tools by absolute path in a fixed environment.
 package system

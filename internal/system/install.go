@@ -126,26 +126,43 @@ func (s *System) RemovePackage(t Terminal, p Package) error {
 	return s.asRoot(t, "dnf5", []string{"remove", p.Name + "." + p.Arch})
 }
 
+// RemoveCommand returns the command with which the user can uninstall the
+// package called name; it's only shown.
+func (s *System) RemoveCommand(name string) string {
+	command := map[Format]string{RPM: "dnf remove ", Deb: "apt remove ", Pacman: "pacman -R "}[s.Format] + name
+	if root, _ := s.rootTool(); root != "" {
+		command = root + " " + command
+	}
+	return command
+}
+
+// rootTool returns the name and path of the tool that runs another as root,
+// "" for none.
+func (s *System) rootTool() (name, path string) {
+	for _, name := range []string{"sudo", "doas", "run0"} {
+		if path, err := s.Tools.Path(name); err == nil {
+			return name, path
+		}
+	}
+	return "", ""
+}
+
 func (s *System) asRoot(t Terminal, tool string, args []string) error {
 	path, err := s.Tools.Path(tool)
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{"sudo", "doas", "run0"} {
-		root, err := s.Tools.Path(name)
-		if err != nil {
-			continue
-		}
-		cmd := exec.Command(root, append([]string{"--", path}, args...)...) //nolint:gosec,noctx // G204: system tools by absolute path; a stop must not end them (see InstallPackages)
-		// Without the fixed LC_ALL, which would win over the user's language.
-		cmd.Env = append([]string{"PATH=" + fixedPath, "HOME=" + s.Tools.home}, t.Env...)
-		cmd.Dir = "/"
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = t.In, t.Out, t.Out
-		err = cmd.Run()
-		if err != nil {
-			return &RunError{Tool: tool, Code: cmd.ProcessState.ExitCode(), Err: err}
-		}
-		return nil
+	_, root := s.rootTool()
+	if root == "" {
+		return ErrNoRoot
 	}
-	return ErrNoRoot
+	cmd := exec.Command(root, append([]string{"--", path}, args...)...) //nolint:gosec,noctx // G204: system tools by absolute path; a stop must not end them (see InstallPackages)
+	// Without the fixed LC_ALL, which would win over the user's language.
+	cmd.Env = append([]string{"PATH=" + fixedPath, "HOME=" + s.Tools.home}, t.Env...)
+	cmd.Dir = "/"
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = t.In, t.Out, t.Out
+	if err := cmd.Run(); err != nil {
+		return &RunError{Tool: tool, Code: cmd.ProcessState.ExitCode(), Err: err}
+	}
+	return nil
 }

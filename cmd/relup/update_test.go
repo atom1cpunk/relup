@@ -193,11 +193,9 @@ func TestUpdateNotInstalled(t *testing.T) {
 // reported is never installed.
 func TestUpdateReportOnly(t *testing.T) {
 	w := installWorld(t)
-	usr := filepath.Join(t.TempDir(), "usr")
-	w.put(filepath.Join(usr, "tool"), "the distribution's")
-	w.vars["PATH"] = w.dirs().Bin + ":" + usr
-	w.mustAdd("tool")
-	w.vars["PATH"] = w.dirs().Bin
+	w.addOnly("o/tool")
+	w.answer("3\n", "change", "tool")
+	w.person = false
 	for _, args := range [][]string{{"update", "--yes"}, {"update", "tool", "--yes"}} {
 		code, out, stderr := w.run(args...)
 		if body, _ := w.installed("tool"); code != exitOK || out != "tool\t-\t-\tnone\n" || body != "" {

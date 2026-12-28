@@ -56,34 +56,9 @@ func forgetRecord(l *store.Lock, d store.Dirs, name string) error {
 
 // Uninstall removes the program p, recorded as st, and the menu entry and
 // icon relup added, or its package with the package tool; then it forgets
-// p. When something can't be removed p is still tracked, and uninstalling it
-// again goes on from there.
-func (in *Installer) Uninstall(ctx context.Context, p store.Program, st store.ProgramState) error {
-	return in.uninstall(ctx, p, st, func() error {
-		_, err := Untrack(in.lock, in.dirs, p)
-		return err
-	})
-}
-
-// UninstallTracked is Uninstall for a program that stays tracked: only its
-// record goes.
-func (in *Installer) UninstallTracked(ctx context.Context, p store.Program, st store.ProgramState) error {
-	return in.uninstall(ctx, p, st, func() error { return forgetRecord(in.lock, in.dirs, p.Name) })
-}
-
-// ReplacePackage uninstalls pkg, the system's copy of p, so that p can take
-// its place, then runs saved.
-func (in *Installer) ReplacePackage(ctx context.Context, p store.Program, pkg system.Package, saved func() error) error {
-	err := in.uninstallPackage(ctx, p, store.ProgramState{Name: p.Name, Package: pkg.Name}, saved)
-	if err != nil {
-		in.log(p).Failed("uninstalling package "+pkg.Name, err)
-	}
-	return err
-}
-
-// uninstall removes a program, then runs forget, which a stop never comes
-// before.
-func (in *Installer) uninstall(ctx context.Context, p store.Program, st store.ProgramState, forget func() error) (err error) {
+// p, which a stop never comes before. When something can't be removed p is
+// still tracked, and uninstalling it again goes on from there.
+func (in *Installer) Uninstall(ctx context.Context, p store.Program, st store.ProgramState) (err error) {
 	defer func() {
 		if err != nil {
 			in.log(p).Failed("uninstalling", err)
@@ -92,7 +67,7 @@ func (in *Installer) uninstall(ctx context.Context, p store.Program, st store.Pr
 		}
 	}()
 	if st.Package != "" {
-		return in.uninstallPackage(ctx, p, st, forget)
+		return in.uninstallPackage(ctx, p, st)
 	}
 	folders := slices.Clone(st.Old)
 	if st.Folder.Path != "" {
@@ -128,13 +103,14 @@ func (in *Installer) uninstall(ctx context.Context, p store.Program, st store.Pr
 				in.say(p, fmt.Sprintf("%s: files that were added or changed since are still in %s", p.Name, f.Path))
 			}
 		}
-		return forget()
+		_, err := Untrack(in.lock, in.dirs, p)
+		return err
 	})
 }
 
 // uninstallPackage gives a package to the package tool to remove. Whether
 // it's gone is the package database's to say.
-func (in *Installer) uninstallPackage(ctx context.Context, p store.Program, st store.ProgramState, forget func() error) error {
+func (in *Installer) uninstallPackage(ctx context.Context, p store.Program, st store.ProgramState) error {
 	log := in.log(p)
 	return ChangeStep(ctx, nil, func(ctx context.Context) error {
 		have, err := installedPackage(ctx, in.sys, st.Package)
@@ -158,6 +134,7 @@ func (in *Installer) uninstallPackage(ctx context.Context, p store.Program, st s
 		} else {
 			log.Printf("package %s was gone already", st.Package)
 		}
-		return forget()
+		_, err = Untrack(in.lock, in.dirs, p)
+		return err
 	})
 }

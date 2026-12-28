@@ -91,7 +91,7 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 	var rows [][]string
 	var problems []string
 	for _, p := range cfg.Programs {
-		installed, err := a.installedNow(ctx, sys, st, p)
+		installed, err := core.InstalledNow(ctx, nil, sys, st, p.Name)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
 		}
@@ -162,7 +162,7 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 	var notes, problems []string
 	exit := exitOK
 	for _, p := range cfg.Programs {
-		installed, err := a.installedNow(ctx, sys, st, p)
+		installed, err := core.InstalledNow(ctx, nil, sys, st, p.Name)
 		if err != nil {
 			exit = combineExit(exit, exitFailure)
 			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
@@ -314,23 +314,13 @@ func cmdInfo(ctx context.Context, a *app, args []string) int {
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	in, err := a.installedNow(ctx, sys, st, p)
+	in, err := core.InstalledNow(ctx, nil, sys, st, p.Name)
 	if err != nil {
 		return a.fail("%v", err)
 	}
 	rec, _ := st.Program(p.Name) // its files, those of a program that is gone too
 	if in.Version == "" {
-		unknown := "unknown"
-		if p.ReportOnly {
-			c, err := a.findCopy(ctx, sys, p)
-			if err != nil {
-				return a.fail("%v", err)
-			}
-			if c.path != "" {
-				unknown = "version unknown, as " + c.path
-			}
-		}
-		return a.pairs(append(append(rows, []string{"Installed", unknown}), fileRows(rec)...))
+		return a.pairs(append(append(rows, []string{"Installed", "unknown"}), fileRows(rec)...))
 	}
 	digest := "matches GitHub's digest"
 	if in.NoDigest {

@@ -31,7 +31,7 @@ func allCommands() []command {
 		{name: "pin", args: "<program> [version]", summary: "hold a program at its version, or at the one given", minArgs: 1, maxArgs: 2},
 		{name: "unpin", args: "<program>", summary: "release a pinned program", minArgs: 1, maxArgs: 1},
 		{name: "skip", args: "<program> <version>", summary: "skip one version of a program", minArgs: 2, maxArgs: 2},
-		{name: "change", args: "<program>", summary: "change a program's choices", minArgs: 1, maxArgs: 1},
+		{name: "change", args: "<program>", summary: "change a program's settings", minArgs: 1, maxArgs: 1},
 		{name: "info", args: "[program]", summary: "everything about a program; without one, the system check", maxArgs: 1},
 		{name: "log", args: "[program]", summary: "show what relup did lately, or all it did with one program", maxArgs: 1},
 		{name: "token", args: "<set | remove>", summary: "set or remove the GitHub token", minArgs: 1, maxArgs: 1, actions: []string{"set", "remove"}},

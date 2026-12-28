@@ -109,33 +109,6 @@ func TestAddInstalls(t *testing.T) {
 	}
 }
 
-// TestAddHiding checks that a program is never installed under a name that
-// would hide another command.
-func TestAddHiding(t *testing.T) {
-	setup := func(t *testing.T) *world {
-		w := installWorld(t)
-		usr := filepath.Join(t.TempDir(), "usr")
-		w.put(filepath.Join(usr, "tool"), "the distribution's")
-		w.put(filepath.Join(usr, "other"), "another")
-		w.vars["PATH"] = w.dirs().Bin + ":" + usr
-		return w
-	}
-	t.Run("--yes only reports", func(t *testing.T) {
-		w := setup(t)
-		code, _, stderr := w.run("add", "o/tool", "--yes")
-		if body, _ := w.installed("tool"); code != exitOK || body != "" || !strings.Contains(stderr, "new versions are only reported") {
-			t.Errorf("add = %d, %q, installed %q; want it only tracked", code, stderr, body)
-		}
-	})
-	t.Run("a person isn't asked about a copy without a package", func(t *testing.T) {
-		w := setup(t)
-		code, stderr := w.answer("", "add", "o/tool")
-		if body, _ := w.installed("tool"); code != exitOK || body != "" || !strings.Contains(stderr, "/usr/tool stays, new versions are only reported") {
-			t.Errorf("add = %d, %q, installed %q; want it only tracked, with no question", code, stderr, body)
-		}
-	})
-}
-
 // TestInstalledShown checks list, check, info and remove with a program
 // installed.
 func TestInstalledShown(t *testing.T) {
@@ -340,14 +313,6 @@ func TestAddAgain(t *testing.T) {
 	}
 	if code, stderr := w.answer("", "add", "o/tool"); code != exitFailure || !strings.Contains(stderr, "already tracked as tool") {
 		t.Errorf("add of an installed program = %d, %q; want it refused", code, stderr)
-	}
-
-	usr := filepath.Join(t.TempDir(), "usr")
-	w.put(filepath.Join(usr, "old"), "the distribution's")
-	w.vars["PATH"] += ":" + usr
-	w.mustAdd("old")
-	if code, stderr := w.answer("", "add", "o/old"); code != exitFailure || !strings.Contains(stderr, "already tracked as old") {
-		t.Errorf("add of a program that is only reported = %d, %q; want it refused", code, stderr)
 	}
 }
 

@@ -128,14 +128,13 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 			return a.fail("%v", err), ""
 		}
 		p := cfg.Programs[i]
-		var there systemCopy
-		if p.ReportOnly {
-			if there, err = a.findCopy(ctx, sys, p); err != nil {
-				return a.fail("%v", err), ""
+		if have.Name == "" {
+			if core.KindOfFile(p.FilePattern) != core.Package {
+				if ok, code := a.installedElsewhere(ctx, sys, p.CommandName()); !ok {
+					return code, ""
+				}
 			}
-		}
-		if have.Name == "" && there.path == "" {
-			if p.ReportOnly { // the copy it was kept for is gone
+			if p.ReportOnly { // add means installing it
 				if err := a.changeProgram(l, p.Name, func(q *store.Program) { q.ReportOnly = false }); err != nil {
 					return a.fail("%v", err), ""
 				}
