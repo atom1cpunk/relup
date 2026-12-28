@@ -112,11 +112,11 @@ func (in *Installer) Uninstall(ctx context.Context, p store.Program, st store.Pr
 // it's gone is the package database's to say.
 func (in *Installer) uninstallPackage(ctx context.Context, p store.Program, st store.ProgramState) error {
 	log := in.log(p)
+	have, err := installedPackage(ctx, in.sys, st.Package) // before the step, which can't be stopped
+	if err != nil {
+		return err
+	}
 	return ChangeStep(ctx, nil, func(ctx context.Context) error {
-		have, err := installedPackage(ctx, in.sys, st.Package)
-		if err != nil {
-			return err
-		}
 		if have.State != system.NotInstalled {
 			log.Printf("giving package %s to dnf to remove, %s", have.Name, have.Version)
 			toolErr := in.sys.RemovePackage(in.Terminal, have)

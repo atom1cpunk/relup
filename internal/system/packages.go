@@ -2,6 +2,7 @@ package system
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -49,25 +50,47 @@ func (s *System) Installed(ctx context.Context, name string) ([]Package, error) 
 	}
 	switch s.Format {
 	case RPM:
-		out, _, err := s.Tools.Output(ctx, "rpm", []string{"-q", "--qf", `%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{ARCH}\n`, "--", name}, 1)
+		out, err := s.query(ctx, "rpm", "-q", "--qf", `%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{ARCH}\n`, "--", name)
 		if err != nil {
 			return nil, err
 		}
 		return parseRPM(out, name), nil
 	case Deb:
-		out, _, err := s.Tools.Output(ctx, "dpkg-query", []string{"-W", "-f", `${Package}\t${Version}\t${Architecture}\t${Status}\n`, "--", name}, 1)
+		out, err := s.query(ctx, "dpkg-query", "-W", "-f", `${Package}\t${Version}\t${Architecture}\t${Status}\n`, "--", name)
 		if err != nil {
 			return nil, err
 		}
 		return parseDpkg(out, name), nil
 	case Pacman:
-		out, _, err := s.Tools.Output(ctx, "pacman", []string{"-Q", "--", name}, 1)
+		out, err := s.query(ctx, "pacman", "-Q", "--", name)
 		if err != nil {
 			return nil, err
 		}
 		return parsePacman(out, name), nil
 	}
 	return nil, fmt.Errorf("this system has no package tool relup uses")
+}
+
+// query asks the package database about one package or file, and returns
+// nothing when it isn't there. Every tool exits with 1 for that, but rpm and
+// pacman also when they can't read the database: only their message tells.
+func (s *System) query(ctx context.Context, tool string, args ...string) ([]byte, error) {
+	out, _, err := s.Tools.Output(ctx, tool, args)
+	var run *RunError
+	if !errors.As(err, &run) || run.Code != 1 {
+		return out, err
+	}
+	missing := true
+	switch tool {
+	case "rpm":
+		missing = !strings.HasPrefix(run.Stderr, "error:")
+	case "pacman":
+		missing = strings.HasSuffix(run.Stderr, "was not found")
+	}
+	if missing {
+		return nil, nil
+	}
+	return nil, err
 }
 
 // Owner returns the installed package that the file at path belongs to, for
@@ -80,7 +103,7 @@ func (s *System) Owner(ctx context.Context, path string) (Package, error) {
 	if !filepath.IsAbs(path) {
 		return Package{}, fmt.Errorf("%q isn't an absolute path", path)
 	}
-	out, _, err := s.Tools.Output(ctx, "rpm", []string{"-qf", "--qf", `%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{ARCH}\n`, "--", path}, 1)
+	out, err := s.query(ctx, "rpm", "-qf", "--qf", `%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{ARCH}\n`, "--", path)
 	if err != nil {
 		return Package{}, err
 	}

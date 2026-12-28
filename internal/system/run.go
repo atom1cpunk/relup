@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -71,11 +70,10 @@ func (e *RunError) Error() string {
 func (e *RunError) Unwrap() error { return e.Err }
 
 // Output runs the tool name with args and returns its standard output and
-// exit status. A status in okCodes is no error (rpm -q answers 1 for a
-// package that isn't installed); 0 always is. Standard input is empty. When
-// ctx ends, the tool and its children get SIGTERM, and are killed after a
-// while.
-func (t *Tools) Output(ctx context.Context, name string, args []string, okCodes ...int) (stdout []byte, code int, err error) {
+// exit status; one other than 0 is a *RunError. Standard input is empty.
+// When ctx ends, the tool and its children get SIGTERM, and are killed after
+// a while.
+func (t *Tools) Output(ctx context.Context, name string, args []string) (stdout []byte, code int, err error) {
 	path, err := t.Path(name)
 	if err != nil {
 		return nil, -1, err
@@ -96,8 +94,7 @@ func (t *Tools) Output(ctx context.Context, name string, args []string, okCodes 
 	if ctx.Err() != nil {
 		return nil, code, context.Cause(ctx)
 	}
-	var exit *exec.ExitError
-	if err != nil && (!errors.As(err, &exit) || (code != 0 && !slices.Contains(okCodes, code))) {
+	if err != nil {
 		return nil, code, &RunError{Tool: name, Code: code, Stderr: lastLine(errOut.Bytes()), Err: err}
 	}
 	return out.Bytes(), code, nil

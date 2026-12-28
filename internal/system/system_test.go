@@ -215,14 +215,11 @@ func TestOutput(t *testing.T) {
 	if out, code, err := tools.Output(t.Context(), "ok", nil); err != nil || string(out) != "out\n" || code != 0 {
 		t.Errorf("Output(ok) = %q, %d, %v; want its output", out, code, err)
 	}
-	if out, code, err := tools.Output(t.Context(), "one", nil, 1); err != nil || string(out) != "partial\n" || code != 1 {
-		t.Errorf("Output(one) allowing 1 = %q, %d, %v; want its output and 1", out, code, err)
-	}
 	var re *RunError
 	if _, _, err := tools.Output(t.Context(), "one", nil); !errors.As(err, &re) || re.Code != 1 {
 		t.Errorf("Output(one) = %v, want a RunError with status 1", err)
 	}
-	_, _, err := tools.Output(t.Context(), "fail", nil, 1)
+	_, _, err := tools.Output(t.Context(), "fail", nil)
 	if !errors.As(err, &re) || re.Code != 2 || re.Stderr != "bad [31mthing" {
 		t.Errorf("Output(fail) = %#v, want status 2 and its last error line made safe", err)
 	}
@@ -387,6 +384,34 @@ func installedArgs(t *testing.T, f Format, name string) []string {
 		t.Fatal(err)
 	}
 	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+// TestUnreadableDatabase checks that a package isn't said to be missing when
+// the package tool couldn't look: rpm says both then.
+func TestUnreadableDatabase(t *testing.T) {
+	for _, tt := range []struct {
+		format       Format
+		tool, answer string
+		wantErr      bool
+	}{
+		{RPM, "rpm", `echo "package app is not installed"; echo "error: cannot open Packages database in /var/lib/rpm" >&2; exit 1`, true},
+		{RPM, "rpm", `echo "package app is not installed"; exit 1`, false},
+		{Deb, "dpkg-query", `echo "dpkg-query: error: failed to open package info file" >&2; exit 2`, true},
+		{Deb, "dpkg-query", `echo "dpkg-query: no packages found matching app" >&2; exit 1`, false},
+		{Pacman, "pacman", `echo "error: failed to initialize alpm library" >&2; exit 1`, true},
+		{Pacman, "pacman", `echo "error: package 'app' was not found" >&2; exit 1`, false},
+	} {
+		s := &System{Format: tt.format, Arch: "x86_64", Tools: fakeTools(t, map[string]string{tt.tool: tt.answer})}
+		if pkgs, err := s.Installed(t.Context(), "app"); (err != nil) != tt.wantErr || len(pkgs) != 0 {
+			t.Errorf("Installed(app) with %s %q = %+v, %v; want an error: %v", tt.tool, tt.answer, pkgs, err, tt.wantErr)
+		}
+		if tt.format != RPM {
+			continue
+		}
+		if pkg, err := s.Owner(t.Context(), "/usr/bin/app"); (err != nil) != tt.wantErr || pkg.Name != "" {
+			t.Errorf("Owner(/usr/bin/app) with %q = %+v, %v; want an error: %v", tt.answer, pkg, err, tt.wantErr)
+		}
+	}
 }
 
 // TestOwner checks which package a file is said to belong to.

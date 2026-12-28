@@ -73,6 +73,16 @@ func (w *world) fakeTools(installed, dnf string) {
 	}
 }
 
+// replaceTool gives one of the fake package tools another script.
+func (w *world) replaceTool(tool, body string) {
+	w.t.Helper()
+	path, err := w.tools.Path(tool)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.put(path, "#!/bin/sh\n"+body+"\n")
+}
+
 // setPackages makes the package database hold the lines given.
 func (w *world) setPackages(lines string) {
 	w.t.Helper()
