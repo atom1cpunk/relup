@@ -68,7 +68,7 @@ func FilePattern(name, ver string, t Target) string {
 // the same text.
 func insidePath(name, ver string) string {
 	for _, v := range versionSpellings(ver) {
-		word := regexp.MustCompile(`(^|[^0-9A-Za-z.]|\b[vV])` + regexp.QuoteMeta(v) + `($|[^0-9A-Za-z.]|\.[^0-9])`)
+		word := regexp.MustCompile(`(^|[^0-9A-Za-z.]|(?:^|[^0-9A-Za-z])[vV])` + regexp.QuoteMeta(v) + `($|[^0-9A-Za-z.]|\.[^0-9])`)
 		for range 2 { // the character between two versions belongs to one match only
 			name = word.ReplaceAllString(name, "${1}{version}${2}")
 		}

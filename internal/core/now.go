@@ -16,7 +16,8 @@ type What int
 
 // The answers.
 const (
-	AsInstalled   What = iota // what relup put there, or nothing any more
+	AsInstalled   What = iota // what relup put there
+	Gone                      // nothing, or only what started the program
 	UpdatedItself             // the program, with another file than relup's
 	SomethingElse             // not the program: a link relup didn't make, or a file in place of one it did
 	OtherName                 // the settings give the command another name than it has
@@ -42,7 +43,7 @@ func LookAt(ctx context.Context, d store.Dirs, p store.Program, st store.Program
 	}
 	ours, err := install.Places{Bin: d.Bin, Apps: d.Apps()}.Ours(st.Command, st.Folder.Path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Now{}, nil
+		return Now{What: Gone}, nil
 	}
 	if err != nil {
 		return Now{}, err
@@ -54,9 +55,9 @@ func LookAt(ctx context.Context, d store.Dirs, p store.Program, st store.Program
 	if was == "" && KindOfFile(st.File) != Archive {
 		was = st.SHA256
 	}
-	program := st.Command
-	if st.Folder.Path != "" {
-		program = filepath.Join(st.Folder.Path, filepath.FromSlash(st.Folder.Program))
+	program := programFile(st)
+	if _, err := os.Stat(program); errors.Is(err, fs.ErrNotExist) {
+		return Now{What: Gone}, nil
 	}
 	if was == "" { // a record of 0.5.0-alpha.1's
 		changed, err := install.Changed(st.Folder)
@@ -67,7 +68,7 @@ func LookAt(ctx context.Context, d store.Dirs, p store.Program, st store.Program
 	}
 	sum, err := sha256File(ctx, program)
 	switch {
-	case errors.Is(err, os.ErrNotExist), err == nil && sum == was:
+	case err == nil && sum == was:
 		return Now{}, nil
 	case err != nil:
 		return Now{}, err
@@ -75,6 +76,15 @@ func LookAt(ctx context.Context, d store.Dirs, p store.Program, st store.Program
 		sum = ""
 	}
 	return Now{What: UpdatedItself, SHA256: sum}, nil
+}
+
+// programFile returns the path of the program itself: its command may only
+// start it.
+func programFile(st store.ProgramState) string {
+	if st.Folder.Path == "" {
+		return st.Command
+	}
+	return filepath.Join(st.Folder.Path, filepath.FromSlash(st.Folder.Program))
 }
 
 // Shown returns st as it's to be shown: the version relup installed isn't the

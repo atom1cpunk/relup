@@ -42,7 +42,7 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 			return exitFailure // stopped: main's exit code says how
 		}
 		if us[0].out == outCurrent {
-			a.say("%s %s is already installed; %s updates it from now on.\n", us[0].p.Name, us[0].n.best.Version, name)
+			a.say("%s %s is already installed; %s updates it from now on.\n", us[0].p.Name, cmp.Or(us[0].n.from, us[0].n.best.Version), name)
 		}
 		return r.exit
 	})
@@ -258,8 +258,9 @@ func (a *app) addTracked(ctx context.Context, l *store.Lock, sys *system.System,
 		return a.fail("%s is already tracked as %s", full, p.Name), "" // refused
 	}
 	_, err = os.Lstat(filepath.Join(a.dirs.Bin, p.CommandName())) //nolint:gosec // G703: only looked at; the name is checked by core.CheckName
-	// What's there may be the program: update finds out.
-	if err != nil && core.KindOfFile(p.FilePattern) != core.Package {
+	// What's there may be the program, and without a pattern it may become a
+	// package: update finds out.
+	if err != nil && p.FilePattern != "" && core.KindOfFile(p.FilePattern) != core.Package {
 		if ok, code := a.installedElsewhere(ctx, sys, p.CommandName()); !ok {
 			return code, ""
 		}

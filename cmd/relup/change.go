@@ -74,7 +74,8 @@ func (r *updateRun) changeReportOnly(_ context.Context, u *updating) int {
 	if !only {
 		text = "New versions of %s are installed now."
 	}
-	return r.save(u, func(p *store.Program) { p.ReportOnly, p.KeepInstalling = only, !only }, text, u.p.Name)
+	itself := u.now.What == core.UpdatedItself
+	return r.save(u, func(p *store.Program) { p.ReportOnly, p.KeepInstalling = only, !only && itself }, text, u.p.Name)
 }
 
 // fromPackage reports whether the program is, or will be, a package.

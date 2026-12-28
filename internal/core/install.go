@@ -317,6 +317,8 @@ func (in *Installer) Place(ctx context.Context, p store.Program, r Ready) (comma
 				if before.Folder.Path != "" {
 					st.Old = append(st.Old, before.Folder)
 				}
+				// The name of a folder that was deleted is free again.
+				st.Old = slices.DeleteFunc(st.Old, func(f store.Folder) bool { return f.Path == st.Folder.Path })
 			}
 			s.SetProgram(st)
 			return nil
@@ -440,7 +442,7 @@ func (in *Installer) FindExisting(ctx context.Context, p store.Program, releases
 	if err != nil {
 		return Existing{}, err
 	}
-	if e, err := in.findRecorded(ctx, p, command, releases); err != nil || e.Found {
+	if e, known, err := in.findRecorded(ctx, p, command, releases); err != nil || known {
 		return e, err
 	}
 	if !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
@@ -469,18 +471,19 @@ func (in *Installer) FindExisting(ctx context.Context, p store.Program, releases
 }
 
 // findRecorded looks for the program p among the records, for FindExisting: it
-// must still be at command as relup installed it.
-func (in *Installer) findRecorded(ctx context.Context, p store.Program, command string, releases []github.Release) (Existing, error) {
+// must still be at command as relup installed it. When only what started it is
+// left there, that's known too, and nothing is found: it may be replaced.
+func (in *Installer) findRecorded(ctx context.Context, p store.Program, command string, releases []github.Release) (e Existing, known bool, err error) {
 	s, _, err := store.LoadState(in.dirs)
 	if err != nil {
-		return Existing{}, err
+		return Existing{}, false, err
 	}
 	st, ok := s.Program(p)
 	if !ok || st.RepoID == 0 || st.Command != command {
-		return Existing{}, nil
+		return Existing{}, false, nil
 	}
 	if now, err := LookAt(ctx, in.dirs, p, st); err != nil || now.What != AsInstalled {
-		return Existing{}, err
+		return Existing{}, now.What == Gone, err
 	}
 	from := Candidate{Version: st.Version, Release: github.Release{Published: st.Released}, File: FileChoice{File: st.File}}
 	for _, r := range releases {
@@ -488,7 +491,7 @@ func (in *Installer) findRecorded(ctx context.Context, p store.Program, command 
 			from.Release = r
 		}
 	}
-	return Existing{Found: true, From: from, Recorded: true}, nil
+	return Existing{Found: true, From: from, Recorded: true}, true, nil
 }
 
 // Adopt records the file FindExisting recognised as the installed program.

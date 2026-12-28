@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/atom1cpunk/relup/internal/github/githubtest"
 	"github.com/atom1cpunk/relup/internal/store"
@@ -356,5 +357,74 @@ func TestAddAgainKnownFile(t *testing.T) {
 	code, stderr := w.answer("", "add", "o/tool")
 	if c, out, _ := w.run("check"); out != "tool\t2.0\t2.0\tcurrent\n" {
 		t.Errorf("add = %d, %q; check = %d, %q; want 2.0 known", code, stderr, c, out)
+	}
+}
+
+// TestFolderGone checks that a program whose folder was deleted counts as not
+// installed, and that add and update install it again.
+func TestFolderGone(t *testing.T) {
+	for _, tt := range []struct{ name, program string }{{"a program", string(elfHeader(false))}, {"a script", script1}} {
+		for _, args := range [][]string{{"add", "o/app"}, {"update", "app"}} {
+			t.Run(tt.name+", "+args[0], func(t *testing.T) {
+				w := newWorld(t)
+				w.vars["PATH"] = w.dirs().Bin
+				w.release(77, "app", "1.0", "app-linux-amd64.tar", string(tarWith(t, map[string]string{"app/app": tt.program, "app/lib/data.bin": "data"}, "app/app", "app/lib/data.bin")))
+				w.mustAdd("app")
+				_, st := w.installed("app")
+				if st.Folder.Path == "" {
+					t.Fatalf("recorded %+v, want a folder", st)
+				}
+				if err := os.RemoveAll(st.Folder.Path); err != nil {
+					t.Fatal(err)
+				}
+				if _, out, _ := w.run("check"); out != "app\t-\t1.0\tunknown\n" {
+					t.Errorf("check = %q, want it not installed", out)
+				}
+				code, stderr := w.answer("y\n", args...)
+				_, st = w.installed("app")
+				if body := read(filepath.Join(st.Folder.Path, "app/app")); code != exitOK || body != tt.program || strings.Contains(stderr, "Replace it?") {
+					t.Errorf("%v = %d, %q, the program is %q; want it installed again", args, code, stderr, body)
+				}
+				if _, err := os.Stat(filepath.Join(w.dirs().Bin, "app")); err != nil {
+					t.Errorf("the command: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// TestNoDowngradeOfUpdatedItself checks that a program that updated itself to a
+// newer version than the newest release keeps it, with installing on again.
+func TestNoDowngradeOfUpdatedItself(t *testing.T) {
+	w := newWorld(t)
+	w.vars["PATH"] = w.dirs().Bin
+	rel := func(id int64, v, body string, pre bool) githubtest.Release {
+		return githubtest.Release{ID: id, TagName: "v" + v, Prerelease: pre, PublishedAt: testNow.Add(time.Duration(id) * time.Hour), Assets: []githubtest.Asset{{ID: id, Name: "app-linux-amd64", Data: []byte(body)}}}
+	}
+	w.gh.AddRepo(githubtest.Repo{ID: 77, Owner: "o", Name: "app", Releases: []githubtest.Release{rel(1, "1.0", script1, false)}})
+	w.mustAdd("app")
+	program := w.put(filepath.Join(w.dirs().Bin, "app"), itsOwn)
+	w.gh.AddRepo(githubtest.Repo{ID: 77, Owner: "o", Name: "app", Releases: []githubtest.Release{rel(3, "3.0", itsOwn, true), rel(2, "2.0", script2, false), rel(1, "1.0", script1, false)}})
+	w.run("update")
+	w.answer("3\n", "change", "app")
+	w.person = false
+	_, checked, _ := w.run("check")
+	code, out, stderr := w.run("update")
+	if read(program) != itsOwn {
+		t.Errorf("check = %q; update = %d, %q, %q; the program is %q; want 3.0 kept", checked, code, out, stderr, read(program))
+	}
+}
+
+// TestInstallingOnBeforeItUpdatedItself checks that turning installing off and
+// on doesn't answer for an update the program hasn't made of itself yet.
+func TestInstallingOnBeforeItUpdatedItself(t *testing.T) {
+	w, program := kindsWorld(t, "file")
+	w.answer("3\n", "change", "app")
+	w.answer("3\n", "change", "app")
+	w.put(program, itsOwn)
+	w.person = false
+	code, _, stderr := w.run("update")
+	if code != exitOK || read(program) != itsOwn || !strings.Contains(stderr, "app updates itself") {
+		t.Errorf("update = %d, %q, the program is %q; want it left alone", code, stderr, read(program))
 	}
 }

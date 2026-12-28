@@ -221,3 +221,25 @@ func TestAddAgainNoRecentRelease(t *testing.T) {
 		t.Errorf("add = %d, %q, tracked %s; want the question", code, stderr, w.tracked())
 	}
 }
+
+// TestArchiveChoiceUnderscore checks the choice in a folder like "suite_v1.0".
+func TestArchiveChoiceUnderscore(t *testing.T) {
+	w := newWorld(t)
+	w.vars["PATH"] = w.dirs().Bin
+	files := map[string]string{}
+	for _, v := range []string{"1.0", "2.0"} {
+		files["suite_v"+v+"/alpha"] = script1
+		files["suite_v"+v+"/beta"] = script2
+	}
+	w.release(72, "suite", "1.0", "suite_v{v}_linux_amd64.tar", string(tarWith(t, files, "suite_v1.0/alpha", "suite_v1.0/beta")))
+	if code, stderr := w.answer("2\n", "add", "o/suite"); code != exitOK {
+		t.Fatalf("add = %d, %q", code, stderr)
+	}
+	w.release(72, "suite", "2.0", "suite_v{v}_linux_amd64.tar", string(tarWith(t, files, "suite_v2.0/alpha", "suite_v2.0/beta")))
+	w.person = false
+	p := w.config().Programs[0]
+	code, _, stderr := w.run("update", "--yes")
+	if _, st := w.installed(p.Name); code != exitOK || st.Version != "2.0" {
+		t.Errorf("remembered %q; update = %d, %q, recorded %s; want 2.0 without a question", p.InsidePath, code, stderr, st.Version)
+	}
+}

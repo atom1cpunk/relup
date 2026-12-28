@@ -9,6 +9,8 @@ func TestInsidePath(t *testing.T) {
 		{"client/tool", "1.0", "client/tool"},
 		{"suite-1.0/client/tool", "1.0", "suite-{version}/client/tool"},
 		{"suite-v1.0-linux/tool", "1.0", "suite-v{version}-linux/tool"},
+		{"suite_v1.0/tool", "1.0", "suite_v{version}/tool"},
+		{"v1.0/tool", "1.0", "v{version}/tool"},
 		{"1.0/1.0/tool-1.0", "1.0", "{version}/{version}/tool-{version}"},
 		{"tool-1.0.sh", "1.0", "tool-{version}.sh"},
 		{"tool-1.0.1/x", "1.0", "tool-1.0.1/x"},

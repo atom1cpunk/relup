@@ -244,3 +244,25 @@ func TestRefusedUpdate(t *testing.T) {
 		t.Errorf("update = %d, %q; want %d, %q", code, stderr, exitFailure, want)
 	}
 }
+
+// TestAddTrackedThenPackage checks that a program tracked before it had a file
+// becomes the package that's installed.
+func TestAddTrackedThenPackage(t *testing.T) {
+	w := packageWorld(t, thisPackage, "install")
+	usr := filepath.Join(t.TempDir(), "usr")
+	rel := githubtest.Release{ID: 51, TagName: "v1.19.1", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{
+		{ID: 510, Name: "Send-1.19.1-linux-x86-64.rpm", Data: []byte("send_app\t(none):1.19.1+66-66.fc45\tx86_64\n")}}}
+	pre := rel
+	pre.Prerelease = true
+	w.gh.AddRepo(githubtest.Repo{ID: 5, Owner: "o", Name: "send", Releases: []githubtest.Release{pre}})
+	w.vars["PATH"] = w.dirs().Bin + ":" + usr
+	if code, stderr := w.answer("n\n", "add", "o/send"); code != exitOK || w.tracked() != "send" {
+		t.Fatalf("add = %d, %q", code, stderr)
+	}
+	w.gh.AddRepo(githubtest.Repo{ID: 5, Owner: "o", Name: "send", Releases: []githubtest.Release{rel}})
+	w.setOwners(w.put(filepath.Join(usr, "send"), "the package's") + "\tsend_app\n")
+	code, stderr := w.answer("", "add", "o/send")
+	if _, st := w.installed("send"); code != exitOK || st.Package != "send_app" {
+		t.Errorf("add = %d, %q, recorded package %q; want send_app tracked", code, stderr, st.Package)
+	}
+}

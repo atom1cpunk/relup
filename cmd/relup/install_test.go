@@ -448,3 +448,19 @@ func TestNoDigestQuiet(t *testing.T) {
 		t.Errorf("add o/tool --quiet = %d, %q; want nothing said", code, stderr)
 	}
 }
+
+// TestAddSaysVersion checks that add names the version that's there, not the
+// newest release.
+func TestAddSaysVersion(t *testing.T) {
+	w := installWorld(t)
+	w.addOnly("o/tool")
+	w.gh.AddRepo(githubtest.Repo{ID: 9, Owner: "o", Name: "tool", Releases: []githubtest.Release{
+		{ID: 93, TagName: "v3.0", Prerelease: true, PublishedAt: testNow, Assets: []githubtest.Asset{{ID: 930, Name: "tool-linux-amd64", Data: []byte(itsOwn)}}},
+		{ID: 92, TagName: "v2.0", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 920, Name: "tool-linux-amd64", Data: []byte(script2)}}},
+	}})
+	w.put(filepath.Join(w.dirs().Bin, "tool"), itsOwn) // 3.0
+	code, _, stderr := w.run("add", "o/tool")
+	if _, st := w.installed("tool"); !strings.Contains(stderr, "tool 3.0 is already installed") {
+		t.Errorf("add = %d, %q; recorded %s; want 3.0 named", code, stderr, st.Version)
+	}
+}

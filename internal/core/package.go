@@ -17,7 +17,7 @@ import (
 // with a package's version as the package database has it now: the system's
 // own updates, or the user, may have changed it. A package that is gone is
 // the empty ProgramState, as for a program relup never installed; so is a
-// program whose command is gone from ~/.local/bin. log gets what was changed
+// program whose command is gone from ~/.local/bin, or has nothing to start. log gets what was changed
 // outside relup; it's nil for a run that doesn't record that (RecordChanged).
 func InstalledNow(ctx context.Context, log *store.Log, sys *system.System, s store.State, p store.Program) (store.ProgramState, error) {
 	name := p.Name
@@ -32,6 +32,10 @@ func InstalledNow(ctx context.Context, log *store.Log, sys *system.System, s sto
 				gone = "what " + st.Command + " leads to"
 			}
 			log.For(name).Printf("changed outside relup: %s is gone", gone)
+			return store.ProgramState{}, nil
+		}
+		if _, err := os.Stat(programFile(st)); errors.Is(err, fs.ErrNotExist) {
+			log.For(name).Printf("changed outside relup: %s is gone", programFile(st))
 			return store.ProgramState{}, nil
 		}
 		return st, nil

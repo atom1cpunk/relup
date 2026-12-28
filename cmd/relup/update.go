@@ -258,7 +258,7 @@ func (r *updateRun) check(ctx context.Context, u *updating) error {
 		r.leaveToItself(u)
 		return nil
 	}
-	c, err := core.CheckProgram(ctx, r.s, u.p, r.t, u.have)
+	c, err := core.CheckProgram(ctx, r.s, u.p, r.t, u.now.Shown(u.have))
 	if err == nil {
 		err = c.Search.From.Problem // never installed from a saved answer
 	}
@@ -273,6 +273,9 @@ func (r *updateRun) check(ctx context.Context, u *updating) error {
 		}
 		r.failed(u, err)
 		return nil
+	}
+	if c.SelfUpdated && c.Installed != "" {
+		u.have.Version = c.Installed
 	}
 	u.found(c)
 	r.decide(ctx, u, c)
@@ -309,6 +312,7 @@ func (r *updateRun) decide(ctx context.Context, u *updating, c core.Check) {
 	case c.InstalledNewer && u.have.Package != "" && u.have.SHA256 == "" && r.person:
 		// Not from a release relup installed: its version and the tag may be
 		// numbered differently, so the package's file tells.
+	case c.SelfUpdated && c.Installed == "": // the user turned installing over it on
 	case !c.Update && !c.CantCompare:
 		r.end(u, outCurrent, exitOK)
 	}
