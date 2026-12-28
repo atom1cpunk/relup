@@ -4,7 +4,9 @@ Rewritten from scratch on 2026-12-22. The first plan (32,800 words) is in git hi
 
 ## 1. Goal
 
-The user decides which program they want. relup gets its newest release straight from the project on GitHub and installs it, without waiting for the distribution's package manager or software store.
+The user decides which program they want. relup gets its newest release straight from the project on GitHub and installs it, without waiting for the distribution's package manager or software store. It's for programs the distribution doesn't offer, or offers too old, which the user would otherwise download by hand.
+
+**It works with the system's package manager, never around it.** When a project publishes a package for this system, relup takes that and hands it to the package manager. Anything else is only for projects without one, and goes into the user's home folder. What the distribution installed is the distribution's: relup doesn't replace it with a file, remove it to make room, or track it. Only when the project publishes that same package does relup track it, and the package manager still does the updating.
 
 **The one security rule: the file relup installs is the file GitHub lists for the program the user chose.**
 
@@ -24,7 +26,7 @@ relup's own updates follow the same rule.
 These rules prevent accidents. They aren't more security layers.
 
 1. relup never runs as root. Only the package tool does, through `sudo`, `doas` or `run0`; relup never sees the password.
-2. relup only ever replaces or deletes the program itself and the menu entry and icon it added. It never touches a program's settings or data, not even when uninstalling.
+2. relup only ever replaces or deletes the program itself and the menu entry and icon it added. It never touches a program's settings or data, not even when uninstalling. One exception: the folder of a program that updated itself (§3.5).
 3. Names and versions from GitHub are checked before they become part of a path or command: letters, digits, `.`, `_`, `+` and `-` only, not starting with `-` or `.`.
 4. An archive is unpacked inside its own folder (`os.Root`); one that tries to write outside it is refused.
 5. Control characters are removed from GitHub's text before it's shown.
@@ -62,25 +64,24 @@ These rules prevent accidents. They aren't more security layers.
 
 - `add` takes a GitHub link, `owner/repo`, or a name to search for (phase 5).
 - **Search:** programs with a file for this system come first, then exact names, then GitHub's order. A person always picks; there's no default and scripts can't pick.
-- **Several products in one repository** (Ente Auth, Ente Photos) are told apart by their tag prefix. relup asks only if more than one fits this system.
-- **Choosing the file:** for this system and processor only. The system's own package format first, then a plain program, an AppImage, an archive. One build in two kinds of archive isn't unclear: `.tar.gz` is taken. relup asks only when it's truly unclear, and remembers the choice as a name pattern for later releases.
+- **Several products in one repository** (Ente Auth, Ente Photos) are told apart by their tag prefix. relup asks only if more than one fits this system. Products already tracked count too, and are marked in the list.
+- **Choosing the file:** for this system and processor only. The system's own package format first (§1); only without one a plain program, an AppImage, an archive, in that order. One build in two kinds of archive isn't unclear: `.tar.gz` is taken. relup asks only when it's truly unclear, and remembers the choice as a name pattern for later releases.
 - **Its name** is the program's own, in relup and as a command: `zen` from `zen-x86_64.AppImage`, `rg` from inside ripgrep's archive. The repository's name is used only when the file doesn't show one. There are no rules for single programs: a name that isn't nice is the user's to change.
-- **The name in relup and the command are separate** once the user changes one. The name can be changed at any time and touches no file; the command, and the folder and menu entry named after it, stay until the user changes the command itself. No program can take another's name or command. A package has only the name, a kept one too.
-- **Tracked but not installed** (its download failed, or the user said no to the package tool): `add` installs it; also when the copy the user kept is gone.
-- **Already installed:** relup says so, tracks the copy that's there and updates it from then on.
+- **The name in relup and the command are separate** once the user changes one. The name can be changed at any time and touches no file; the command, and the folder and menu entry named after it, stay until the user changes the command itself. No program can take another's name or command. A package has only the name.
+- **Tracked but not installed** (its download failed, or the user said no to the package tool): `add` installs it.
+- **Already installed:** relup says so. A package or file that the project publishes is tracked, and updated from then on.
   - **A package:** its name is read from the release's file, and its installed version from the package database.
-  - **A file at `~/.local/bin/<name>`:** recognised when its SHA-256 matches a recent release's digest. Then it's the one tracked, also when it hides a copy elsewhere. Otherwise (a program that came out of an archive, or the user's own script) relup asks once before replacing it, default no; `--yes` doesn't answer it.
-  - **A command elsewhere** (the distribution's package, when the project publishes only a single file): relup asks the package database which package it belongs to, and shows that package, its version, and the repository dnf installed it from. The user keeps it, and new versions are only reported, or replaces it: once GitHub's file is downloaded and checked, the package tool removes the package, with its own question, and relup installs the file. relup recommends neither: the two builds can differ (Fedora's btop shows the GPU, GitHub's doesn't). Without a person, it's kept. `change` offers the replacement later.
-  - A kept copy's version is read from the package database each time, never recorded, so it's right after the system updates it. A copy that belongs to no package, that isn't the only one, or that is newer than GitHub's, is only reported; relup never runs it to ask its version.
+  - **A file at `~/.local/bin/<name>`:** recognised when its SHA-256 matches a recent release's digest and it can run on this system. Then it's the one tracked, also when it hides a copy elsewhere. Otherwise (a program that came out of an archive, or the user's own script) relup asks once before replacing it, default no; `--yes` doesn't answer it.
+  - **A command elsewhere,** when the project publishes no package for this system: relup installs and tracks nothing. It says where the command is and, when it belongs to a package, that package's name and version and the system's own command to uninstall it (`dnf`, `apt` or `pacman`). The user who wants GitHub's uninstalls that one, then adds the program again.
 - **The repository's owner changed:** relup asks once whether to keep following it, since it may no longer be the program the user chose. No default, and `--yes` doesn't answer it.
 
 ### 3.4 Versions
 
 - The highest version among recent releases wins, not the latest date. Drafts never count; pre-releases only if the user turned them on for that program, which `add` offers when it finds no other release. Rolling builds aren't supported: tags without a version, and those with a word like `nightly` or `twilight` before it.
 - When two versions can't be compared (Zen's `1.27b` and `1.27.1b`), the later release date wins; there's no question.
-- An installed package is compared with the version inside the downloaded package, not with the tag: LocalSend's `1.19.1` calls its package `1.19.1+66`.
+- An installed package is compared with the release's tag first. Only when that shows something newer, or can't tell, is the package downloaded, and then the version inside it decides: LocalSend's `1.19.1` calls its package `1.19.1+66`.
 - relup never downgrades by itself.
-- `pin` holds a version, or installs an older one and holds it. It can't stop the system's own updates from changing a package the distribution also provides. `skip` passes over one version; pinning that version ends it.
+- `pin` holds a version, or installs an older one and holds it. If that version's file has another name, relup asks only when the newest release also has several files to choose from. It can't stop the system's own updates from changing a package the distribution also provides. `skip` passes over one version; pinning that version ends it.
 
 ### 3.5 Installing
 
@@ -94,15 +95,17 @@ These rules prevent accidents. They aren't more security layers.
 
 **An AppImage that needs `libfuse.so.2`** can't start without that library and `fusermount`. When one is missing, relup offers the system's package for it before it installs or replaces anything, with one question for a whole update. Without it, the AppImage isn't installed and what's there stays. Installing it needs a person. relup doesn't track that package or remove it.
 
-When an old program folder is removed, only the files relup put there are deleted. If the program or the user added or changed anything in it, that stays, and relup says where; empty files don't count. If the program's own file changed, it updated itself: every file relup had put there goes, changed or not.
+When an old program folder is removed, only the files relup put there are deleted. If the program or the user added or changed anything in it, that stays, and relup says where; empty files don't count. If the program had updated itself, every file relup had put there goes, changed or not.
 
-**A program that updated itself** is still the tracked program: relup updates or removes it without asking.
+**A program that updated itself:** its own file is no longer the one relup installed. `update` changes none of its files, says so once, and only reports new versions from then on, until `change` turns installing on again. relup shows its version only when its SHA-256 matches a release; otherwise `check` says "updates itself", with GitHub's newest version. `remove` uninstalls it as usual.
+
+**Something else at a program's command,** which relup knows only when it's a link relup didn't make, or another file where relup had put a folder program's link or starter: `update` asks before replacing it, default no, and `--yes` doesn't answer it. A program skipped for this is named at the end of the run, with the file that was modified and what to run to decide. `remove`, and `change` for the command's name, leave that file alone. A single file with other contents counts as a program that updated itself.
 
 ### 3.6 Updating and removing
 
 - `update` takes named programs or all. It downloads and checks everything first, then installs single files, then packages. One failure doesn't stop the others. Without names, programs that aren't installed are left out; a named one is offered, unless it's pinned.
 - `remove` asks one question with two choices: uninstall, or stop tracking and leave everything as it is. Uninstalling deletes the program and the menu entry and icon relup added, or removes the package with `dnf remove`, `apt-get remove` or `pacman -R`. Nothing else is deleted or looked for. `--yes` uninstalls. A program running from its folder must be closed first.
-- `change` downloads and checks the new file before anything changes. From or to a package, it then uninstalls the old one before installing the new one, so there are never two.
+- `change` changes only settings, and installs nothing. For another file of the same program, the user uninstalls it and adds it again; another program from the same repository is simply added.
 - `self-update` replaces relup with its newest release. `check` and `update` say when there is one; relup never updates itself unasked. The new version must run and say its version before it replaces the old one. Development builds don't update.
 
 ### 3.7 Commands
@@ -116,8 +119,9 @@ When an old program folder is removed, only the files relup put there are delete
 | `update [program…]` | updates some or all |
 | `remove <program>` | removes or stops tracking |
 | `pin <program> [version]`, `unpin <program>`, `skip <program> <version>` | version control |
-| `change <program>` | changes the choices: file, product, pre-releases, name, command, whether new versions are only reported |
+| `change <program>` | changes the settings: name, command, pre-releases, whether new versions are only reported |
 | `info [program]` | everything about one program, with every file relup manages for it; without one, a check of this system |
+| `watch` | the watch list (phase 5) |
 | `log [program]` | the last actions; or all about one program, even one that was removed |
 | `token set`, `token remove` | the GitHub token |
 | `self-update` | updates relup |
@@ -130,19 +134,28 @@ After a failure relup names its log, and for a package the package tool's log to
 
 **Exit codes:** `0` done, or nothing to do; `1` something failed; `2` wrong usage; `3` something was skipped because it needs a person; `4` `check` found updates; `130`, `143`, `129` stopped by a signal.
 
-### 3.8 Systems
+### 3.8 The watch list (phase 5)
 
-Current releases only: Fedora, Debian stable, Ubuntu (LTS and newest), Linux Mint and LMDE, Arch. x86_64 for now, with nothing that rules out arm64. The system is read from `/etc/os-release`.
+Projects the user only wants news of, for any kind of device. relup installs and downloads nothing for them, and doesn't look at what's on the system.
+
+- A project goes there when the user chooses that, or by itself, with a line saying so, when none of its recent releases has a file for this system. A pre-release that has one is offered first (§3.4).
+- It reads like a news feed: what was released since the user last looked, then each project's latest release from before that. One line per project: name, version, date, link, and how many more releases there were. No versions are compared, no products chosen, no release notes shown.
+- Pre-releases are left out, unless the project publishes nothing else.
+- It's separate from the tracked programs. GitHub is asked only when the list is opened, never by `check` or `update`, so the programs come first. A project GitHub gave no answer for is named, and doesn't count as looked at.
+
+### 3.9 Systems
+
+Current releases only: Fedora, Debian stable, Ubuntu (LTS and newest), Linux Mint and LMDE, Arch. x86_64 for now, with nothing that rules out arm64. The system is read from `/etc/os-release`. Every rule, feature and message is designed for all of them from the start, also while only Fedora can be tested (until phase 6).
 
 ## 4. Later, not in 0.5.0
 
-Crash recovery records; checks for missing libraries and the Ubuntu sandbox; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures. A second source besides GitHub: not planned.
+Crash recovery records; checks for missing libraries and the Ubuntu sandbox; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures; taking a project's AppImage or archive when its package is broken (to be looked at again if it happens). A second source besides GitHub: not planned.
 
 What leaving them out costs: after a crash or power cut in the middle of an install, relup may not have recorded a file it had just put in place; it then treats it as already installed (§3.3). A program that needs a missing library (other than what an AppImage needs for FUSE) installs but doesn't start. The log doesn't have the package tool's reason for a failure, can't tell the user's "no" to it from an error, and doesn't list other packages it added or removed.
 
 ## 5. How it's built
 
-- Standard library first. Dependencies: `golang.org/x/term` and `x/sys`; `klauspost/compress` for `.tar.zst`; `go-cmp` in tests; a TUI library in phase 7. `go-crypto` goes.
+- Standard library first. Dependencies: `golang.org/x/term` and `x/sys`; `klauspost/compress` for `.tar.zst`; `go-cmp` in tests; a TUI library in phase 7.
 - The core never prints or reads. It asks and reports through one small interface, implemented by the commands, the TUI, and a fake in tests.
 - Tests use a fake GitHub server and fake package tools. Real installs are checked by hand with `LIVE-CHECKLIST.md`.
 
@@ -168,12 +181,13 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 | 2. Reading: `add`, `list`, `check`, `info`, `token` | done 2026-12-15 |
 | 3. Simplify (built 2026-12-22) | the signature and key code deleted, `--debug` and `log` dropped, code comments pointing at this plan; the digest check in place, with tests |
 | 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update, remove, pin, skip and change (built 2026-12-22); 4d self-update (built 2026-12-22); 4e the log and `--debug` (built 2026-12-22) | done: **`v0.5.0-alpha.1`** released 2026-12-26, for daily use |
-| 5. Search by name | the next alpha |
+| 4f. Repairs: the bugs found after `alpha.1`, together with the work since then; and less to go wrong: `change` only for settings, the distribution's copies left alone | `v0.5.0-alpha.2` |
+| 5. Search by name; the watch list | the next alpha |
 | 6. Debian, Ubuntu, Mint, Arch | the next alpha, checked on each |
 | 7. TUI: design agreed with the user first; its own lines in the log (opened, closed, choices, crashes), never raw keystrokes | **`v0.5.0-beta.1`** |
 | 8. Fixes from daily use, then docs | **`v0.5.0`**; `go` takes over `main` and the Bash version is retired |
 
-**Each phase gets one review** (phase 4 gets three: after 4b, 4d and 4e), before it's merged into `go`, by a fresh helper. Its question: does this break the rule in §1, a rule in §2, or normal use? A bug that does is fixed before merging. Anything else is written down, and fixed only if it's simple. The fixes get the usual tests, not another review.
+**Each phase gets one review** (phase 4 gets four: after 4b, 4d, 4e and 4f), before it's merged into `go`, by a fresh helper. Its question: does this break the rule in §1, a rule in §2, or normal use? A bug that does is fixed before merging. Anything else is written down, and fixed only if it's simple. The fixes get the usual tests, not another review.
 
 ## 7. Lessons from the first attempt
 

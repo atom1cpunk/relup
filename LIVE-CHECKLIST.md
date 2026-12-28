@@ -6,11 +6,13 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 
 - [ ] [2] `relup add <link to a release page>` → that repository; the summary shows the chosen file.
 - [ ] [2] `relup add ente-io/ente` → asks which product, by readable names.
-- [ ] [2] `relup add nosuch/repo` → says it doesn't exist; with `--yes`, exit `3`.
+- [ ] [2] `relup add nosuch/repo` → says it doesn't exist; exit `1`, with `--yes` too.
 - [ ] [4] An rpm that's already installed (one from 0.4.x, one from Fedora's repositories) → relup says it's installed and tracks it; `relup list` shows its version and `relup update` updates it.
 - [ ] [4] A program already in `~/.local/bin` → tracked, with its version, when it matches a release; otherwise relup asks before replacing it.
-- [ ] [4] A program Fedora packages but the project publishes only as a single file → relup shows that package's version and asks: keep it (`list` and `check` show its version, also after `dnf upgrade`), or replace it (dnf asks, then only GitHub's copy is there).
+- [ ] [4] A program installed from the distribution, whose project publishes no package → nothing is installed or tracked; relup names the package, its version and the command to uninstall it. After uninstalling it, `relup add` installs GitHub's.
 - [ ] [5] `relup add keepassxc` → a list with no default; picking one goes on as with a link. With `--yes`, exit `3`.
+
+- [ ] [5] `relup add` a project with no file for this system → on the watch list, and relup says so. `relup watch` → what was released since the last look, with links; `relup check` doesn't ask GitHub about it.
 
 ## Installing
 
@@ -22,12 +24,14 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [4] Zen's `.tar.xz` → its folder, a link that starts it, a menu entry with its icon.
 - [ ] [4] Bitwarden's rpm → dnf's own list and question; `rpm -q` shows the version.
 - [ ] [4] Answering no to dnf → nothing installed, and relup says so.
-- [ ] [4] A name that would hide a command no package owns → not installed; relup says where that command is and only reports new versions.
+- [ ] [4] A name that would hide a command no package owns → not installed or tracked; relup says where that command is.
 
 ## Updating and removing
 
 - [ ] [4] Pin an older version, unpin, `relup update` → the newest is installed. One single file, one folder program, one rpm.
-- [ ] [4] `relup change <program>`, the file, from an rpm to an AppImage and back → only the new one is installed. The name → its command and menu entry have it.
+- [ ] [4] `relup change <program>` → offers only settings. A new name → `relup list` shows it; its command, files and menu entry stay as they were. A new command → the program starts by it.
+- [ ] [4] A program that updated itself, then `relup update` twice → none of its files change; relup says once that it only reports new versions now.
+- [ ] [4] Your own link at a program's command, then `relup update` → relup asks before replacing it; with `--yes` the program is skipped and named at the end, with the file, exit `3`; `relup remove` leaves the link.
 - [ ] [4] `relup skip <program> <version>` → that version isn't offered.
 - [ ] [4] Updating Zen while it runs → it keeps running; the old folder goes in a later run.
 - [ ] [4] Ctrl-C while a program is put in place → it finishes, then stops; exit `130`; `relup list` is right.
