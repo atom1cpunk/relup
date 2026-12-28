@@ -53,7 +53,11 @@ func (w *world) installed(program string) (body string, st store.ProgramState) {
 		w.t.Fatal(err)
 	}
 	data, _ := os.ReadFile(filepath.Join(w.dirs().Bin, program))
-	st, _ = s.Program(program)
+	for _, rec := range s.Programs {
+		if rec.Name == program {
+			st = rec
+		}
+	}
 	return string(data), st
 }
 

@@ -13,14 +13,15 @@ import (
 	"github.com/atom1cpunk/relup/internal/version"
 )
 
-// InstalledNow returns what relup recorded about the program called name,
+// InstalledNow returns what relup recorded about the program p,
 // with a package's version as the package database has it now: the system's
 // own updates, or the user, may have changed it. A package that is gone is
 // the empty ProgramState, as for a program relup never installed; so is a
 // program whose command is gone from ~/.local/bin. log gets what was changed
 // outside relup; it's nil for a run that doesn't record that (RecordChanged).
-func InstalledNow(ctx context.Context, log *store.Log, sys *system.System, s store.State, name string) (store.ProgramState, error) {
-	st, ok := s.Program(name)
+func InstalledNow(ctx context.Context, log *store.Log, sys *system.System, s store.State, p store.Program) (store.ProgramState, error) {
+	name := p.Name
+	st, ok := s.Program(p)
 	if !ok {
 		return st, nil
 	}
@@ -36,24 +37,24 @@ func InstalledNow(ctx context.Context, log *store.Log, sys *system.System, s sto
 		return st, nil
 	}
 	st.PackageVersion = strings.TrimPrefix(st.PackageVersion, "0:") // as 0.5.0-alpha.1 recorded some
-	p, err := installedPackage(ctx, sys, st.Package)
-	if err == nil && p.State != system.Installed {
-		log.For(name).Printf("changed outside relup: package %s is %s now, it was %s", st.Package, p.State, st.PackageVersion)
+	pkg, err := installedPackage(ctx, sys, st.Package)
+	if err == nil && pkg.State != system.Installed {
+		log.For(name).Printf("changed outside relup: package %s is %s now, it was %s", st.Package, pkg.State, st.PackageVersion)
 	}
-	if err != nil || p.State != system.Installed {
+	if err != nil || pkg.State != system.Installed {
 		return store.ProgramState{}, err
 	}
-	if p.Version != st.PackageVersion {
-		log.For(name).Printf("changed outside relup: %s → %s", st.PackageVersion, p.Version)
-		return otherPackage(st, p), nil // of a release relup doesn't know
+	if pkg.Version != st.PackageVersion {
+		log.For(name).Printf("changed outside relup: %s → %s", st.PackageVersion, pkg.Version)
+		return otherPackage(st, pkg), nil // of a release relup doesn't know
 	}
 	return st, nil
 }
 
 // RecordChanged records have, which InstalledNow returned, when it's another
 // version of the package than relup recorded.
-func RecordChanged(l *store.Lock, d store.Dirs, s store.State, have store.ProgramState) error {
-	if was, _ := s.Program(have.Name); have.Package == "" || have.PackageVersion == was.PackageVersion {
+func RecordChanged(l *store.Lock, d store.Dirs, s store.State, p store.Program, have store.ProgramState) error {
+	if was, _ := s.Program(p); have.Package == "" || have.PackageVersion == was.PackageVersion {
 		return nil
 	}
 	return l.UpdateState(d, func(s *store.State) error {
@@ -66,7 +67,7 @@ func RecordChanged(l *store.Lock, d store.Dirs, s store.State, have store.Progra
 // from a release relup downloaded: nothing about a release or a file is
 // known.
 func otherPackage(st store.ProgramState, p system.Package) store.ProgramState {
-	return store.ProgramState{Name: st.Name, Installed: st.Installed, Package: p.Name, PackageVersion: p.Version, Version: version.FromRPM(p.Version)}
+	return store.ProgramState{Name: st.Name, RepoID: st.RepoID, Product: st.Product, Installed: st.Installed, Package: p.Name, PackageVersion: p.Version, Version: version.FromRPM(p.Version)}
 }
 
 // installedPackage returns the installed package called name, for this
@@ -223,7 +224,7 @@ func (in *Installer) recordPlaced(ctx context.Context, it PackageToPlace, toolEr
 			toolErr = errors.New("the package database doesn't have it")
 		}
 		if have.State == system.Installed {
-			return PlacedPackage{Err: fmt.Errorf("%s wasn't changed: %s is still installed: %w", it.Program.Name, in.versionOf(it.Program.Name, have), toolErr)}
+			return PlacedPackage{Err: fmt.Errorf("%s wasn't changed: %s is still installed: %w", it.Program.Name, in.versionOf(it.Program, have), toolErr)}
 		}
 		return PlacedPackage{Err: fmt.Errorf("%s wasn't installed: %w", it.Program.Name, toolErr)}
 	}
@@ -270,11 +271,11 @@ func toolResult(err error) string {
 }
 
 // versionOf returns the version of the installed package have, of the program
-// called name: its release's when relup recorded it, otherwise the package's
+// p: its release's when relup recorded it, otherwise the package's
 // own.
-func (in *Installer) versionOf(name string, have system.Package) string {
+func (in *Installer) versionOf(p store.Program, have system.Package) string {
 	if s, _, err := store.LoadState(in.dirs); err == nil {
-		if st, ok := s.Program(name); ok && st.Package == have.Name && st.PackageVersion == have.Version {
+		if st, ok := s.Program(p); ok && st.Package == have.Name && st.PackageVersion == have.Version {
 			return st.Version
 		}
 	}

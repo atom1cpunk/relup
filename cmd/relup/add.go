@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/atom1cpunk/relup/internal/core"
@@ -119,17 +120,19 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		choosable = append(choosable, p)
 	}
 	if len(choosable) == 0 && len(tracked) == 1 {
-		have, err := core.InstalledNow(ctx, nil, sys, st, tracked[0])
-		if err != nil {
-			return a.fail("%v", err), ""
-		}
 		i, err := core.FindProgram(cfg, tracked[0])
 		if err != nil {
 			return a.fail("%v", err), ""
 		}
 		p := cfg.Programs[i]
+		have, err := core.InstalledNow(ctx, nil, sys, st, p)
+		if err != nil {
+			return a.fail("%v", err), ""
+		}
 		if have.Name == "" {
-			if core.KindOfFile(p.FilePattern) != core.Package {
+			_, err := os.Lstat(filepath.Join(a.dirs.Bin, p.CommandName())) //nolint:gosec // G703: only looked at; the name is checked by core.CheckName
+			// What's there may be the program: update finds out.
+			if err != nil && core.KindOfFile(p.FilePattern) != core.Package {
 				if ok, code := a.installedElsewhere(ctx, sys, p.CommandName()); !ok {
 					return code, ""
 				}
@@ -227,7 +230,7 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		}
 		return a.addPackage(ctx, l, s, sys, p, n), ""
 	}
-	return a.addFile(ctx, l, s, cfg, sys, p, n), ""
+	return a.addFile(ctx, l, s, cfg, sys, t, p, n), ""
 }
 
 // followPrereleases asks whether to follow the pre-releases of a product that
@@ -269,6 +272,9 @@ func (a *app) pickFile(ctx context.Context, of string, c core.Candidate) (github
 
 // track saves a new program.
 func (a *app) track(l *store.Lock, p store.Program, n newProgram) int {
+	if err := core.ForgetOther(l, a.dirs, p); err != nil {
+		return a.fail("%v", err)
+	}
 	err := l.UpdateConfig(a.dirs, func(c *store.Config) error {
 		if other := trackedAs(*c, p.RepoID, p.Product); other != "" {
 			return fmt.Errorf("another %s run added it as %s", name, other)

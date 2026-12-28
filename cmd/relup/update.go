@@ -37,6 +37,8 @@ type updating struct {
 	have store.ProgramState // what's installed; empty for nothing
 	// record is what relup recorded, whether it's still installed or not.
 	record store.ProgramState
+	// now is what its command is by now.
+	now core.Now
 	// before is the version that was there, for the log, when neither have
 	// nor n.from says it.
 	before string
@@ -58,6 +60,9 @@ type updateRun struct {
 	add   bool // the run is add's, which installs without asking first
 	exact bool // the version goes in even when it's there or a newer one is
 	exit  int
+	// undecided are the programs skipped because something else is at their
+	// command, which only a person can allow to be replaced.
+	undecided []string
 }
 
 // cmdUpdate updates the named programs, or all that are installed. It checks
@@ -85,6 +90,9 @@ func cmdUpdate(ctx context.Context, a *app, args []string) int {
 			return exitFailure
 		}
 		code := combineExit(r.exit, a.updateSummary(us))
+		for _, p := range r.undecided {
+			a.tell("%s", p)
+		}
 		if code != exitFailure {
 			a.selfNote(ctx)
 		}
@@ -108,6 +116,9 @@ func (a *app) withPrograms(ctx context.Context, args []string, work func(*update
 	st, err := a.changingState(ctx, l)
 	if code, done := a.answered(err); done {
 		return code
+	}
+	if st, err = core.NameRecords(l, a.dirs, cfg, st); err != nil {
+		return a.fail("%v", err)
 	}
 	programs, err := selectPrograms(cfg, args)
 	if err != nil {
@@ -143,10 +154,13 @@ func (a *app) withPrograms(ctx context.Context, args []string, work func(*update
 	var us []*updating
 	for _, p := range programs {
 		u := &updating{p: p}
-		u.record, _ = st.Program(p.Name)
+		u.record, _ = st.Program(p)
 		us = append(us, u)
-		if u.have, err = core.InstalledNow(ctx, a.log, sys, st, p.Name); err == nil {
-			err = core.RecordChanged(l, a.dirs, st, u.have)
+		if u.have, err = core.InstalledNow(ctx, a.log, sys, st, p); err == nil {
+			err = core.RecordChanged(l, a.dirs, st, p, u.have)
+		}
+		if err == nil {
+			u.now, err = core.LookAt(ctx, a.dirs, p, u.have)
 		}
 		if err != nil {
 			u.before = "not known"
@@ -240,6 +254,10 @@ func (r *updateRun) check(ctx context.Context, u *updating) error {
 		r.end(u, outNone, exitOK)
 		return nil
 	}
+	if u.now.What == core.UpdatedItself && !u.p.KeepInstalling {
+		r.leaveToItself(u)
+		return nil
+	}
 	c, err := core.CheckProgram(ctx, r.s, u.p, r.t, u.have)
 	if err == nil {
 		err = c.Search.From.Problem // never installed from a saved answer
@@ -301,9 +319,50 @@ func (r *updateRun) decide(ctx context.Context, u *updating, c core.Check) {
 	for _, note := range checkNotes(r.app, c) {
 		r.say("%s\n", note)
 	}
-	if u.out == outPending {
+	if u.out == outPending && r.mayReplaceCommand(ctx, u) {
 		r.chooseFile(ctx, u)
 	}
+}
+
+// leaveToItself ends the update of a program that updated itself: none of its
+// files change, and from now on its new versions are only reported.
+func (r *updateRun) leaveToItself(u *updating) {
+	if err := r.changeProgram(r.lock, u.p.Name, func(p *store.Program) { p.ReportOnly = true }); err != nil {
+		r.failed(u, err)
+		return
+	}
+	r.say("%s updates itself: %s only reports new versions now. '%s change %s' turns installing on again.\n", u.p.Name, name, name, u.p.Name)
+	u.before = "updated itself since " + u.have.Version
+	u.have.Version = ""
+	r.end(u, outNone, exitOK)
+}
+
+// mayReplaceCommand reports whether what an installed program's command is by
+// now may be replaced: something the user put there only after a question
+// that --yes doesn't answer. If not, u has ended.
+func (r *updateRun) mayReplaceCommand(ctx context.Context, u *updating) bool {
+	path := filepath.Join(r.dirs.Bin, u.p.CommandName())
+	switch u.now.What {
+	case core.OtherName:
+		r.failed(u, fmt.Errorf("its command is %s, but the settings call it %s; '%s change %s' gives it a name again", u.have.Command, u.p.CommandName(), name, u.p.Name))
+		return false
+	case core.SomethingElse:
+	default:
+		return true
+	}
+	if !r.person || r.flags.yes {
+		r.undecided = append(r.undecided, fmt.Sprintf("%s wasn't updated: %s was modified, so it was skipped. '%s update %s' asks what to do", u.p.Name, path, name, u.p.Name))
+		r.end(u, outSkipped, exitSkipped)
+		return false
+	}
+	yes, err := r.confirmAlways(ctx, fmt.Sprintf("%s was modified: it isn't what %s put there. Replace it?", path, name))
+	if r.asked(u, err) {
+		return false
+	}
+	if !yes {
+		r.end(u, outSkipped, exitOK)
+	}
+	return yes
 }
 
 // chooseFile settles which file of its release u gets, asking if need be.
@@ -489,16 +548,16 @@ func (r *updateRun) ownName(u *updating) error {
 // mayPlace reports whether a program that isn't installed may get its
 // command's name. If not, u has ended.
 func (r *updateRun) mayPlace(ctx context.Context, u *updating) bool {
-	if hidden := r.hiddenBy(u.p.CommandName()); hidden != "" {
-		r.failed(u, fmt.Errorf("it would hide %s; '%s change %s' gives its command another name", hidden, name, u.p.Name))
-		return false
-	}
-	there, err := r.in.FindExisting(ctx, u.p, u.n.recent)
+	there, err := r.in.FindExisting(ctx, u.p, u.n.recent, r.t)
 	if ctx.Err() != nil {
 		return false
 	}
 	if err != nil {
 		r.failed(u, err)
+		return false
+	}
+	if hidden := r.hiddenBy(u.p.CommandName()); hidden != "" && there.From.Version == "" {
+		r.failed(u, fmt.Errorf("it would hide %s; '%s change %s' gives its command another name", hidden, name, u.p.Name))
 		return false
 	}
 	if !there.Found {
@@ -511,7 +570,7 @@ func (r *updateRun) mayPlace(ctx context.Context, u *updating) bool {
 		}
 		return replace
 	}
-	if err := r.in.Adopt(u.p, there.From); err != nil {
+	if err := r.in.Adopt(u.p, there); err != nil {
 		r.failed(u, err)
 		return false
 	}

@@ -32,13 +32,20 @@ func cmdPin(ctx context.Context, a *app, args []string) int {
 		case want == "" && !u.installed():
 			return a.fail("%s isn't installed: name the version to install and pin", u.p.Name)
 		}
-		if u.installed() && (want == "" || core.SameVersion(u.have.Version, want)) {
+		itself := u.now.What == core.UpdatedItself
+		if itself && want == "" {
+			return a.fail("%s updated itself, so its version isn't known: name the version to install and pin", u.p.Name)
+		}
+		if u.installed() && !itself && (want == "" || core.SameVersion(u.have.Version, want)) {
 			want = u.have.Version
 		} else {
 			if err := r.findVersion(ctx, u, want); err != nil {
 				return a.fail("pinning another version needs GitHub: %v", err)
 			}
 			r.install(ctx, us)
+			for _, p := range r.undecided {
+				a.tell("%s", p)
+			}
 			switch u.out {
 			case outUpdated, outInstalled, outCurrent:
 			case outPending: // stopped: main's exit code says how
@@ -92,7 +99,7 @@ func (r *updateRun) findVersion(ctx context.Context, u *updating, ver string) er
 	if c.MovedTo != "" {
 		r.moved(ctx, u, c.MovedTo)
 	}
-	if u.out == outPending {
+	if u.out == outPending && r.mayReplaceCommand(ctx, u) {
 		r.chooseFile(ctx, u)
 	}
 	return nil

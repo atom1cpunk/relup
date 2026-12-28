@@ -204,19 +204,6 @@ func TestUpdateReportOnly(t *testing.T) {
 	}
 }
 
-// TestUpdateChangedItself checks that a program that changed its own file is
-// updated without a question.
-func TestUpdateChangedItself(t *testing.T) {
-	w := updateWorld(t)
-	w.put(filepath.Join(w.dirs().Bin, "one"), "changed itself")
-	if code, _, stderr := w.run("update", "one"); code != exitOK {
-		t.Errorf("update = %d, %q", code, stderr)
-	}
-	if body, _ := w.installed("one"); body != script2 {
-		t.Errorf("the program is %q, want 2.0", body)
-	}
-}
-
 // TestUpdateArchiveName checks that a program that had no release to install
 // when it was added gets its own name when it comes in an archive.
 func TestUpdateArchiveName(t *testing.T) {

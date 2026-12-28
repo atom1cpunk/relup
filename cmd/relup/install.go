@@ -41,7 +41,7 @@ func (a *app) installer(l *store.Lock, sys *system.System) (*core.Installer, err
 // addFile adds a program that is a single file or an archive, and installs
 // it. An archive is downloaded before the program is named and saved: only
 // then is it known what its program is called.
-func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg store.Config, sys *system.System, p store.Program, n newProgram) (code int) {
+func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg store.Config, sys *system.System, t core.Target, p store.Program, n newProgram) (code int) {
 	in, err := a.installer(l, sys)
 	if err != nil {
 		return a.fail("%v", err)
@@ -65,7 +65,7 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	if code, done := a.answered(err); done {
 		return code
 	}
-	there, err := in.FindExisting(ctx, p, n.recent)
+	there, err := in.FindExisting(ctx, p, n.recent, t)
 	if ctx.Err() != nil {
 		return exitFailure
 	}
@@ -90,7 +90,7 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	result.text = "tracked from now on, not installed"
 
 	if there.From.Version != "" {
-		if err := in.Adopt(p, there.From); err != nil {
+		if err := in.Adopt(p, there); err != nil {
 			return a.fail("%v", err)
 		}
 		a.say("%s %s is already installed; %s updates it from now on.\n", p.Name, there.From.Version, name)
@@ -166,7 +166,7 @@ func (a *app) mayReplace(ctx context.Context, path string) (replace bool, code i
 		a.tell("%s is there already, and replacing it needs a person to confirm it", path)
 		return false, exitSkipped
 	}
-	yes, err := a.confirmAlways(ctx, path+" is there already, and isn't from a recent release. Replace it?")
+	yes, err := a.confirmAlways(ctx, path+" is there already, and isn't a recent release that runs here. Replace it?")
 	if code, done := a.answered(err); done {
 		return false, code
 	}

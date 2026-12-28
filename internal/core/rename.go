@@ -24,7 +24,7 @@ func (in *Installer) Rename(ctx context.Context, p store.Program, name string) e
 			// tracked any more.
 			s.Programs = slices.DeleteFunc(s.Programs, func(st store.ProgramState) bool { return st.Name == name })
 			for i := range s.Programs {
-				if st := &s.Programs[i]; st.Name == p.Name {
+				if st := &s.Programs[i]; st.Of(p) {
 					st.Name, isPackage = name, st.Package != ""
 				}
 			}
@@ -55,15 +55,16 @@ func (in *Installer) changeChoices(p store.Program, change func(*store.Program))
 }
 
 // RenameCommand gives the command of the program p another name, and its menu
-// entry with it. The caller has checked the name (CheckName).
+// entry with it. The caller has checked the name (CheckName). A command that
+// has the name already, but not in the settings, only gets it there too.
 func (in *Installer) RenameCommand(ctx context.Context, p store.Program, name string) error {
 	return ChangeStep(ctx, nil, func(ctx context.Context) error {
 		s, _, err := store.LoadState(in.dirs)
 		if err != nil {
 			return err
 		}
-		st, recorded := s.Program(p.Name)
-		if st.Command != "" {
+		st, recorded := s.Program(p)
+		if st.Command != "" && filepath.Base(st.Command) != name {
 			before := st.Command
 			if st.Menu.Path != "" {
 				if err := install.CheckMenu(in.dirs, filepath.Base(in.dirs.Data), name, filepath.Join(in.dirs.Bin, name)); err != nil {

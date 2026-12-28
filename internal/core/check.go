@@ -322,7 +322,10 @@ type Check struct {
 	Program store.Program
 	// Installed is the installed version; "" when nothing is recorded.
 	Installed string
-	Search    Search
+	// SelfUpdated: the program updated itself. Installed is the release its
+	// file is of then, or "".
+	SelfUpdated bool
+	Search      Search
 	// Update: a newer version than the installed one.
 	Update bool
 	// InstalledNewer: the installed version is newer than any release;
@@ -341,15 +344,20 @@ type Check struct {
 }
 
 // CheckProgram checks one program against GitHub's releases. installed is
-// what relup recorded about it, empty for nothing.
+// what relup recorded about it, empty for nothing; for a program that updated
+// itself, what Now.Shown returns.
 func CheckProgram(ctx context.Context, s *github.Session, p store.Program, t Target, installed store.ProgramState) (Check, error) {
-	c := Check{Program: p, Installed: installed.Version}
+	c := Check{Program: p, Installed: installed.Version, SelfUpdated: installed.Name != "" && installed.Version == ""}
 	opts := ReleaseOptions{Program: p.Name, Prefix: p.Product, Prereleases: p.Prereleases, Skipped: p.Skipped}
 	match := Matcher(p, t)
 	search, err := FindRelease(ctx, s, p.RepoID, opts, match)
 	c.Search = search
 	if err != nil {
 		return c, err
+	}
+	if c.SelfUpdated {
+		installed.Version, installed.Released = releaseOf(search.FirstPage, p, installed.SHA256)
+		c.Installed = installed.Version
 	}
 	c.MovedTo = movedTo(p, search.FirstPage)
 	if prod, ok := RenamedProduct(Products(search.FirstPage, t), p.Product, p.Prefixes); ok {
@@ -370,6 +378,18 @@ func CheckProgram(ctx context.Context, s *github.Session, p store.Program, t Tar
 		}
 	}
 	return c, nil
+}
+
+// releaseOf returns the version and date of the release of p that has a file
+// with the digest sum, or "".
+func releaseOf(releases []github.Release, p store.Program, sum string) (string, time.Time) {
+	for _, r := range releases {
+		ver, ok := ReleaseVersion(r, p.Product)
+		if ok && sum != "" && slices.ContainsFunc(r.Assets, func(a github.Asset) bool { return strings.EqualFold(a.Digest, "sha256:"+sum) }) {
+			return ver, r.Published
+		}
+	}
+	return "", time.Time{}
 }
 
 // movedTo returns the owner/name of p's repository, read from its releases'

@@ -39,10 +39,10 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	have, _ := st.Program(p.Name)
+	have, _ := st.Program(p)
 	if have.Package != "" {
-		if have, err = core.InstalledNow(ctx, a.log, sys, st, p.Name); err == nil {
-			err = core.RecordChanged(l, a.dirs, st, have)
+		if have, err = core.InstalledNow(ctx, a.log, sys, st, p); err == nil {
+			err = core.RecordChanged(l, a.dirs, st, p, have)
 		}
 		if err != nil {
 			return a.fail("%v", err)

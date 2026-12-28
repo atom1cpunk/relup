@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -137,7 +138,7 @@ func (in *Installer) Prepare(ctx context.Context, s *github.Session, p store.Pro
 		return Ready{}, err
 	}
 	r := Ready{Program: a.Name, file: file, state: store.ProgramState{
-		Version: c.Version, Released: c.Release.Published, Installed: in.now, SHA256: sum, NoDigest: a.Digest == "", File: a.Name,
+		RepoID: p.RepoID, Product: p.Product, Version: c.Version, Released: c.Release.Published, Installed: in.now, SHA256: sum, NoDigest: a.Digest == "", File: a.Name,
 	}}
 	switch KindOfFile(a.Name) {
 	case Package:
@@ -243,6 +244,9 @@ func (in *Installer) unpack(ctx context.Context, p store.Program, r *Ready) erro
 		r.Chosen = path.Base(found.Program)
 	}
 	r.Program = path.Base(found.Program)
+	if r.state.ProgramSHA256, err = sha256File(ctx, filepath.Join(dir, filepath.FromSlash(found.Program))); err != nil {
+		return err
+	}
 	r.menu, r.Graphical, err = install.LookMenu(os.DirFS(dir), found.Program, found.Alone)
 	if err != nil {
 		return err
@@ -301,7 +305,7 @@ func (in *Installer) Place(ctx context.Context, p store.Program, r Ready) (comma
 			return err
 		}
 		err = in.lock.UpdateState(in.dirs, func(s *store.State) error {
-			if before, ok := s.Program(p.Name); ok {
+			if before, ok := s.Program(p); ok {
 				st.Old = before.Old
 				if before.Folder.Path != "" {
 					st.Old = append(st.Old, before.Folder)
@@ -330,7 +334,7 @@ func (in *Installer) placeMenu(ctx context.Context, p store.Program, r Ready, st
 		return err
 	}
 	if status == store.Loaded {
-		before, _ := all.Program(p.Name)
+		before, _ := all.Program(p)
 		st.Menu = before.Menu
 	}
 	if p.Menu != MenuYes || !r.Graphical {
@@ -411,13 +415,16 @@ func (in *Installer) removeOld(st store.ProgramState) {
 type Existing struct {
 	Found bool
 	// From is the release it's a file of; its Version is "" when it's none
-	// of the recent ones': an archive's program, or the user's own file.
+	// of the recent ones', or can't run here.
 	From Candidate
+	// Recorded: relup installed it, and has the record still, though the
+	// program is only being added: the settings were reset.
+	Recorded bool
 }
 
 // FindExisting looks at what has the command name of the program p, and
 // whether it's one of the files of releases.
-func (in *Installer) FindExisting(ctx context.Context, p store.Program, releases []github.Release) (Existing, error) {
+func (in *Installer) FindExisting(ctx context.Context, p store.Program, releases []github.Release, t Target) (Existing, error) {
 	command := filepath.Join(in.dirs.Bin, p.CommandName())
 	info, err := os.Lstat(command)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -426,8 +433,14 @@ func (in *Installer) FindExisting(ctx context.Context, p store.Program, releases
 	if err != nil {
 		return Existing{}, err
 	}
-	if !info.Mode().IsRegular() {
+	if e, err := in.findRecorded(ctx, p, command, releases); err != nil || e.Found {
+		return e, err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
 		return Existing{Found: true}, nil
+	}
+	if _, err := in.checkProgram(command); err != nil {
+		return Existing{Found: true}, nil //nolint:nilerr // it isn't a program that runs here
 	}
 	sum, err := sha256File(ctx, command)
 	if err != nil {
@@ -438,8 +451,9 @@ func (in *Installer) FindExisting(ctx context.Context, p store.Program, releases
 		if !ok {
 			continue
 		}
+		here := FilesFor(assetNames(r), t)
 		for _, a := range r.Assets {
-			if strings.EqualFold(a.Digest, "sha256:"+sum) {
+			if strings.EqualFold(a.Digest, "sha256:"+sum) && slices.Contains(here, a.Name) {
 				return Existing{Found: true, From: Candidate{Release: r, Version: ver, File: FileChoice{File: a.Name}}}, nil
 			}
 		}
@@ -447,9 +461,37 @@ func (in *Installer) FindExisting(ctx context.Context, p store.Program, releases
 	return Existing{Found: true}, nil
 }
 
+// findRecorded looks for the program p among the records, for FindExisting: it
+// must still be at command as relup installed it.
+func (in *Installer) findRecorded(ctx context.Context, p store.Program, command string, releases []github.Release) (Existing, error) {
+	s, _, err := store.LoadState(in.dirs)
+	if err != nil {
+		return Existing{}, err
+	}
+	st, ok := s.Program(p)
+	if !ok || st.RepoID == 0 || st.Command != command {
+		return Existing{}, nil
+	}
+	if now, err := LookAt(ctx, in.dirs, p, st); err != nil || now.What != AsInstalled {
+		return Existing{}, err
+	}
+	from := Candidate{Version: st.Version, Release: github.Release{Published: st.Released}, File: FileChoice{File: st.File}}
+	for _, r := range releases {
+		if ver, ok := ReleaseVersion(r, p.Product); ok && ver == st.Version {
+			from.Release = r
+		}
+	}
+	return Existing{Found: true, From: from, Recorded: true}, nil
+}
+
 // Adopt records the file FindExisting recognised as the installed program.
-func (in *Installer) Adopt(p store.Program, c Candidate) error {
-	st := store.ProgramState{Name: p.Name, Version: c.Version, Released: c.Release.Published, Installed: in.now, Command: filepath.Join(in.dirs.Bin, p.CommandName()), File: c.File.File}
+func (in *Installer) Adopt(p store.Program, e Existing) error {
+	c := e.From
+	if e.Recorded {
+		in.log(p).Printf("already installed: %s %s, by relup", filepath.Join(in.dirs.Bin, p.CommandName()), c.Version)
+		return nil
+	}
+	st := store.ProgramState{Name: p.Name, RepoID: p.RepoID, Product: p.Product, Version: c.Version, Released: c.Release.Published, Installed: in.now, Command: filepath.Join(in.dirs.Bin, p.CommandName()), File: c.File.File}
 	for _, a := range c.Release.Assets {
 		if a.Name == c.File.File {
 			st.SHA256 = strings.ToLower(strings.TrimPrefix(a.Digest, "sha256:"))

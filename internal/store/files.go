@@ -18,7 +18,7 @@ import (
 // doesn't know.
 const (
 	ConfigFormat = 2 // 2: Program.Command
-	StateFormat  = 1
+	StateFormat  = 2 // 2: ProgramState.RepoID, Product, ProgramSHA256
 )
 
 // Config is config.json: the user's choices.
@@ -56,6 +56,9 @@ type Program struct {
 	Menu string `json:"menu"`
 	// ReportOnly: new versions are only reported, never installed.
 	ReportOnly bool `json:"report_only"`
+	// KeepInstalling: new versions are installed even when the program
+	// updated itself: the user turned installing on again.
+	KeepInstalling bool `json:"keep_installing"`
 	// Pinned is the version the program is held at; "" for not held.
 	Pinned string `json:"pinned"`
 	// Skipped are the versions that are never offered.
@@ -88,7 +91,11 @@ type State struct {
 
 // A ProgramState is what relup keeps about one program, by its name.
 type ProgramState struct {
-	Name    string `json:"name"`
+	Name string `json:"name"`
+	// RepoID and Product are the program's, as in Program; RepoID is 0 in a
+	// record of 0.5.0-alpha.1's (Of).
+	RepoID  int64  `json:"repo_id"`
+	Product string `json:"product"`
 	Version string `json:"version"` // of the release installed
 	// Released is when that release was published: versions that can't be
 	// compared go by it.
@@ -97,6 +104,9 @@ type ProgramState struct {
 	SHA256    string    `json:"sha256"`    // of the downloaded file, in hex
 	NoDigest  bool      `json:"no_digest"` // GitHub had no digest to check it with
 	File      string    `json:"file"`      // that file's name
+	// ProgramSHA256 is the program's, when the file is an archive; "" when
+	// it isn't known.
+	ProgramSHA256 string `json:"program_sha256"`
 	// Package is the name of the installed package, "" for a single file,
 	// and PackageVersion its version in the package database, as relup last
 	// saw it.
@@ -135,11 +145,18 @@ type File struct {
 	Link    string    `json:"link"` // a symbolic link's target
 }
 
-// Program returns what relup keeps about the program called name.
-func (s State) Program(name string) (ProgramState, bool) {
-	for _, p := range s.Programs {
-		if p.Name == name {
-			return p, true
+// Of reports whether st is the record of the program p. One that only has its
+// name can be another program's: the settings may have been reset, or
+// restored from an earlier copy. One that doesn't say whose it is counts as p's.
+func (st ProgramState) Of(p Program) bool {
+	return st.Name == p.Name && (st.RepoID == 0 || st.RepoID == p.RepoID && st.Product == p.Product)
+}
+
+// Program returns what relup keeps about the program p.
+func (s State) Program(p Program) (ProgramState, bool) {
+	for _, st := range s.Programs {
+		if st.Of(p) {
+			return st, true
 		}
 	}
 	return ProgramState{}, false

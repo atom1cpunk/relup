@@ -167,7 +167,7 @@ func (p Places) LinkCommand(target, name string) (command string, err error) {
 // by now isn't relup's: it stays, and left is true. One that is gone already
 // is no error.
 func (p Places) RemoveCommand(command, folder string) (left bool, err error) {
-	ours, err := p.ours(command, folder)
+	ours, err := p.Ours(command, folder)
 	if errors.Is(err, fs.ErrNotExist) {
 		p.Log.Printf("command %s was gone already", command)
 		return false, nil
@@ -189,7 +189,7 @@ func (p Places) RenameCommand(command, folder, name string) (string, error) {
 	if _, err := os.Lstat(renamed); !errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("%s is there already", renamed)
 	}
-	ours, err := p.ours(command, folder)
+	ours, err := p.Ours(command, folder)
 	if errors.Is(err, fs.ErrNotExist) {
 		return renamed, nil
 	}
@@ -205,10 +205,10 @@ func (p Places) RenameCommand(command, folder, name string) (string, error) {
 	return renamed, nil
 }
 
-// ours reports whether a command is still what relup put there; folder is as
+// Ours reports whether a command is still what relup put there; folder is as
 // in RemoveCommand. A program by itself may have updated itself, so any file
 // will do.
-func (p Places) ours(command, folder string) (bool, error) {
+func (p Places) Ours(command, folder string) (bool, error) {
 	if filepath.Dir(command) != filepath.Clean(p.Bin) {
 		return false, fmt.Errorf("it isn't in %s", p.Bin)
 	}
@@ -304,10 +304,7 @@ func (p Places) removeFolder(f store.Folder) (left bool, err error) {
 	for _, f := range f.Files {
 		ours[f.Path] = f
 	}
-	changed := func(f store.File) bool {
-		was := ours[f.Path]
-		return f.Size != was.Size || f.Link != was.Link || !f.ModTime.Equal(was.ModTime)
-	}
+	changed := func(f store.File) bool { return differs(f, ours[f.Path]) }
 	updatedItself := slices.ContainsFunc(now, func(n store.File) bool { return n.Path == f.Program && changed(n) })
 	if updatedItself {
 		p.Log.Printf("%s updated itself", filepath.Join(folder, filepath.FromSlash(f.Program)))
@@ -347,6 +344,27 @@ func (p Places) removeFolder(f store.Folder) (left bool, err error) {
 		return false, fmt.Errorf("removing %s: %w", folder, err)
 	}
 	return false, nil
+}
+
+func differs(now, was store.File) bool {
+	return now.Size != was.Size || now.Link != was.Link || !now.ModTime.Equal(was.ModTime)
+}
+
+// Changed reports whether the program in a folder isn't as relup put it
+// there, by its size and date. One that is gone, or no folder, is no change.
+func Changed(f store.Folder) (bool, error) {
+	i := slices.IndexFunc(f.Files, func(was store.File) bool { return was.Path == f.Program })
+	if f.Path == "" || i < 0 || f.Files[i].Link != "" {
+		return false, nil
+	}
+	info, err := os.Lstat(filepath.Join(f.Path, filepath.FromSlash(f.Program)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return differs(store.File{Size: info.Size(), ModTime: info.ModTime().UTC()}, f.Files[i]), nil
 }
 
 // Running reports whether one of the user's processes runs a program in the

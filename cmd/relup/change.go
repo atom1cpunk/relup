@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/atom1cpunk/relup/internal/core"
@@ -66,12 +67,14 @@ func (r *updateRun) changePrereleases(_ context.Context, u *updating) int {
 	return r.save(u, func(p *store.Program) { p.Prereleases = follow }, text, u.p.Name)
 }
 
+// changeReportOnly turns installing new versions off, or on again: then also
+// over what a program that updated itself has by now.
 func (r *updateRun) changeReportOnly(_ context.Context, u *updating) int {
 	only, text := !u.p.ReportOnly, "New versions of %s are only reported now."
 	if !only {
 		text = "New versions of %s are installed now."
 	}
-	return r.save(u, func(p *store.Program) { p.ReportOnly = only }, text, u.p.Name)
+	return r.save(u, func(p *store.Program) { p.ReportOnly, p.KeepInstalling = only, !only }, text, u.p.Name)
 }
 
 // fromPackage reports whether the program is, or will be, a package.
@@ -100,7 +103,8 @@ func (r *updateRun) changeName(ctx context.Context, u *updating) int {
 // changeCommand gives a program's command another name.
 func (r *updateRun) changeCommand(ctx context.Context, u *updating) int {
 	answer, err := r.askName(ctx, u, r.hiddenBy)
-	if err == nil && answer == u.p.CommandName() {
+	inPlace := u.record.Command == "" || filepath.Base(u.record.Command) == answer
+	if err == nil && answer == u.p.CommandName() && inPlace {
 		r.say("Nothing changed.\n")
 		return exitOK
 	}

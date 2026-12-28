@@ -91,7 +91,7 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 	var rows [][]string
 	var problems []string
 	for _, p := range cfg.Programs {
-		installed, err := core.InstalledNow(ctx, nil, sys, st, p.Name)
+		installed, err := a.shownNow(ctx, sys, st, p)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
 		}
@@ -105,12 +105,23 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 		} else if !errors.Is(err, github.ErrNotChecked) {
 			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
 		}
-		rows = append(rows, []string{p.Name, p.Owner + "/" + p.Repo, orNone(installed.Version), newest, checked})
+		rows = append(rows, []string{p.Name, p.Owner + "/" + p.Repo, orNone(c.Installed), newest, checked})
 	}
 	if code := a.table([]string{"PROGRAM", "REPOSITORY", "INSTALLED", "NEWEST", "CHECKED"}, rows); code != exitOK {
 		return code
 	}
 	return a.problems(problems)
+}
+
+// shownNow is core.InstalledNow for showing: a program that updated itself has
+// no version, only the digest that core.CheckProgram finds it by.
+func (a *app) shownNow(ctx context.Context, sys *system.System, st store.State, p store.Program) (store.ProgramState, error) {
+	have, err := core.InstalledNow(ctx, nil, sys, st, p)
+	if err != nil {
+		return have, err
+	}
+	now, err := core.LookAt(ctx, a.dirs, p, have)
+	return now.Shown(have), err
 }
 
 // problems reports what went wrong for single programs, after the output,
@@ -162,7 +173,7 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 	var notes, problems []string
 	exit := exitOK
 	for _, p := range cfg.Programs {
-		installed, err := core.InstalledNow(ctx, nil, sys, st, p.Name)
+		installed, err := a.shownNow(ctx, sys, st, p)
 		if err != nil {
 			exit = combineExit(exit, exitFailure)
 			problems = append(problems, fmt.Sprintf("%s: %v", p.Name, err))
@@ -182,12 +193,12 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 			newest = v
 		}
 		if a.terminal {
-			rows = append(rows, []string{p.Name, orNone(installed.Version), newest, status})
+			rows = append(rows, []string{p.Name, orNone(c.Installed), newest, status})
 			if err != nil || c.Search.From.Problem != nil {
 				a.log.Told(p.Name + ": " + status)
 			}
 		} else {
-			rows = append(rows, []string{p.Name, orNone(installed.Version), newest, word})
+			rows = append(rows, []string{p.Name, orNone(c.Installed), newest, word})
 			// The table's status says this in a terminal.
 			if err != nil {
 				problems = append(problems, p.Name+": "+status)
@@ -235,6 +246,8 @@ func checkStatus(c core.Check, err error, now time.Time) (string, string) {
 		status, word = "no release with a file for this system", "none"
 	case c.Program.Pinned != "":
 		status, word = "pinned at "+c.Program.Pinned, "pinned"
+	case c.SelfUpdated && c.Installed == "":
+		status, word = "updates itself", "unknown"
 	case c.Update && c.Program.ReportOnly:
 		status, word = "new version on GitHub, only reported", "update"
 	case c.Update:
@@ -314,13 +327,17 @@ func cmdInfo(ctx context.Context, a *app, args []string) int {
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	in, err := core.InstalledNow(ctx, nil, sys, st, p.Name)
+	in, err := a.shownNow(ctx, sys, st, p)
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	rec, _ := st.Program(p.Name) // its files, those of a program that is gone too
+	rec, _ := st.Program(p) // its files, those of a program that is gone too
 	if in.Version == "" {
-		return a.pairs(append(append(rows, []string{"Installed", "unknown"}), fileRows(rec)...))
+		installed := "unknown"
+		if in.Name != "" {
+			installed = "updated itself since " + rec.Version
+		}
+		return a.pairs(append(append(rows, []string{"Installed", installed}), fileRows(rec)...))
 	}
 	digest := "matches GitHub's digest"
 	if in.NoDigest {

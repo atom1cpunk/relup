@@ -163,7 +163,7 @@ func (w *installWorld) state() store.ProgramState {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	st, _ := s.Program("app")
+	st, _ := s.Program(w.p)
 	return st
 }
 
@@ -346,7 +346,7 @@ func TestFindExisting(t *testing.T) {
 	}
 	find := func() Existing {
 		t.Helper()
-		e, err := in.FindExisting(t.Context(), w.p, releases)
+		e, err := in.FindExisting(t.Context(), w.p, releases, Target{GoArch: "amd64"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -372,7 +372,7 @@ func TestFindExisting(t *testing.T) {
 	if !got.Found || got.From.Version != "1.0" {
 		t.Errorf("FindExisting() with 1.0's file = %+v, want 1.0", got)
 	}
-	if err := in.Adopt(w.p, got.From); err != nil {
+	if err := in.Adopt(w.p, got); err != nil {
 		t.Fatal(err)
 	}
 	if st := w.state(); st.Version != "1.0" || st.Command != command || len(st.SHA256) != 64 || st.Released.IsZero() {

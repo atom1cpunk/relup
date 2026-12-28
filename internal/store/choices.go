@@ -29,6 +29,7 @@ func followedIn(c Config) []followed {
 			{"pre-releases", strconv.FormatBool(p.Prereleases)},
 			{"single file", strconv.FormatBool(p.SingleFile)},
 			{"only report new versions", strconv.FormatBool(p.ReportOnly)},
+			{"install over its own updates", strconv.FormatBool(p.KeepInstalling)},
 			{"menu entry", p.Menu},
 			{"pinned", p.Pinned},
 			{"skipped", strings.Join(p.Skipped, ", ")},
