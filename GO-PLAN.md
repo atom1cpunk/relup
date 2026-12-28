@@ -72,6 +72,7 @@ These rules prevent accidents. They aren't more security layers.
 - **Already installed:** relup says so. A package or file that the project publishes is tracked, and updated from then on.
   - **A package:** its name is read from the release's file, and its installed version from the package database.
   - **A file at `~/.local/bin/<name>`:** recognised when its SHA-256 matches a recent release's digest and it can run on this system. Then it's the one tracked, also when it hides a copy elsewhere. Otherwise (a program that came out of an archive, or the user's own script) relup asks once before replacing it, default no; `--yes` doesn't answer it.
+  - **Both** (phase 5): a project's single file is there, and the project publishes a package too. The file would hide the package's command, so relup says so and asks whether to replace the file with the package.
   - **A command elsewhere,** when the project publishes no package for this system: relup installs and tracks nothing. It says where the command is and, when it belongs to a package, that package's name and version and the system's own command to uninstall it (`dnf`, `apt` or `pacman`). The user who wants GitHub's uninstalls that one, then adds the program again.
 - **The repository's owner changed:** relup asks once whether to keep following it, since it may no longer be the program the user chose. No default, and `--yes` doesn't answer it.
 
