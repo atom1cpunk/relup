@@ -119,3 +119,15 @@ func TestSelfNote(t *testing.T) {
 		t.Errorf("a development build says %q", stderr)
 	}
 }
+
+// TestSelfUpdateNoDigest checks that relup's own update says it too.
+func TestSelfUpdateNoDigest(t *testing.T) {
+	for _, args := range [][]string{{"self-update"}, {"self-update", "--quiet"}} {
+		w, _ := selfWorld(t, "0.5.0", nil)
+		w.gh.AddRepo(githubtest.Repo{ID: selfRepoID, Owner: "atom1cpunk", Name: "relup", Releases: []githubtest.Release{{ID: 20, TagName: "v0.6.0", PublishedAt: testNow, Assets: []githubtest.Asset{
+			{ID: 21, Name: "relup-0.6.0-linux-amd64", Data: []byte(saying("0.6.0")), NoDigest: true}}}}})
+		if code, _, stderr := w.run(args...); code != exitOK || !strings.HasSuffix(stderr, "Updated relup from 0.5.0 to 0.6.0 (no digest).\n") {
+			t.Errorf("%v = %d, %q; want it to say there was no digest", args, code, stderr)
+		}
+	}
+}

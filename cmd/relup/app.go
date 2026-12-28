@@ -58,6 +58,17 @@ func (a *app) say(format string, args ...any) {
 	}
 }
 
+// sayDone says what was installed, without the final stop. When GitHub had no
+// digest to check it with, that's said too, and --quiet doesn't hide it.
+func (a *app) sayDone(digest, format string, args ...any) {
+	line := fmt.Sprintf(format, args...)
+	if digest != "" {
+		a.say("%s.\n", line)
+		return
+	}
+	message(a.stderr, safetext.Text(line+" (no digest).\n"))
+}
+
 // fail reports an error on stderr and returns exitFailure. The message is
 // cleaned: errors carry text from GitHub and servers.
 func (a *app) fail(format string, args ...any) int {
@@ -194,10 +205,7 @@ func (a *app) loadConfig() (store.Config, error) {
 	if status == store.Damaged {
 		return c, fmt.Errorf("%v; the next '%s add' or '%s remove' in a terminal offers to restore or reset it", err, name, name)
 	}
-	if status == store.Newer {
-		err = nil // read as well as this build can
-	}
-	return c, err
+	return c, unlessRead(err)
 }
 
 // loadState reads state.json for a read-only command, as loadConfig reads
@@ -207,10 +215,17 @@ func (a *app) loadState() (store.State, error) {
 	if status == store.Damaged {
 		return s, fmt.Errorf("%v; the next '%s add' or '%s remove' in a terminal offers to restore or reset it", err, name, name)
 	}
-	if status == store.Newer {
-		err = nil // read as well as this build can
+	return s, unlessRead(err)
+}
+
+// unlessRead returns err, but nil for a newer relup's file that this one could
+// read: that's enough for a read-only command.
+func unlessRead(err error) error {
+	var newer *store.NewerError
+	if errors.As(err, &newer) && !newer.Unreadable {
+		return nil
 	}
-	return s, err
+	return err
 }
 
 // changingConfig reads config.json for a changing command, holding the

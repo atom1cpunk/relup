@@ -277,23 +277,19 @@ func (a *app) place(ctx context.Context, l *store.Lock, in *core.Installer, p st
 
 // sayInstalled says what was installed, and where, or what it replaces.
 func (a *app) sayInstalled(p store.Program, n newProgram, where string) {
-	digest := ""
-	if n.asset.Digest == "" {
-		digest = " (no digest)"
-	}
 	if n.from != "" && core.SameVersion(n.from, n.best.Version) {
-		a.say("Reinstalled %s %s from %s%s.\n", p.Name, n.best.Version, safetext.Line(n.asset.Name), digest)
+		a.sayDone(n.asset.Digest, "Reinstalled %s %s from %s", p.Name, n.best.Version, safetext.Line(n.asset.Name))
 		return
 	}
 	if n.from != "" && (core.Candidate{Version: n.best.Version}).OlderThan(core.Candidate{Version: n.from}) {
-		a.say("Installed %s %s in place of %s%s.\n", p.Name, n.best.Version, n.from, digest)
+		a.sayDone(n.asset.Digest, "Installed %s %s in place of %s", p.Name, n.best.Version, n.from)
 		return
 	}
 	if n.from != "" {
-		a.say("Updated %s from %s to %s%s.\n", p.Name, n.from, n.best.Version, digest)
+		a.sayDone(n.asset.Digest, "Updated %s from %s to %s", p.Name, n.from, n.best.Version)
 		return
 	}
-	a.say("Installed %s %s %s%s.\n", p.Name, n.best.Version, where, digest)
+	a.sayDone(n.asset.Digest, "Installed %s %s %s", p.Name, n.best.Version, where)
 }
 
 // pathNote says when the shell doesn't look in ~/.local/bin.

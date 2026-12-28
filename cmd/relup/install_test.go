@@ -436,3 +436,15 @@ func TestAddNeedsFusermount(t *testing.T) {
 		t.Errorf("add = %d, %q, recorded %+v; want both packages asked for", code, stderr, st)
 	}
 }
+
+// TestNoDigestQuiet checks that --quiet doesn't hide that there was no digest,
+// and hides the line otherwise.
+func TestNoDigestQuiet(t *testing.T) {
+	w := installWorld(t)
+	if code, _, stderr := w.run("add", "o/old", "--quiet"); code != exitOK || !strings.HasSuffix(stderr, "(no digest).\n") || strings.Count(stderr, "\n") != 1 {
+		t.Errorf("add o/old --quiet = %d, %q; want only the line with no digest", code, stderr)
+	}
+	if code, _, stderr := w.run("add", "o/tool", "--quiet"); code != exitOK || stderr != "" {
+		t.Errorf("add o/tool --quiet = %d, %q; want nothing said", code, stderr)
+	}
+}

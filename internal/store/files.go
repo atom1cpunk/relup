@@ -198,6 +198,8 @@ const (
 type NewerError struct {
 	Path         string
 	Found, Known int // the file's format, and the newest this build knows
+	// Unreadable: this build can't read it at all, so there's no value.
+	Unreadable bool
 }
 
 func (e *NewerError) Error() string {
@@ -219,8 +221,8 @@ const maxFileSize = 64 << 20
 
 // LoadConfig reads config.json. err explains a Damaged file (a
 // *DamagedError) or a Newer one (a *NewerError, with the value read as well
-// as this build can: a run that only reads may use it, a changing run must
-// stop before it asks anything).
+// as this build can, unless it's Unreadable: a run that only reads may use
+// it, a changing run must stop before it asks anything).
 func LoadConfig(d Dirs) (Config, Status, error) {
 	return loadFile[Config](d.ConfigFile(), ConfigFormat)
 }
@@ -233,7 +235,7 @@ func LoadState(d Dirs) (State, Status, error) {
 func loadFile[T any](path string, known int) (T, Status, error) {
 	v, status, found, err := load[T](path, known)
 	if status == Newer {
-		err = &NewerError{path, found, known}
+		err = &NewerError{path, found, known, err != nil}
 	}
 	return v, status, err
 }
@@ -320,7 +322,7 @@ func previous(path string) string { return path + ".bak" }
 func damaged(path string) string { return path + ".damaged" }
 
 // load reads the file at path, written in format known or another. found
-// is the file's format.
+// is the file's format. A Newer file has an err when this build can't read it.
 func load[T any](path string, known int) (v T, status Status, found int, err error) {
 	data, err := readFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -342,7 +344,7 @@ func load[T any](path string, known int) (v T, status Status, found int, err err
 		// Fields this build doesn't know are left out: it may only read.
 		if err := json.Unmarshal(data, &v); err != nil {
 			var zero T
-			return zero, Damaged, head.Format, &DamagedError{path, err}
+			return zero, Newer, head.Format, err
 		}
 		return v, Newer, head.Format, nil
 	}
@@ -377,7 +379,7 @@ func update[T any](path string, known int, change func(*T) error) error {
 	v, status, found, err := load[T](path, known)
 	switch status {
 	case Newer:
-		return &NewerError{path, found, known}
+		return &NewerError{path, found, known, err != nil}
 	case Damaged:
 		return err
 	}

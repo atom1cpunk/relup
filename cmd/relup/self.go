@@ -67,7 +67,7 @@ func cmdSelfUpdate(ctx context.Context, a *app, _ []string) (code int) {
 		}
 		return a.fail("%v", err)
 	}
-	a.say("Updated %s from %s to %s.\n", name, a.version, c.Version)
+	a.sayDone(asset.Digest, "Updated %s from %s to %s", name, a.version, c.Version)
 	return exitOK
 }
 

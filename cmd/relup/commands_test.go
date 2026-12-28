@@ -191,8 +191,8 @@ func TestAddRefused(t *testing.T) {
 		wantStderr string
 	}{
 		{"relup itself", "atom1cpunk/relup", false, false, exitFailure, "relup updates itself: run 'relup self-update'"},
-		{"a missing repository, nobody to search", "nosuch/repo", false, false, exitSkipped, "nosuch/repo doesn't exist on GitHub"},
-		{"a missing repository, --yes: never a search", "nosuch/repo", true, true, exitSkipped, "nosuch/repo doesn't exist on GitHub"},
+		{"a missing repository, in a script", "nosuch/repo", false, false, exitFailure, "nosuch/repo doesn't exist on GitHub"},
+		{"a missing repository, --yes", "nosuch/repo", true, true, exitFailure, "nosuch/repo doesn't exist on GitHub"},
 		{"a missing repository", "nosuch/repo", true, false, exitFailure, "nosuch/repo doesn't exist on GitHub"},
 		{"a name: searching comes later", "keepassxc", false, false, exitFailure, "searching by name comes in a later version"},
 		{"another site", "https://gitlab.com/o/r", false, false, exitFailure, "isn't a github.com link"},
@@ -947,5 +947,30 @@ func TestSortedByName(t *testing.T) {
 		if _, out, stderr := w.run(command); !strings.HasPrefix(out, "old\t") || !strings.Contains(out, "\ntool\t") {
 			t.Errorf("%s = %q, %q; want old before tool", command, out, stderr)
 		}
+	}
+}
+
+// TestNewerUnreadable checks that a file of a newer relup's that this one can't
+// read isn't taken for a damaged one, nor for an empty one.
+func TestNewerUnreadable(t *testing.T) {
+	for _, file := range []string{"config.json", "state.json"} {
+		t.Run(file, func(t *testing.T) {
+			w := updateWorld(t)
+			path := w.dirs().ConfigFile()
+			if file == "state.json" {
+				path = w.dirs().StateFile()
+			}
+			const body = `{"format":99,"programs":{}}`
+			w.put(path, body)
+			for _, args := range [][]string{{"add", "o/three"}, {"remove", "one"}, {"list"}} {
+				code, stderr := w.answer("y\ny\n", args...)
+				if code != exitFailure || !strings.Contains(stderr, "format 99") || strings.Contains(stderr, "damaged") {
+					t.Errorf("%v = %d, %q; want it to say the file is from a newer relup", args, code, stderr)
+				}
+				if now, _ := os.ReadFile(path); string(now) != body {
+					t.Fatalf("%v changed the file to %q", args, now)
+				}
+			}
+		})
 	}
 }

@@ -88,11 +88,7 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 	case ctx.Err() != nil:
 		return exitFailure, ""
 	case errors.As(err, &nf):
-		a.fail("%s/%s doesn't exist on GitHub", owner, repoName)
-		if !a.person || a.flags.yes {
-			return exitSkipped, "" // with a person it would be a search
-		}
-		return exitFailure, ""
+		return a.fail("%s/%s doesn't exist on GitHub", owner, repoName), ""
 	case err != nil:
 		return a.fail("%v", err), ""
 	}
