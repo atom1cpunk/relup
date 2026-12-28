@@ -17,7 +17,7 @@ import (
 // Go's JSON reader would otherwise let an older build drop fields it
 // doesn't know.
 const (
-	ConfigFormat = 2 // 2: Program.Command
+	ConfigFormat = 2 // 2: Program.Command, InsidePath, KeepInstalling
 	StateFormat  = 2 // 2: ProgramState.RepoID, Product, ProgramSHA256
 )
 
@@ -48,9 +48,12 @@ type Program struct {
 	// FilePattern is the chosen file's name with the version left
 	// variable.
 	FilePattern string `json:"file_pattern"`
-	// Inside is the file name of the program in the archive, when the user
-	// chose it.
+	// Inside is the name the program has in the archive, when that isn't its
+	// command's.
 	Inside string `json:"inside"`
+	// InsidePath is the program's path in the archive, with the version left
+	// variable, when the user chose it among several.
+	InsidePath string `json:"inside_path"`
 	// Menu is whether the user wants a menu entry: "yes", "no", or "" when
 	// they haven't been asked.
 	Menu string `json:"menu"`

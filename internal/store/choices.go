@@ -25,7 +25,7 @@ func followedIn(c Config) []followed {
 			{"product", p.Product},
 			{"file", p.FilePattern},
 			{"command", p.CommandName()},
-			{"program in the archive", p.Inside},
+			{"program in the archive", cmp.Or(p.InsidePath, p.Inside)},
 			{"pre-releases", strconv.FormatBool(p.Prereleases)},
 			{"single file", strconv.FormatBool(p.SingleFile)},
 			{"only report new versions", strconv.FormatBool(p.ReportOnly)},

@@ -148,7 +148,7 @@ func (w *installWorld) install(ctx context.Context, version string) (command str
 			return "", err
 		}
 		if ready.Chosen != "" {
-			w.p.Inside = ready.Chosen
+			w.p.InsidePath = ready.Chosen
 		}
 		w.ready = ready
 		return in.Place(ctx, w.p, ready)
@@ -393,7 +393,7 @@ func TestInstallScriptRemembered(t *testing.T) {
 	}
 	w.ui.asked = nil
 	if _, err := w.install(t.Context(), "2.0"); err != nil || len(w.ui.asked) != 0 {
-		t.Errorf("the update = %v, asked %q (remembered %q); want no question", err, w.ui.asked, w.p.Inside)
+		t.Errorf("the update = %v, asked %q (remembered %q); want no question", err, w.ui.asked, w.p.InsidePath)
 	}
 }
 

@@ -229,12 +229,13 @@ func TestAddSeveralProducts(t *testing.T) {
 	if p := w.config().Programs[0]; p.Product != "cli-" || len(p.Prefixes) != 2 {
 		t.Errorf("the program = %+v, want the cli- product with both prefixes known", p)
 	}
-	// The other one: chosen silently, named with its product.
-	w.person = false
+	// The other one, named with its product.
+	w.stdin = "1\n"
 	code, _, stderr = w.run("add", "ente-io/ente")
-	if code != exitOK || !strings.Contains(stderr, "Added ente-auth (ente-io/ente)") {
-		t.Errorf("add of the remaining product = %d, %q", code, stderr)
+	if code != exitOK || !strings.Contains(stderr, "  2. Ente CLI (already tracked as ente-cli)\n") || !strings.Contains(stderr, "Added ente-auth (ente-io/ente)") {
+		t.Errorf("add of the other product = %d, %q", code, stderr)
 	}
+	w.person = false
 	// owner/repo names neither now.
 	if code, _, stderr := w.run("info", "ente-io/ente"); code != exitFailure || !strings.Contains(stderr, "name one of ente-cli, ente-auth") {
 		t.Errorf("info ente-io/ente = %d, %q; want the two names", code, stderr)

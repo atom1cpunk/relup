@@ -58,7 +58,7 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 			return code
 		}
 		result.downloaded = true
-		own, p.Inside = core.NameInArchive(ready.Program), ready.Chosen
+		own, p.InsidePath = core.NameInArchive(ready.Program), ready.Chosen
 	}
 
 	p.Name, err = a.programName(ctx, cfg, n, own, p.Product)
@@ -80,7 +80,7 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 	if archive && p.Name != provisional {
 		a.log.For(provisional).Called(p.Name)
 	}
-	if inside := core.NameInArchive(ready.Program); archive && p.Inside == "" && p.Name != inside {
+	if inside := core.NameInArchive(ready.Program); archive && p.InsidePath == "" && p.Name != inside {
 		p.Inside = inside // so updates find it in its archive
 	}
 	if code := a.track(l, p, n); code != exitOK {

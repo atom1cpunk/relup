@@ -446,9 +446,9 @@ func (r *updateRun) prepareAll(ctx context.Context, us []*updating) {
 			r.comparePackage(ctx, u)
 			continue
 		}
-		if u.ready.Chosen != "" {
-			u.p.Inside = u.ready.Chosen
-			if err := r.changeProgram(r.lock, u.p.Name, func(p *store.Program) { p.Inside = u.p.Inside }); err != nil {
+		if u.ready.Chosen != "" && !r.exact { // a pinned version's may be at another place
+			u.p.InsidePath = u.ready.Chosen
+			if err := r.changeProgram(r.lock, u.p.Name, func(p *store.Program) { p.InsidePath = u.p.InsidePath }); err != nil {
 				r.failed(u, err)
 				continue
 			}

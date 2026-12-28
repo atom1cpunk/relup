@@ -104,7 +104,7 @@ func TestFormats(t *testing.T) {
 	}{
 		{"config.json", Config{Format: ConfigFormat, Programs: []Program{{}}},
 			`{"format":2,"programs":[{"name":"","repo_id":0,"owner":"","repo":"","command":"","product":"","prefixes":[],"prereleases":false,` +
-				`"single_file":false,"file_pattern":"","inside":"","menu":"","report_only":false,"keep_installing":false,"pinned":"","skipped":[]}]}`},
+				`"single_file":false,"file_pattern":"","inside":"","inside_path":"","menu":"","report_only":false,"keep_installing":false,"pinned":"","skipped":[]}]}`},
 		{"state.json", State{Format: StateFormat, Programs: []ProgramState{{}}},
 			`{"format":2,"programs":[{"name":"","repo_id":0,"product":"","version":"","released":"0001-01-01T00:00:00Z","installed":"0001-01-01T00:00:00Z",` +
 				`"sha256":"","no_digest":false,"file":"","program_sha256":"","package":"","package_version":"","command":"","folder":{"path":"","program":"","files":[]},"old":[],"menu":{"path":"","icon":""}}]}`},

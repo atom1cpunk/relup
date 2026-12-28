@@ -91,7 +91,8 @@ type Ready struct {
 	// Program is the file name of the program: the downloaded file's, or
 	// the program's in its archive.
 	Program string
-	// Chosen is Program, when the user picked it among an archive's.
+	// Chosen is what store.Program.InsidePath remembers, when the user
+	// picked the program among an archive's.
 	Chosen string
 	// Graphical: the program can have a menu entry.
 	Graphical bool
@@ -228,12 +229,18 @@ func (in *Installer) unpack(ctx context.Context, p store.Program, r *Ready) erro
 	if err := install.Unpack(ctx, in.sys.Tools, r.file, dir); err != nil {
 		return err
 	}
-	found, err := install.Look(os.DirFS(dir), []string{p.Inside, p.CommandName(), p.Repo}, in.goarch)
+	var chosen func(string) bool
+	question := fmt.Sprintf("%s has several programs in its archive. Which one is it?", p.Name)
+	if p.InsidePath != "" {
+		chosen = func(name string) bool { return insidePath(name, r.state.Version) == p.InsidePath }
+		question = fmt.Sprintf("The program you chose for %s isn't at the same place in the archive of %s. Which one is it?", p.Name, r.state.Version)
+	}
+	found, err := install.Look(os.DirFS(dir), []string{p.Inside, p.CommandName(), p.Repo}, chosen, in.goarch)
 	if err != nil {
 		return err
 	}
 	if found.Program == "" {
-		i, err := in.ui.Choose(ctx, fmt.Sprintf("%s has several programs in its archive. Which one is it?", p.Name), found.Ask)
+		i, err := in.ui.Choose(ctx, question, found.Ask)
 		if err != nil {
 			return err
 		}
@@ -241,7 +248,7 @@ func (in *Installer) unpack(ctx context.Context, p store.Program, r *Ready) erro
 		if found.Alone, err = install.Alone(os.DirFS(dir), found.Program); err != nil {
 			return err
 		}
-		r.Chosen = path.Base(found.Program)
+		r.Chosen = insidePath(found.Program, r.state.Version)
 	}
 	r.Program = path.Base(found.Program)
 	if r.state.ProgramSHA256, err = sha256File(ctx, filepath.Join(dir, filepath.FromSlash(found.Program))); err != nil {

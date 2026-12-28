@@ -62,6 +62,20 @@ func FilePattern(name, ver string, t Target) string {
 	return pattern
 }
 
+// insidePath returns a program's path in the archive of version ver as relup
+// remembers it: with "{version}" wherever the version is a word of its own
+// ("tool-1.0/bin/tool"), so the same path in another version's archive gives
+// the same text.
+func insidePath(name, ver string) string {
+	for _, v := range versionSpellings(ver) {
+		word := regexp.MustCompile(`(^|[^0-9A-Za-z.]|\b[vV])` + regexp.QuoteMeta(v) + `($|[^0-9A-Za-z.]|\.[^0-9])`)
+		for range 2 { // the character between two versions belongs to one match only
+			name = word.ReplaceAllString(name, "${1}{version}${2}")
+		}
+	}
+	return name
+}
+
 // placeholder finds a pattern's placeholders.
 var placeholder = regexp.MustCompile(`\{(version|release|codename|ubuntu-codename|debian-codename)\}`)
 

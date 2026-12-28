@@ -108,8 +108,11 @@ var ErrNoProgram = errors.New("the archive has no program in it")
 // Look finds the program in an unpacked archive. names are the names the
 // program may have, best first (what the user calls it, the repository's
 // name); the archive's top folder is one too. A program with one of them is
-// taken, the one nearest the top; otherwise the only program there is.
-func Look(folder fs.FS, names []string, goarch string) (Contents, error) {
+// taken, the one nearest the top; otherwise the only program there is. When
+// the user chose the program before, chosen reports whether a path is that
+// one's: only it is taken then, and without it even a single program is one to
+// Ask about. chosen is nil otherwise.
+func Look(folder fs.FS, names []string, chosen func(name string) bool, goarch string) (Contents, error) {
 	files, err := listFiles(folder)
 	if err != nil {
 		return Contents{}, err
@@ -139,13 +142,17 @@ func Look(folder fs.FS, names []string, goarch string) (Contents, error) {
 		}
 		return Contents{}, ErrNoProgram
 	}
-	names = append(slices.Clone(names), topFolder(files))
-	program := named(programs, names)
+	var program string
+	if chosen == nil {
+		program = named(programs, append(slices.Clone(names), topFolder(files)))
+	} else if i := slices.IndexFunc(programs, chosen); i >= 0 {
+		program = programs[i]
+	}
 	if program == "" {
 		if len(binaries) > 0 {
 			programs = binaries
 		}
-		if len(programs) > 1 {
+		if len(programs) > 1 || chosen != nil {
 			return Contents{Ask: programs}, nil
 		}
 		program = programs[0]

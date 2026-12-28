@@ -8,12 +8,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/atom1cpunk/relup/internal/core"
 	"github.com/atom1cpunk/relup/internal/github"
 	"github.com/atom1cpunk/relup/internal/safetext"
 	"github.com/atom1cpunk/relup/internal/store"
+	"github.com/atom1cpunk/relup/internal/system"
 )
 
 // cmdAdd adds a program from a github.com link or owner/repo (no search
@@ -110,66 +112,52 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		return a.fail("%v", err), ""
 	}
 	products := core.Products(releases, t)
-	var choosable []core.Product
-	var tracked []string
-	for _, p := range core.Choosable(products) {
-		if as := trackedAs(cfg, repo.ID, p.Prefix); as != "" {
-			tracked = append(tracked, as)
-			continue
-		}
-		choosable = append(choosable, p)
-	}
-	if len(choosable) == 0 && len(tracked) == 1 {
-		i, err := core.FindProgram(cfg, tracked[0])
-		if err != nil {
-			return a.fail("%v", err), ""
-		}
-		p := cfg.Programs[i]
-		have, err := core.InstalledNow(ctx, nil, sys, st, p)
-		if err != nil {
-			return a.fail("%v", err), ""
-		}
-		if have.Name == "" {
-			_, err := os.Lstat(filepath.Join(a.dirs.Bin, p.CommandName())) //nolint:gosec // G703: only looked at; the name is checked by core.CheckName
-			// What's there may be the program: update finds out.
-			if err != nil && core.KindOfFile(p.FilePattern) != core.Package {
-				if ok, code := a.installedElsewhere(ctx, sys, p.CommandName()); !ok {
-					return code, ""
-				}
+	options := addOptions(cfg, repo, core.Choosable(products))
+	if len(options) > 1 && !slices.ContainsFunc(options, func(o addOption) bool { return o.tracked == nil }) {
+		// Only one that isn't installed can be meant.
+		var names []string
+		var missing []addOption
+		for _, o := range options {
+			have, err := core.InstalledNow(ctx, nil, sys, st, *o.tracked)
+			if err != nil {
+				return a.fail("%v", err), ""
 			}
-			if p.ReportOnly { // add means installing it
-				if err := a.changeProgram(l, p.Name, func(q *store.Program) { q.ReportOnly = false }); err != nil {
-					return a.fail("%v", err), ""
-				}
+			names = append(names, o.tracked.Name)
+			if have.Name == "" {
+				missing = append(missing, o)
 			}
-			return exitOK, p.Name
 		}
+		if len(missing) == 0 {
+			return a.fail("%s is already tracked as %s", full, strings.Join(names, " and ")), "" // refused
+		}
+		options = missing
 	}
 	for _, p := range products {
 		if p.Rolling && p.HasFile {
 			a.say("%s also publishes %s (a rolling build, not supported)\n", full, safetext.Line(p.Name))
 		}
 	}
-	var product core.Product
-	switch len(choosable) {
+	var option addOption
+	switch len(options) {
 	case 0:
-		if len(tracked) > 0 {
-			return a.fail("%s is already tracked as %s", full, strings.Join(tracked, " and ")), "" // refused
-		}
 		return a.fail("no recent release of %s has a file for this system", full), ""
 	case 1:
-		product = choosable[0]
+		option = options[0]
 	default:
 		var names []string
-		for _, p := range choosable {
-			names = append(names, p.Name)
+		for _, o := range options {
+			names = append(names, o.name)
 		}
 		i, err := a.choose(ctx, full+" publishes several programs. Which one?", names)
 		if code, done := a.answered(err); done {
 			return code, ""
 		}
-		product = choosable[i]
+		option = options[i]
 	}
+	if option.tracked != nil {
+		return a.addTracked(ctx, l, sys, st, full, *option.tracked)
+	}
+	product := option.product
 
 	p := store.Program{RepoID: repo.ID, Owner: repo.Owner, Repo: repo.Name, Product: product.Prefix}
 	for _, pr := range products {
@@ -215,7 +203,7 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		summary = fmt.Sprintf("%s, %s", ch.Best.Version, safetext.Line(asset.Name))
 	}
 
-	n := newProgram{repo: repo, several: len(choosable) > 1 || len(tracked) > 0, summary: summary, best: ch.Best, asset: asset, recent: search.FirstPage}
+	n := newProgram{repo: repo, several: len(options) > 1, summary: summary, best: ch.Best, asset: asset, recent: search.FirstPage}
 	if asset.Name == "" || core.KindOfFile(asset.Name) == core.Package {
 		p.Name, err = a.programName(ctx, cfg, n, core.NameInFile(asset.Name, repo.Name), p.Product)
 		if code, done := a.answered(err); done {
@@ -231,6 +219,61 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		return a.addPackage(ctx, l, s, sys, p, n), ""
 	}
 	return a.addFile(ctx, l, s, cfg, sys, t, p, n), ""
+}
+
+// An addOption is a program of a repository that add can be meant for.
+type addOption struct {
+	name    string
+	product core.Product
+	tracked *store.Program // the tracked program it is; nil for a new one
+}
+
+// addOptions returns the programs of a repository: those it publishes for this
+// system, and those already tracked, which are marked. The tracked ones are
+// among them so that adding one again never means another.
+func addOptions(cfg store.Config, repo github.Repo, products []core.Product) []addOption {
+	var options []addOption
+	for _, p := range products {
+		options = append(options, addOption{name: cmp.Or(p.Name, repo.Name), product: p})
+	}
+	for _, p := range cfg.Programs {
+		if p.RepoID != repo.ID {
+			continue
+		}
+		i := slices.IndexFunc(options, func(o addOption) bool { return o.tracked == nil && o.product.Prefix == p.Product })
+		if i < 0 { // it has no recent release
+			options = append(options, addOption{name: p.Name})
+			i = len(options) - 1
+		}
+		options[i].name += " (already tracked as " + p.Name + ")"
+		options[i].tracked = &p
+	}
+	return options
+}
+
+// addTracked is add for a program of the repository full that is tracked
+// already: when it isn't installed, its name is returned, to be installed.
+func (a *app) addTracked(ctx context.Context, l *store.Lock, sys *system.System, st store.State, full string, p store.Program) (code int, notInstalled string) {
+	have, err := core.InstalledNow(ctx, nil, sys, st, p)
+	if err != nil {
+		return a.fail("%v", err), ""
+	}
+	if have.Name != "" {
+		return a.fail("%s is already tracked as %s", full, p.Name), "" // refused
+	}
+	_, err = os.Lstat(filepath.Join(a.dirs.Bin, p.CommandName())) //nolint:gosec // G703: only looked at; the name is checked by core.CheckName
+	// What's there may be the program: update finds out.
+	if err != nil && core.KindOfFile(p.FilePattern) != core.Package {
+		if ok, code := a.installedElsewhere(ctx, sys, p.CommandName()); !ok {
+			return code, ""
+		}
+	}
+	if p.ReportOnly { // add means installing it
+		if err := a.changeProgram(l, p.Name, func(q *store.Program) { q.ReportOnly = false }); err != nil {
+			return a.fail("%v", err), ""
+		}
+	}
+	return exitOK, p.Name
 }
 
 // followPrereleases asks whether to follow the pre-releases of a product that
@@ -256,7 +299,11 @@ type newProgram struct {
 func (a *app) pickFile(ctx context.Context, of string, c core.Candidate) (github.Asset, error) {
 	file := c.File.File
 	if file == "" {
-		i, err := a.choose(ctx, fmt.Sprintf("%s %s has several files for this system. Which one?", of, c.Version), c.File.Ask)
+		question := fmt.Sprintf("%s %s has several files for this system. Which one?", of, c.Version)
+		if len(c.File.Ask) == 1 {
+			question = fmt.Sprintf("%s %s has no file named like the one you use. Is it this one?", of, c.Version)
+		}
+		i, err := a.choose(ctx, question, c.File.Ask)
 		if err != nil {
 			return github.Asset{}, err
 		}

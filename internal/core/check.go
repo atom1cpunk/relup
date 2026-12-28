@@ -311,10 +311,34 @@ func explain(log *store.Log, page []github.Release, o ReleaseOptions, match func
 func Matcher(p store.Program, t Target) func(github.Release, string) FileChoice {
 	return func(r github.Release, ver string) FileChoice {
 		if p.FilePattern != "" {
-			return ChooseByPattern(assetNames(r), p.FilePattern, ver, t)
+			return withoutCopies(r, ChooseByPattern(assetNames(r), p.FilePattern, ver, t))
 		}
-		return ChooseFile(assetNames(r), ver, t, FileOptions{SingleFile: p.SingleFile})
+		return withoutCopies(r, ChooseFile(assetNames(r), ver, t, FileOptions{SingleFile: p.SingleFile}))
 	}
+}
+
+// withoutCopies leaves one of the files to ask about that are the same by
+// their digests, and nothing to ask when only one is left.
+func withoutCopies(r github.Release, c FileChoice) FileChoice {
+	digests := map[string]string{}
+	for _, a := range r.Assets {
+		digests[a.Name] = a.Digest
+	}
+	seen := map[string]bool{}
+	var ask []string
+	for _, name := range c.Ask {
+		d := digests[name]
+		if d != "" && seen[d] {
+			continue
+		}
+		seen[d] = true
+		ask = append(ask, name)
+	}
+	if len(ask) == 1 && len(c.Ask) > 1 {
+		return FileChoice{File: ask[0], Kind: c.Kind}
+	}
+	c.Ask = ask
+	return c
 }
 
 // A Check is what checking one program found.
@@ -409,17 +433,31 @@ func movedTo(p store.Program, releases []github.Release) string {
 
 // FindVersion looks for the release of the program p that is version ver.
 // The file is the one p's pattern describes, or, since files were often
-// named differently in the past, one of the same kind.
+// named differently in the past, one of the same kind. That one is to be asked
+// about when the user may have chosen p's file among several: when the newest
+// release has several of that kind.
 func FindVersion(ctx context.Context, s *github.Session, p store.Program, t Target, ver string) (Check, error) {
 	match := Matcher(p, t)
+	sameKind := func(r github.Release, ver string) FileChoice {
+		return withoutCopies(r, ChooseFile(assetNames(r), ver, t, FileOptions{Only: KindOfFile(p.FilePattern)}))
+	}
+	other := false // the release's file isn't the pattern's
 	either := func(r github.Release, ver string) FileChoice {
 		c := match(r, ver)
-		if !c.Found() && p.FilePattern != "" {
-			return ChooseFile(assetNames(r), ver, t, FileOptions{Only: KindOfFile(p.FilePattern)})
+		other = !c.Found() && p.FilePattern != ""
+		if other {
+			return sameKind(r, ver)
 		}
 		return c
 	}
 	search, err := FindRelease(ctx, s, p.RepoID, ReleaseOptions{Program: p.Name, Prefix: p.Product, Version: ver}, either)
+	if best := &search.Choice.Best; err == nil && best.File.File != "" {
+		either(best.Release, best.Version)
+		newest := ChooseRelease(search.FirstPage, ReleaseOptions{Prefix: p.Product, Prereleases: p.Prereleases}, match).Best
+		if other && newest.Version != "" && len(sameKind(newest.Release, newest.Version).Ask) > 0 {
+			best.File = FileChoice{Ask: []string{best.File.File}, Kind: best.File.Kind}
+		}
+	}
 	return Check{Program: p, Search: search, MovedTo: movedTo(p, search.FirstPage)}, err
 }
 

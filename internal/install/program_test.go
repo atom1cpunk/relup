@@ -114,7 +114,7 @@ func TestLook(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got, err := Look(os.DirFS(dir), tt.names, "amd64")
+			got, err := Look(os.DirFS(dir), tt.names, nil, "amd64")
 			if diff := cmp.Diff(tt.want, got); diff != "" || !errors.Is(err, tt.wantErr) {
 				t.Errorf("Look() error %v, want %v; result (-want +got):\n%s", err, tt.wantErr, diff)
 			}
@@ -129,7 +129,7 @@ func TestLookVersionedLibrary(t *testing.T) {
 		dir := t.TempDir()
 		write(t, filepath.Join(dir, "app-1.0", "bin", "app"), program, 0o755)
 		write(t, filepath.Join(dir, "app-1.0", "lib", lib), library, 0o755)
-		got, err := Look(os.DirFS(dir), []string{"app"}, "amd64")
+		got, err := Look(os.DirFS(dir), []string{"app"}, nil, "amd64")
 		if err != nil || got.Program != "app-1.0/bin/app" || got.Alone {
 			t.Errorf("Look() with lib/%s = %+v, %v; want bin/app with its folder (Alone false)", lib, got, err)
 		}
@@ -143,7 +143,7 @@ func TestLookFlatArchive(t *testing.T) {
 	write(t, filepath.Join(dir, "game"), program, 0o755)
 	write(t, filepath.Join(dir, "assets", "hero.png"), "picture", 0o644)
 	write(t, filepath.Join(dir, "data", "levels.txt"), "levels", 0o644)
-	got, err := Look(os.DirFS(dir), []string{"game"}, "amd64")
+	got, err := Look(os.DirFS(dir), []string{"game"}, nil, "amd64")
 	if err != nil || got.Alone {
 		t.Errorf("Look() = %+v, %v; want the folder kept (Alone false)", got, err)
 	}
