@@ -437,7 +437,7 @@ func (a *app) pairs(rows [][]string) int {
 	sep := "\t"
 	for _, r := range rows {
 		if a.terminal {
-			_, _ = fmt.Fprintln(w, r[0]+":"+sep+r[1])
+			_, _ = fmt.Fprintln(w, r[0]+":"+sep+a.shown(r[1]))
 		} else {
 			b.WriteString(r[0] + "\t" + r[1] + "\n")
 		}

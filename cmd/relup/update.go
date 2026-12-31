@@ -655,7 +655,7 @@ func (r *updateRun) placePackages(ctx context.Context, us []*updating) {
 	}
 	placed := r.in.PlacePackages(ctx, items)
 	for i, u := range waiting {
-		out, code := u.done(), r.sayPlaced(ctx, r.in, u.p, u.n, u.ready, placed[i])
+		out, code := u.done(), r.sayPlaced(ctx, r.lock, r.in, u.p, u.n, u.ready, placed[i])
 		if code != exitOK {
 			out = outFailed
 		} else {

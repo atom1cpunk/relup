@@ -60,14 +60,19 @@ func (a *app) pin(ctx context.Context, args []string) int {
 			want = u.n.best.Version
 		}
 		// After a stop too: the version is in place.
-		if err := a.changeProgram(r.lock, u.p.Name, func(p *store.Program) {
-			p.Pinned = want
-			p.Skipped = slices.DeleteFunc(p.Skipped, func(s string) bool { return core.SameVersion(s, want) })
-		}); err != nil {
+		if err := a.pinAt(r.lock, u.p.Name, want); err != nil {
 			return a.fail("%v", err)
 		}
 		a.say("Pinned %s at %s.\n", u.p.Name, want)
 		return r.exit
+	})
+}
+
+// pinAt saves that program is held at ver, which is installed.
+func (a *app) pinAt(l *store.Lock, program, ver string) error {
+	return a.changeProgram(l, program, func(p *store.Program) {
+		p.Pinned = ver
+		p.Skipped = slices.DeleteFunc(p.Skipped, func(s string) bool { return core.SameVersion(s, ver) })
 	})
 }
 

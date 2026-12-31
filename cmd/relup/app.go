@@ -41,7 +41,15 @@ type app struct {
 	log       *store.Log // this action's; nil for a command that isn't logged
 	// packageLog is the package tool's own log, once that tool failed.
 	packageLog string
+	// told: a problem was reported, which the log may tell more about.
+	told bool
+	// toolSaid: the package tool ended without doing its work, and said why.
+	toolSaid bool
 }
+
+// shown returns text as the user sees it: cleaned, and their home folder as
+// "~".
+func (a *app) shown(text string) string { return store.ShortPaths(safetext.Text(text), a.home) }
 
 func newApp(e env, flags globalFlags) (*app, error) {
 	dirs, err := store.XDGDirs(e.getenv, e.home, name)
@@ -54,7 +62,7 @@ func newApp(e env, flags globalFlags) (*app, error) {
 // say writes a message to stderr, unless --quiet.
 func (a *app) say(format string, args ...any) {
 	if !a.flags.quiet {
-		message(a.stderr, safetext.Text(fmt.Sprintf(format, args...)))
+		message(a.stderr, a.shown(fmt.Sprintf(format, args...)))
 	}
 }
 
@@ -66,7 +74,7 @@ func (a *app) sayDone(digest, format string, args ...any) {
 		a.say("%s.\n", line)
 		return
 	}
-	message(a.stderr, safetext.Text(line+" (no digest).\n"))
+	message(a.stderr, a.shown(line+" (no digest).\n"))
 }
 
 // fail reports an error on stderr and returns exitFailure. The message is
@@ -79,7 +87,8 @@ func (a *app) fail(format string, args ...any) int {
 // tell writes an error, or why something wasn't done, to stderr and the log.
 func (a *app) tell(format string, args ...any) {
 	text := safetext.Line(fmt.Sprintf(format, args...))
-	message(a.stderr, name+": "+text+"\n")
+	message(a.stderr, name+": "+a.shown(text)+"\n")
+	a.told = true
 	a.log.Told(text)
 }
 
@@ -333,7 +342,7 @@ func (a *app) answer(ctx context.Context, prompt string) (string, error) {
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	message(a.stderr, safetext.Text(prompt))
+	message(a.stderr, a.shown(prompt))
 	line, err := a.readLine(ctx)
 	switch {
 	case ctx.Err() != nil:

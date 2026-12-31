@@ -116,7 +116,7 @@ func TestAddPackage(t *testing.T) {
 		{"there already", thisPackage, "refuse", true, false, exitOK, false, "1.19.1", "1.19.1+66-66.fc45", "already installed"},
 		{"there already, a script", thisPackage, "refuse", false, true, exitOK, false, "1.19.1", "1.19.1+66-66.fc45", "already installed"},
 		{"an older one, updated", olderPackage, "install", true, false, exitOK, true, "1.19.1", "1.19.1+66-66.fc45", "Installed send 1.19.1"},
-		{"an older one, no to dnf", olderPackage, "refuse", true, false, exitFailure, true, "1.18.0+60", "1.18.0+60-60.fc45", "send wasn't changed: 1.18.0+60 is still installed: "},
+		{"an older one, no to dnf", olderPackage, "refuse", true, false, exitFailure, true, "1.18.0+60", "1.18.0+60-60.fc45", "send wasn't changed: 1.18.0+60 is still installed.\n"},
 		{"a newer one stays", newerPackage, "install", true, false, exitOK, false, "1.20.0+70", "1.20.0+70-70.fc45", "so it stays"},
 	}
 	for _, tt := range tests {
@@ -240,7 +240,7 @@ func TestRefusedUpdate(t *testing.T) {
 	w.release(5, "send", "1.20.0", "Send-{v}-linux-x86-64.rpm", newerPackage)
 	w.person = true
 	code, _, stderr := w.run("update", "send")
-	if want := "send wasn't changed: 1.19.1 is still installed: "; code != exitFailure || !strings.Contains(stderr, want) {
+	if want := "send wasn't changed: 1.19.1 is still installed.\n"; code != exitFailure || !strings.Contains(stderr, want) {
 		t.Errorf("update = %d, %q; want %d, %q", code, stderr, exitFailure, want)
 	}
 }

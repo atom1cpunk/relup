@@ -134,7 +134,7 @@ func TestInstalledShown(t *testing.T) {
 		t.Errorf("info = %d, %q; want what's installed", code, out)
 	}
 	w.person, w.stdin = true, "2\n"
-	if code, _, stderr := w.run("remove", "tool"); code != exitOK || !strings.Contains(stderr, "The program is still at "+command) {
+	if code, _, stderr := w.run("remove", "tool"); code != exitOK || !strings.Contains(stderr, "The program is still at ~/.local/bin/tool.") {
 		t.Errorf("remove = %d, %q; want where the program is", code, stderr)
 	}
 	if body, _ := w.installed("tool"); body != script1 {
@@ -381,7 +381,7 @@ func TestAddNeedsFUSE(t *testing.T) {
 	}{
 		{"yes", "y\nn\n", "install", true, needsFUSE, false, exitOK, true, true, question},
 		{"no", "n\n", "install", true, needsFUSE, false, exitOK, false, false, "zen 1.0 wasn't installed: it needs the package fuse-libs."},
-		{"no to dnf", "y\n", "refuse", true, needsFUSE, false, exitFailure, false, true, "zen 1.0 wasn't installed: it needs the package fuse-libs: "},
+		{"no to dnf", "y\n", "refuse", true, needsFUSE, false, exitFailure, false, true, "zen 1.0 wasn't installed: it needs the package fuse-libs.\n"},
 		{"a script", "", "install", false, needsFUSE, false, exitSkipped, false, false, "installing it needs a person"},
 		{"the library is there", "n\n", "install", true, needsFUSE, true, exitOK, true, false, "Installed zen"},
 		{"not needed", "n\n", "install", true, string(elfHeader(true)) + "libfuse", false, exitOK, true, false, "Installed zen"},

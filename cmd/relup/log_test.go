@@ -120,7 +120,7 @@ func TestLogPackages(t *testing.T) {
 	}
 	w.put(dnf, "#!/bin/sh\nprintf 'pa\\t(none):2.0-1\\tx86_64\\npb\\t(none):1.0-1\\tx86_64\\n' > \"$HOME/rpmdb\"\nexit 7\n")
 	code, stderr := w.answer("", "update", "--quiet")
-	if code != exitFailure || !strings.HasSuffix(stderr, "Log: "+w.dirs().LogFile()+"\nThe package tool's log: /var/log/dnf5.log\n") {
+	if code != exitFailure || !strings.HasSuffix(stderr, "Log: ~/.local/state/relup/relup.log\nThe package tool's log: /var/log/dnf5.log\n") {
 		t.Errorf("update = %d, %q; want both logs named", code, stderr)
 	}
 	wantLog(t, w.logText(), "pa: giving package pa to dnf, 1.0-1 → 2.0-1", "pb: giving package pb to dnf, 1.0-1 → 2.0-1",

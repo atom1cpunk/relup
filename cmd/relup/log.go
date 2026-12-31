@@ -50,10 +50,14 @@ func (a *app) finishLog(ctx context.Context, code int) {
 	a.log.Finished(stop, stopExitCode(ctx, code))
 }
 
-// logNote says where to read more about a failure.
+// logNote says where to read more about a failure, unless the package tool said
+// everything itself.
 func (a *app) logNote() {
+	if a.toolSaid && !a.told {
+		return
+	}
 	if a.log.Written() {
-		message(a.stderr, "Log: "+safetext.Line(a.dirs.LogFile())+"\n")
+		message(a.stderr, "Log: "+a.shown(safetext.Line(a.dirs.LogFile()))+"\n")
 	}
 	if a.packageLog != "" {
 		message(a.stderr, "The package tool's log: "+a.packageLog+"\n")

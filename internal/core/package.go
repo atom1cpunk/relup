@@ -205,6 +205,16 @@ func (in *Installer) PlacePackages(ctx context.Context, items []PackageToPlace) 
 	return placed
 }
 
+// A ToolError reports a package that the package tool didn't install or remove.
+type ToolError struct {
+	What string // "send wasn't installed"
+	Err  error
+}
+
+func (e *ToolError) Error() string { return e.What + ": " + e.Err.Error() }
+
+func (e *ToolError) Unwrap() error { return e.Err }
+
 // recordPlaced records it, if the package database has it. toolErr is the
 // package tool's error.
 func (in *Installer) recordPlaced(ctx context.Context, it PackageToPlace, toolErr error) PlacedPackage {
@@ -228,9 +238,9 @@ func (in *Installer) recordPlaced(ctx context.Context, it PackageToPlace, toolEr
 			toolErr = errors.New("the package database doesn't have it")
 		}
 		if have.State == system.Installed {
-			return PlacedPackage{Err: fmt.Errorf("%s wasn't changed: %s is still installed: %w", it.Program.Name, in.versionOf(it.Program, have), toolErr)}
+			return PlacedPackage{Err: &ToolError{fmt.Sprintf("%s wasn't changed: %s is still installed", it.Program.Name, in.versionOf(it.Program, have)), toolErr}}
 		}
-		return PlacedPackage{Err: fmt.Errorf("%s wasn't installed: %w", it.Program.Name, toolErr)}
+		return PlacedPackage{Err: &ToolError{it.Program.Name + " wasn't installed", toolErr}}
 	}
 	return PlacedPackage{Installed: true, Err: in.recordPackage(it.Program, it.Ready, have)}
 }

@@ -174,7 +174,7 @@ func TestSomethingElse(t *testing.T) {
 		}
 		t.Run(tt.name, func(t *testing.T) {
 			w, command := setup(t)
-			want := "app wasn't updated: " + command + " was modified, so it was skipped. 'relup update app' asks what to do"
+			want := "app wasn't updated: ~/.local/bin/app was modified, so it was skipped. 'relup update app' asks what to do"
 			if code, _, stderr := w.run("update", "--yes"); code != exitSkipped || read(command) != mine || !strings.Contains(stderr, want) {
 				t.Errorf("update --yes = %d, %q, the command is %q; want exit 3, %q", code, stderr, read(command), want)
 			}

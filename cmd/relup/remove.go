@@ -90,7 +90,7 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 			return exitFailure // stopped: main's exit code says how
 		}
 		if have.Package != "" {
-			a.packageLog = sys.PackageLog()
+			return a.toolFailed(err, sys.PackageLog())
 		}
 		return a.fail("%s: %v", p.Name, err)
 	}

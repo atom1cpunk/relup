@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -29,7 +30,7 @@ func (a *app) addPackage(ctx context.Context, l *store.Lock, s *github.Session, 
 		return code
 	}
 	result = addResult{program: p.Name, text: "tracked from now on, not installed"}
-	if code = a.getPackage(ctx, in, s, p, n, &result); code == exitOK {
+	if code = a.getPackage(ctx, l, in, s, p, n, &result); code == exitOK {
 		code = a.removeReplaced(ctx, in, p, file)
 	}
 	return code
@@ -53,10 +54,10 @@ func (a *app) fileForPackage(ctx context.Context, in *core.Installer, p store.Pr
 	case in.Running(file):
 		return file, false, a.fail("%s: %v", path, core.ErrRunning)
 	case !a.person && !a.flags.yes:
-		a.tell("%s is %s %s already, and replacing it with the project's package needs a person to confirm it", path, p.Name, file.From.Version)
+		a.tell("%s %s is already here as a single file, %s, and replacing it with the project's package needs a person to confirm it", p.Name, file.From.Version, path)
 		return file, false, exitSkipped
 	}
-	yes, err := a.confirm(ctx, fmt.Sprintf("%s is %s %s already, and would hide the project's package. Replace it with the package?", path, p.Name, file.From.Version))
+	yes, err := a.confirm(ctx, fmt.Sprintf("%s %s is already here as a single file: %s\nReplace it with the project's package?", p.Name, file.From.Version, path))
 	if code, done := a.answered(err); done {
 		return file, false, code
 	}
@@ -83,7 +84,7 @@ func (a *app) removeReplaced(ctx context.Context, in *core.Installer, p store.Pr
 
 // getPackage downloads the package of p, which is tracked now, and installs
 // it, or records the one that's there.
-func (a *app) getPackage(ctx context.Context, in *core.Installer, s *github.Session, p store.Program, n newProgram, result *addResult) (code int) {
+func (a *app) getPackage(ctx context.Context, l *store.Lock, in *core.Installer, s *github.Session, p store.Program, n newProgram, result *addResult) (code int) {
 	ready, code := a.prepare(ctx, in, s, p, n.best, n.asset)
 	if code != exitOK || ready.Program == "" {
 		return code
@@ -100,7 +101,9 @@ func (a *app) getPackage(ctx context.Context, in *core.Installer, s *github.Sess
 		if err := in.RecordPackage(ctx, p, ready, have); err != nil {
 			return a.fail("%v", err)
 		}
-		a.say("The package %s %s is already installed; %s updates it from now on.\n", have.Name, have.Version, name)
+		if err := a.sayAlready(l, p, n, "The package "+have.Name+" "+have.Version, check == core.PackageSame); err != nil {
+			return a.fail("%v", err)
+		}
 		result.text = "tracked from now on, not updated"
 	}
 	switch check {
@@ -109,10 +112,10 @@ func (a *app) getPackage(ctx context.Context, in *core.Installer, s *github.Sess
 		return exitOK
 	case core.PackageNewer:
 		result.text = addedNewer(ready.Package.Version)
-		a.say("It's newer than %s, so it stays.\n", ready.Package.Version)
+		a.sayNewerStays(p, n, ready.Package.Version)
 		return exitOK
 	}
-	if code = a.placePackage(ctx, in, p, n, ready); code == exitOK {
+	if code = a.placePackage(ctx, l, in, p, n, ready); code == exitOK {
 		*result = addResult{program: p.Name, text: addedInstalled}
 	}
 	return code
@@ -120,12 +123,29 @@ func (a *app) getPackage(ctx context.Context, in *core.Installer, s *github.Sess
 
 // placePackage hands a prepared package to the package tool. That needs a
 // person: the tool asks its own question, and for the password.
-func (a *app) placePackage(ctx context.Context, in *core.Installer, p store.Program, n newProgram, ready core.Ready) int {
+func (a *app) placePackage(ctx context.Context, l *store.Lock, in *core.Installer, p store.Program, n newProgram, ready core.Ready) int {
 	if !a.person {
 		return a.packageNeedsPerson(p)
 	}
 	placed := in.PlacePackages(ctx, []core.PackageToPlace{{Program: p, Ready: ready}})[0]
-	return a.sayPlaced(ctx, in, p, n, ready, placed)
+	return a.sayPlaced(ctx, l, in, p, n, ready, placed)
+}
+
+// toolFailed reports err, from giving a package to the package tool, whose own
+// log is packageLog, and returns the exit code. Status 1 is a no to the tool's
+// question or a problem it has just described in the terminal, and it doesn't
+// tell which: only what came of it is said.
+func (a *app) toolFailed(err error, packageLog string) int {
+	var tool *core.ToolError
+	var run *system.RunError
+	if errors.As(err, &tool) && errors.As(err, &run) && run.Code == 1 {
+		a.toolSaid = true
+		message(a.stderr, a.shown(tool.What+".\n"))
+		a.log.Told(tool.What)
+		return exitFailure
+	}
+	a.packageLog = packageLog
+	return a.fail("%v", err)
 }
 
 // packageNeedsPerson says that a package isn't installed with nobody there.
@@ -135,13 +155,17 @@ func (a *app) packageNeedsPerson(p store.Program) int {
 }
 
 // sayPlaced says what came of giving a package to the package tool.
-func (a *app) sayPlaced(ctx context.Context, in *core.Installer, p store.Program, n newProgram, ready core.Ready, placed core.PlacedPackage) int {
+func (a *app) sayPlaced(ctx context.Context, l *store.Lock, in *core.Installer, p store.Program, n newProgram, ready core.Ready, placed core.PlacedPackage) int {
 	if placed.Err != nil {
 		if ctx.Err() != nil && !placed.Installed {
 			return exitFailure // stopped: main's exit code says how
 		}
-		a.packageLog = in.PackageLog()
-		return a.fail("%v", placed.Err)
+		return a.toolFailed(placed.Err, in.PackageLog())
+	}
+	if n.pin {
+		if err := a.pinAt(l, p.Name, n.best.Version); err != nil {
+			return a.fail("%v", err)
+		}
 	}
 	a.sayInstalled(p, n, "as the package "+ready.Package.Name)
 	return exitOK

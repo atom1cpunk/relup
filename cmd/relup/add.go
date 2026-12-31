@@ -28,15 +28,20 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 	if tracked == "" {
 		return a.unwatchInstalled(ctx, code)
 	}
-	return a.unwatchInstalled(ctx, a.installTracked(ctx, tracked))
+	return a.unwatchInstalled(ctx, a.installTracked(ctx, tracked, github.TagInLink(strings.Join(args, " "))))
 }
 
 // installTracked is cmdAdd for a program that is tracked but isn't installed.
-func (a *app) installTracked(ctx context.Context, tracked string) int {
+// tag is the release the link is to, "" for none.
+func (a *app) installTracked(ctx context.Context, tracked, tag string) int {
 	return a.withPrograms(ctx, []string{tracked}, func(r *updateRun, us []*updating) int {
 		r.add = true
 		if us[0].out == outPending {
-			if err := r.check(ctx, us[0]); err != nil {
+			another, err := r.linkedVersion(ctx, us[0], tag)
+			if err == nil && !another && ctx.Err() == nil {
+				err = r.check(ctx, us[0])
+			}
+			if err != nil {
 				return a.fail("adding needs GitHub: %v", err)
 			}
 		}
@@ -46,11 +51,69 @@ func (a *app) installTracked(ctx context.Context, tracked string) int {
 		if ctx.Err() != nil {
 			return exitFailure // stopped: main's exit code says how
 		}
-		if us[0].out == outCurrent {
+		if us[0].out == outCurrent && us[0].n.pin {
+			if err := a.sayAlready(r.lock, us[0].p, us[0].n, us[0].p.Name+" "+us[0].n.best.Version, true); err != nil {
+				return a.fail("%v", err)
+			}
+		} else if us[0].out == outCurrent {
 			a.say("%s %s is already installed; %s updates it from now on.\n", us[0].p.Name, cmp.Or(us[0].n.from, us[0].n.best.Version), name)
 		}
 		return r.exit
 	})
+}
+
+// linkedVersion leaves u pending with the version of the release tag, to be
+// pinned, when that isn't the newest and the user wants it. another is false
+// when tag is the newest, or "".
+func (r *updateRun) linkedVersion(ctx context.Context, u *updating, tag string) (another bool, err error) {
+	if tag == "" {
+		return false, nil
+	}
+	c, err := core.CheckProgram(ctx, r.s, u.p, r.t, u.have)
+	if err == nil {
+		err = c.Search.From.Problem
+	}
+	newest := c.Search.Choice
+	if err != nil || !newest.Found() || newest.Best.Release.Tag == tag {
+		return false, err
+	}
+	_, ver, _, _ := core.SplitTag(tag)
+	r.exact = true
+	if err := r.findVersion(ctx, u, ver); err != nil || u.out != outPending {
+		return true, err
+	}
+	yes, err := r.confirmLinked(ctx, u.p.Name, u.p.Name, u.p.Owner+"/"+u.p.Repo, u.n.best, newest.Best)
+	switch {
+	case errors.Is(err, errNoPerson): // it was said
+		r.end(u, outSkipped, exitSkipped)
+	case !r.asked(u, err) && !yes:
+		r.end(u, outSkipped, exitOK)
+	}
+	u.n.pin = true
+	return true, nil
+}
+
+// confirmLinked asks whether to install the version a link is to, which isn't
+// the newest, and to pin it: otherwise the next update would replace it.
+// program is what it's called, unpin what unpin finds it by, and full its
+// repository. With nobody to ask, that's said, and err is errNoPerson.
+func (a *app) confirmLinked(ctx context.Context, program, unpin, full string, linked, newest core.Candidate) (yes bool, err error) {
+	what := fmt.Sprintf("%s %s isn't the newest version; that's %s", program, linked.Version, newest.Version)
+	switch {
+	case linked.OlderThan(newest):
+		what = fmt.Sprintf("%s %s is an older version; the newest is %s", program, linked.Version, newest.Version)
+	case linked.Release.Prerelease:
+		what = fmt.Sprintf("%s %s is a pre-release; the newest release is %s", program, linked.Version, newest.Version)
+	}
+	if !a.person && !a.flags.yes {
+		a.tell("%s. Installing it needs a person to confirm it, or --yes", what)
+		return false, errNoPerson
+	}
+	yes, err = a.confirm(ctx, fmt.Sprintf("%s.\nIt will be pinned: updates skip it until you run '%s unpin %s'.\nInstall %s?", what, name, unpin, linked.Version))
+	if err == nil && !yes {
+		a.say("Nothing installed. For the newest version: %s add %s\n", name, full)
+	}
+	return yes, err
 }
 
 // add is cmdAdd for a program that isn't tracked yet. For one that is, but
@@ -163,7 +226,7 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		option = options[i]
 	}
 	if option.tracked != nil {
-		return a.addTracked(ctx, l, sys, st, full, *option.tracked)
+		return a.addTracked(ctx, l, sys, st, full, tag, *option.tracked)
 	}
 	product := option.product
 
@@ -195,8 +258,32 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		return a.fail("%v", err), ""
 	}
 	ch := search.Choice
-	if tag != "" && ch.Found() && ch.Best.Release.Tag != tag {
-		a.say("The link is to %s; this adds the newest, %s. '%s pin' can install another version.\n", safetext.Line(tag), ch.Best.Version, name)
+	pin := tag != "" && ch.Found() && ch.Best.Release.Tag != tag
+	if pin {
+		linked, err := a.findLinked(ctx, s, p, t, full, tag)
+		if ctx.Err() != nil {
+			return exitFailure, "" // stopped: main's exit code says how
+		}
+		if err != nil {
+			return a.fail("%v", err), ""
+		}
+		file := linked.File.File
+		if file == "" {
+			file = linked.File.Ask[0]
+		}
+		program, _ := core.ProgramName(cfg, core.NameInFile(file, repo.Name), repo, p.Product, several, name)
+		unpin := program
+		if core.KindOfFile(file) == core.Archive { // it may get the name of the program inside
+			unpin = full
+		}
+		yes, err := a.confirmLinked(ctx, program, unpin, full, linked, ch.Best)
+		if errors.Is(err, errNoPerson) {
+			return exitSkipped, "" // it was said
+		}
+		if code, done := a.answered(err); done || !yes {
+			return code, ""
+		}
+		ch.Best = linked
 	}
 	var summary string
 	var asset github.Asset
@@ -214,7 +301,7 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		summary = fmt.Sprintf("%s, %s", ch.Best.Version, safetext.Line(asset.Name))
 	}
 
-	n := newProgram{repo: repo, several: several, summary: summary, best: ch.Best, asset: asset, recent: search.FirstPage}
+	n := newProgram{repo: repo, several: several, summary: summary, best: ch.Best, asset: asset, recent: search.FirstPage, pin: pin}
 	isPackage := core.KindOfFile(asset.Name) == core.Package
 	if asset.Name == "" || isPackage {
 		p.Name, err = a.programName(ctx, cfg, n, core.NameInFile(asset.Name, repo.Name), p.Product)
@@ -231,6 +318,24 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		return code, ""
 	}
 	return a.addFile(ctx, l, s, cfg, sys, t, p, n), ""
+}
+
+// findLinked returns the release tag, which a link is to, of the program p of
+// the repository full.
+func (a *app) findLinked(ctx context.Context, s *github.Session, p store.Program, t core.Target, full, tag string) (core.Candidate, error) {
+	_, ver, _, ok := core.SplitTag(tag)
+	if !ok {
+		return core.Candidate{}, fmt.Errorf("the link is to %s, which isn't a version", safetext.Line(tag))
+	}
+	p.Name = full // it has no name yet
+	c, err := core.FindVersion(ctx, s, p, t, ver)
+	if err == nil {
+		err = offline(c.Search.From)
+	}
+	if err == nil && !c.Search.Choice.Found() {
+		err = fmt.Errorf("there's no release %s with a file for this system", safetext.Line(tag))
+	}
+	return c.Search.Choice.Best, err
 }
 
 // An addOption is a program of a repository that add can be meant for.
@@ -273,13 +378,17 @@ func addOptions(cfg store.Config, repo github.Repo, products []core.Product) []a
 
 // addTracked is add for a program of the repository full that is tracked
 // already: when it isn't installed, its name is returned, to be installed.
-func (a *app) addTracked(ctx context.Context, l *store.Lock, sys *system.System, st store.State, full string, p store.Program) (code int, notInstalled string) {
+func (a *app) addTracked(ctx context.Context, l *store.Lock, sys *system.System, st store.State, full, tag string, p store.Program) (code int, notInstalled string) {
 	have, err := core.InstalledNow(ctx, nil, sys, st, p)
 	if err != nil {
 		return a.fail("%v", err), ""
 	}
-	if have.Name != "" {
-		return a.fail("%s is already tracked as %s", full, p.Name), "" // refused
+	if have.Name != "" { // refused
+		_, ver, _, _ := core.SplitTag(tag)
+		if ver != "" && (core.Candidate{Version: ver}).OlderThan(core.Candidate{Version: have.Version}) {
+			return a.fail("%s is already tracked as %s: '%s pin %s %s' installs that version", full, p.Name, name, p.Name, ver), ""
+		}
+		return a.fail("%s is already tracked as %s", full, p.Name), ""
 	}
 	_, err = os.Lstat(filepath.Join(a.dirs.Bin, p.CommandName())) //nolint:gosec // G703: only looked at; the name is checked by core.CheckName
 	// What's there may be the program, and without a pattern it may become a
@@ -317,6 +426,7 @@ type newProgram struct {
 	asset   github.Asset // the file to install; empty for none yet
 	recent  []github.Release
 	from    string // the installed version it replaces; "" when it's new
+	pin     bool   // it's pinned at best once it's installed
 }
 
 // pickFile returns the file of the release c to install, asking when several

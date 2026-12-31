@@ -50,7 +50,7 @@ type logFile struct {
 func NewLog(d Dirs, home string, debug bool, now func() time.Time, warn func(error)) *Log {
 	f := &logFile{
 		path: d.LogFile(), number: 1000 + rand.IntN(9000), debug: debug, now: now, warn: warn, //nolint:gosec // G404: only tells actions apart
-		home: regexp.MustCompile(`(^|[^\w./-])` + regexp.QuoteMeta(filepath.Clean(home)) + `/`),
+		home: homePath(home),
 	}
 	err := MkdirPrivate(filepath.Dir(f.path))
 	if err == nil {
@@ -59,6 +59,18 @@ func NewLog(d Dirs, home string, debug bool, now func() time.Time, warn func(err
 	f.check(err)
 	return &Log{file: f}
 }
+
+// homePath matches the user's home folder at the start of a path in a text,
+// and inHome is what replaces it.
+func homePath(home string) *regexp.Regexp {
+	return regexp.MustCompile(`(^|[^\w./-])` + regexp.QuoteMeta(filepath.Clean(home)) + `/`)
+}
+
+const inHome = "$1~/"
+
+// ShortPaths returns text with the user's home folder shown as "~", as the
+// log shows it.
+func ShortPaths(text, home string) string { return homePath(home).ReplaceAllString(text, inHome) }
 
 // rotate renames a full log, replacing the one renamed before. The file lock
 // keeps two runs from both doing it, which would lose the full one.
@@ -187,7 +199,7 @@ func (f *logFile) write(text string) {
 	text = tokenLike.ReplaceAllString(text, "(hidden)")
 	text = linkUser.ReplaceAllString(text, "://")
 	text = linkQuery.ReplaceAllString(text, "$1")
-	text = f.home.ReplaceAllString(text, "$1~/")
+	text = f.home.ReplaceAllString(text, inHome)
 	err := appendLine(f.path, fmt.Sprintf("%s [%d] %s\n", f.now().Format(time.DateTime), f.number, text))
 	f.mu.Unlock()
 	f.check(err)

@@ -93,12 +93,14 @@ func (a *app) addFile(ctx context.Context, l *store.Lock, s *github.Session, cfg
 		if err := in.Adopt(p, there); err != nil {
 			return a.fail("%v", err)
 		}
-		a.say("%s %s is already installed; %s updates it from now on.\n", p.Name, there.From.Version, name)
+		if err := a.sayAlready(l, p, n, p.Name+" "+there.From.Version, there.From.Release.ID == n.best.Release.ID); err != nil {
+			return a.fail("%v", err)
+		}
 		if !there.From.OlderThan(n.best) {
 			result.text = addedNewest
 			if there.From.Release.ID != n.best.Release.ID {
 				result.text = addedNewer(n.best.Version)
-				a.say("It's newer than %s, so it stays.\n", n.best.Version)
+				a.sayNewerStays(p, n, n.best.Version)
 			}
 			return exitOK
 		}
@@ -226,8 +228,7 @@ func (a *app) getNeeded(ctx context.Context, in *core.Installer, programs []stor
 	}
 	if err := in.InstallNeeded(ctx, need, needs); err != nil {
 		if ctx.Err() == nil {
-			a.packageLog = in.PackageLog()
-			a.fail("%s %s installed: %s %s: %v", who, not, they, what, err)
+			a.toolFailed(&core.ToolError{What: fmt.Sprintf("%s %s installed: %s %s", who, not, they, what), Err: err}, in.PackageLog())
 		}
 		return false, exitFailure
 	}
@@ -271,25 +272,60 @@ func (a *app) place(ctx context.Context, l *store.Lock, in *core.Installer, p st
 		}
 		return command != "", a.fail("%v", err)
 	}
+	if n.pin {
+		if err := a.pinAt(l, p.Name, n.best.Version); err != nil {
+			return true, a.fail("%v", err)
+		}
+	}
 	a.sayInstalled(p, n, "as "+command)
 	return true, exitOK
 }
 
 // sayInstalled says what was installed, and where, or what it replaces.
 func (a *app) sayInstalled(p store.Program, n newProgram, where string) {
+	pinned := ""
+	if n.pin {
+		pinned = ", and pinned it"
+	}
 	if n.from != "" && core.SameVersion(n.from, n.best.Version) {
-		a.sayDone(n.asset.Digest, "Reinstalled %s %s from %s", p.Name, n.best.Version, safetext.Line(n.asset.Name))
+		a.sayDone(n.asset.Digest, "Reinstalled %s %s from %s%s", p.Name, n.best.Version, safetext.Line(n.asset.Name), pinned)
 		return
 	}
 	if n.from != "" && (core.Candidate{Version: n.best.Version}).OlderThan(core.Candidate{Version: n.from}) {
-		a.sayDone(n.asset.Digest, "Installed %s %s in place of %s", p.Name, n.best.Version, n.from)
+		a.sayDone(n.asset.Digest, "Installed %s %s in place of %s%s", p.Name, n.best.Version, n.from, pinned)
 		return
 	}
 	if n.from != "" {
-		a.sayDone(n.asset.Digest, "Updated %s from %s to %s", p.Name, n.from, n.best.Version)
+		a.sayDone(n.asset.Digest, "Updated %s from %s to %s%s", p.Name, n.from, n.best.Version, pinned)
 		return
 	}
-	a.sayDone(n.asset.Digest, "Installed %s %s %s", p.Name, n.best.Version, where)
+	a.sayDone(n.asset.Digest, "Installed %s %s %s%s", p.Name, n.best.Version, where, pinned)
+}
+
+// sayAlready says that what is installed already, and what happens to it now.
+// same: it's the version add was to install, which is pinned if n says so.
+func (a *app) sayAlready(l *store.Lock, p store.Program, n newProgram, what string, same bool) error {
+	switch {
+	case !n.pin:
+		a.say("%s is already installed; %s updates it from now on.\n", what, name)
+	case same:
+		if err := a.pinAt(l, p.Name, n.best.Version); err != nil {
+			return err
+		}
+		a.say("%s is already installed, and is pinned now.\n", what)
+	default:
+		a.say("%s is already installed.\n", what)
+	}
+	return nil
+}
+
+// sayNewerStays says that the installed version is newer than ver, the one
+// add was to install.
+func (a *app) sayNewerStays(p store.Program, n newProgram, ver string) {
+	a.say("It's newer than %s, so it stays.\n", ver)
+	if n.pin {
+		a.say("'%s pin %s %s' installs that one instead.\n", name, p.Name, n.best.Version)
+	}
 }
 
 // pathNote says when the shell doesn't look in ~/.local/bin.

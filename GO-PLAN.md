@@ -62,7 +62,7 @@ These rules prevent accidents. They aren't more security layers.
 
 ### 3.3 Adding a program
 
-- `add` takes a GitHub link, `owner/repo`, or a name to search for. A link to one release means the program that release is of, never another from the same repository; the newest version is installed, and relup says so when the link is to another.
+- `add` takes a GitHub link, `owner/repo`, or a name to search for. A link to one release means the program that release is of, never another from the same repository; if it isn't the newest version, relup asks whether to install it (default no; `--yes` answers it) and pins it, so updates don't replace it. After a no nothing is installed.
 - **Search:** GitHub's first 10 results, READMEs searched too. Programs with a file for this system come first, then exact names, then GitHub's order; those without a file are marked, and so are archived projects. A person always picks; there's no default and scripts can't pick.
 - **Several products in one repository** (Ente Auth, Ente Photos) are told apart by their tag prefix. relup asks only if more than one fits this system. Products already tracked count too, and are marked in the list.
 - **Choosing the file:** for this system and processor only. The system's own package format first (§1); only without one a plain program, an AppImage, an archive, a compressed program (`.gz` or `.bz2`, restic's), in that order. One build in two kinds of archive isn't unclear: `.tar.gz` is taken. relup asks only when it's truly unclear, and remembers the choice for later releases: the file as a name pattern, a program in an archive by its path there. It asks again when that program is gone. Files with the same SHA-256 are one file.
@@ -86,7 +86,7 @@ These rules prevent accidents. They aren't more security layers.
 
 ### 3.5 Installing
 
-**Packages (`.rpm`, `.deb`, `.pkg.tar.zst`).** relup runs the system's tool on the checked files: `dnf install`, `apt-get install` or `pacman -U`. The tool has the terminal: its own list of changes, its own question, its own errors. relup doesn't judge them, and never passes a flag that answers yes or turns off one of the tool's checks. Several packages go to the tool together, for one question. Afterwards the package database says what is installed, and relup records that.
+**Packages (`.rpm`, `.deb`, `.pkg.tar.zst`).** relup runs the system's tool on the checked files: `dnf install`, `apt-get install` or `pacman -U`. The tool has the terminal: its own list of changes, its own question, its own errors. relup doesn't judge them, and never passes a flag that answers yes or turns off one of the tool's checks. Several packages go to the tool together, for one question. Afterwards the package database says what is installed, and relup records that. When the tool ends with status `1` (a no to its question, or a problem it has just described), relup only says what wasn't done.
 
 **Single files.** One program or AppImage, as `~/.local/bin/<name>`. It must be a program for this processor, an AppImage, or a script with a `#!` line. A name that would hide an existing command is refused; what `add` does then is in §3.3.
 

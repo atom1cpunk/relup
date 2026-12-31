@@ -65,19 +65,18 @@ func TestPackedProgram(t *testing.T) {
 }
 
 // TestAddReleaseLink checks that a link to one release means the program that
-// release is of, and that another version is said.
+// release is of.
 func TestAddReleaseLink(t *testing.T) {
 	const at = "https://github.com/ente-io/ente/releases/"
-	const old = "The link is to auth-v4.0.0; this adds the newest, 4.4.27."
 	for _, tt := range []struct {
 		name, link string
 		wantCode   int
 		want, not  string
 		tracked    string
 	}{
-		{"one of two programs", at + "tag/cli-v0.2.3", exitOK, "Installed ente-cli 0.2.3", "The link is to", "ente-cli"},
-		{"a file's link", at + "download/auth-v4.4.27/ente-auth-v4.4.27-x86_64.AppImage", exitOK, "Installed ente-auth 4.4.27", "The link is to", "ente-auth"},
-		{"an older version", at + "tag/auth-v4.0.0", exitOK, old, "Which one?", "ente-auth"},
+		{"one of two programs", at + "tag/cli-v0.2.3", exitOK, "Installed ente-cli 0.2.3", "pinned", "ente-cli"},
+		{"a file's link", at + "download/auth-v4.4.27/ente-auth-v4.4.27-x86_64.AppImage", exitOK, "Installed ente-auth 4.4.27", "pinned", "ente-auth"},
+		{"a version that isn't there", at + "tag/auth-v4.0.0", exitFailure, "there's no release auth-v4.0.0 with a file for this system", "Installed", ""},
 		{"a program with no file", at + "tag/photos-v1.0.0", exitFailure, "the link is to photos-v1.0.0, and no recent release of that program has a file", "Which one?", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -122,7 +121,7 @@ func hidingWorld(t *testing.T, installed, dnf string) (w *world, file string) {
 }
 
 func TestFileHidesPackage(t *testing.T) {
-	const question = "would hide the project's package. Replace it with the package?"
+	const question = "send 1.18.0 is already here as a single file: ~/.local/bin/send\nReplace it with the project's package? [y/N] "
 	for _, tt := range []struct {
 		name, installed, dnf string
 		stdin                string
@@ -179,7 +178,7 @@ func TestFileHidesPackageLater(t *testing.T) {
 			stdin = "y\ny\n" // first: install it now?
 		}
 		code, stderr := w.answer(stdin, command...)
-		if _, err := os.Lstat(file); code != exitOK || !strings.Contains(stderr, "Removed "+file) || err == nil {
+		if _, err := os.Lstat(file); code != exitOK || !strings.Contains(stderr, "Removed ~/.local/bin/send: ") || err == nil {
 			t.Errorf("%v = %d, %q, the file: %v; want it replaced", command, code, stderr, err)
 		}
 		if _, st := w.installed("send"); st.Package != "send_app" {

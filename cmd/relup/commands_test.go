@@ -744,7 +744,7 @@ func TestLockHolderUnknown(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, _, stderr := w.run("remove", "--yes", "zen")
-	if want := "waiting for another relup…\nrelup: another relup is running; try again when it has finished\nLog: " + w.dirs().LogFile() + "\n"; code != exitFailure || stderr != want {
+	if want := "waiting for another relup…\nrelup: another relup is running; try again when it has finished\nLog: ~/.local/state/relup/relup.log\n"; code != exitFailure || stderr != want {
 		t.Errorf("remove while an unknown process holds the lock = %d, %q; want %q", code, stderr, want)
 	}
 }

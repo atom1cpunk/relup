@@ -16,7 +16,7 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [5] `relup watch <name>` of a project with pre-releases → asks whether to show those. `relup watch` → what was released since the last look, with links that open; again within the hour → the same list, with its age.
 - [ ] [5] `relup add` of a watched project → installed, and off the watch list. `relup watch` of one of your programs → refused.
 
-- [ ] [5] `relup add <link to an older release of one program of several>` → that program, without asking; relup says it adds the newest version.
+- [ ] [5] `relup add <link to an older release of one program of several>` → that program; relup says which version is the newest and asks whether to install the older one. After a yes it's installed and pinned: `relup update` leaves it, and after `relup unpin` updates it.
 - [ ] [5] A project's own single file in `~/.local/bin`, then `relup add` of that project, which has a package → relup asks; after a no nothing changes; after a yes the package is installed and the file is gone; after a yes, but a no to dnf, the file stays.
 
 ## Installing

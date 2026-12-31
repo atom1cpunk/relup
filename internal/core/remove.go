@@ -152,7 +152,7 @@ func (in *Installer) uninstallPackage(ctx context.Context, p store.Program, st s
 				if toolErr == nil {
 					toolErr = errors.New("the package database still has it")
 				}
-				return fmt.Errorf("%s wasn't removed: %w", p.Name, toolErr)
+				return &ToolError{p.Name + " wasn't removed", toolErr}
 			}
 			log.Printf("package %s is removed (%s)", st.Package, toolResult(toolErr))
 		} else {
