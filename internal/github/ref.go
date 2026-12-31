@@ -31,6 +31,26 @@ func ParseRef(input string) (owner, repo string, ok bool) {
 	return owner, repo, true
 }
 
+// TagInLink returns the tag of the release that a github.com link leads to,
+// its page or one of its files, or "" for any other input.
+func TagInLink(input string) string {
+	rest, isLink := cutGitHubHost(strings.TrimSpace(input))
+	parts := strings.SplitN(rest, "/", 5) // owner, repo, "releases", "tag" or "download", and the rest
+	if !isLink || len(parts) < 5 || parts[2] != "releases" {
+		return ""
+	}
+	tag := strings.Trim(parts[4], "/")
+	switch parts[3] {
+	case "tag":
+		return tag
+	case "download": // then the file's name; a tag may have slashes of its own
+		if i := strings.LastIndexByte(tag, '/'); i > 0 {
+			return tag[:i]
+		}
+	}
+	return ""
+}
+
 // cutGitHubHost returns a github.com link's path, without the slash before
 // it, and whether s was such a link.
 func cutGitHubHost(s string) (string, bool) {

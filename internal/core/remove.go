@@ -69,6 +69,31 @@ func (in *Installer) Uninstall(ctx context.Context, p store.Program, st store.Pr
 	if st.Package != "" {
 		return in.uninstallPackage(ctx, p, st)
 	}
+	return in.removeFiles(ctx, p, st, func() error {
+		_, err := Untrack(in.lock, in.dirs, p)
+		return err
+	})
+}
+
+// Running reports whether the program FindExisting found runs from its folder:
+// RemoveReplaced can't remove it then.
+func (in *Installer) Running(e Existing) bool {
+	return e.state.Folder.Path != "" && install.Running(in.proc, e.state.Folder.Path)
+}
+
+// RemoveReplaced removes the file FindExisting recognised as the program p,
+// with its menu entry and icon, once p's package is installed in its place.
+func (in *Installer) RemoveReplaced(ctx context.Context, p store.Program, e Existing) error {
+	err := in.removeFiles(ctx, p, e.state, func() error { return nil })
+	if err != nil {
+		in.log(p).Failed("removing the file its package replaces", err)
+	}
+	return err
+}
+
+// removeFiles removes the menu entry, icon, command and folders of the program
+// p, recorded as st, and then runs done.
+func (in *Installer) removeFiles(ctx context.Context, p store.Program, st store.ProgramState, done func() error) error {
 	folders := slices.Clone(st.Old)
 	if st.Folder.Path != "" {
 		folders = append(folders, st.Folder)
@@ -103,8 +128,7 @@ func (in *Installer) Uninstall(ctx context.Context, p store.Program, st store.Pr
 				in.say(p, fmt.Sprintf("%s: files that were added or changed since are still in %s", p.Name, f.Path))
 			}
 		}
-		_, err := Untrack(in.lock, in.dirs, p)
-		return err
+		return done()
 	})
 }
 

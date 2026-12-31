@@ -54,6 +54,28 @@ func TestParseRef(t *testing.T) {
 	}
 }
 
+func TestTagInLink(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://github.com/o/r/releases/tag/v1.2":                        "v1.2",
+		"github.com/o/r/releases/tag/kyaml/v0.21.3":                       "kyaml/v0.21.3",
+		"https://github.com/o/r/releases/tag/kyaml%2Fv0.21.3":             "kyaml/v0.21.3",
+		"https://github.com/o/r/releases/tag/v1.2/?x=y#z":                 "v1.2",
+		"https://github.com/o/r/releases/download/v1.2/r-linux-amd64":     "v1.2",
+		"https://github.com/o/r/releases/download/cmd/a/v1/r-linux-amd64": "cmd/a/v1",
+		"https://github.com/o/r/releases/download/v1.2":                   "",
+		"https://github.com/o/r/releases/tag/":                            "",
+		"https://github.com/o/r/releases":                                 "",
+		"https://github.com/o/r/releases/latest":                          "",
+		"https://github.com/o/r/tree/tag/v1.2":                            "",
+		"https://gitlab.com/o/r/releases/tag/v1.2":                        "",
+		"o/r": "",
+	} {
+		if got := TagInLink(in); got != want {
+			t.Errorf("TagInLink(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestOwnerFromURL(t *testing.T) {
 	tests := []struct {
 		in          string

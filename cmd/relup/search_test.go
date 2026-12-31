@@ -82,12 +82,17 @@ func TestSearchNotPicked(t *testing.T) {
 // TestSearchSavedAnswers checks that results aren't shown from saved answers
 // when GitHub can't be asked.
 func TestSearchSavedAnswers(t *testing.T) {
-	w := searchWorld(t)
-	w.stdin = "\n"
-	w.run("add", "my tool")
-	w.gh.FailNext(10, http.StatusBadGateway)
-	if code, _, stderr := w.run("add", "my tool"); code != exitFailure || strings.Contains(stderr, "Which one") {
-		t.Errorf("add with only saved answers = %d, %q; want it to fail", code, stderr)
+	for name, change := range map[string]func(*world){
+		"the search":   func(w *world) { w.gh.FailNext(1, http.StatusBadGateway) },
+		"the releases": func(w *world) { w.gh.SetRateLimit(1, testNow.Add(time.Hour)) },
+	} {
+		w := searchWorld(t)
+		w.stdin = "\n"
+		w.run("add", "my tool")
+		change(w)
+		if code, _, stderr := w.run("add", "my tool"); code != exitFailure || strings.Contains(stderr, "Which one") {
+			t.Errorf("add with only %s saved = %d, %q; want it to fail", name, code, stderr)
+		}
 	}
 }
 

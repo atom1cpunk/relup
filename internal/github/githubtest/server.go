@@ -39,6 +39,7 @@ type Repo struct {
 	ID          int64
 	Owner, Name string
 	Description string
+	Archived    bool
 	// FormerNames are earlier "owner/name"s: a request by one of them is
 	// redirected (301) to the repository by its ID, as GitHub does after a
 	// rename or a transfer.
@@ -506,6 +507,7 @@ func (s *Server) repoJSON(repo Repo) map[string]any {
 	return map[string]any{
 		"id":          repo.ID,
 		"name":        repo.Name,
+		"archived":    repo.Archived,
 		"full_name":   repo.Owner + "/" + repo.Name,
 		"owner":       map[string]any{"login": repo.Owner},
 		"description": repo.Description,

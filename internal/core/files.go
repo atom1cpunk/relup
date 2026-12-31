@@ -21,6 +21,7 @@ const (
 	Plain               // a single program
 	AppImage
 	Archive
+	Packed // a single program, compressed; only when there's nothing else
 )
 
 func (k Kind) String() string {
@@ -33,6 +34,8 @@ func (k Kind) String() string {
 		return "AppImage"
 	case Archive:
 		return "archive"
+	case Packed:
+		return "compressed program"
 	}
 	return "none"
 }
@@ -72,7 +75,8 @@ func (c FileChoice) Found() bool { return c.File != "" || len(c.Ask) > 0 }
 // ChooseFile chooses the file to install from a release's file names:
 // never a program for another system, a checksum, a signature, sources
 // or debug symbols; only this processor's files, or files naming none; the
-// system's package first, then a single program, an AppImage, an archive;
+// system's package first, then a single program, an AppImage, an archive, a
+// compressed program;
 // a file tagged for this system's release over the rest; never one tagged
 // for another distribution. Builds that differ only by a build number after
 // the version, by gnu against musl, or by the archive's ending, aren't
@@ -103,7 +107,7 @@ func kindsFor(t Target, o FileOptions) []Kind {
 	if o.Only != NoKind {
 		return []Kind{o.Only}
 	}
-	kinds := []Kind{Plain, AppImage, Archive}
+	kinds := []Kind{Plain, AppImage, Archive, Packed}
 	if !o.SingleFile && t.Format != system.None {
 		kinds = slices.Insert(kinds, 0, Package)
 	}
@@ -130,7 +134,11 @@ func usable(names []string, kind Kind, t Target) []fileFacts {
 		}
 		// An archive or program naming no system counts only when no
 		// file in the release names Linux; a zip only when it does
-		// (they are mostly for Windows).
+		// (they are mostly for Windows). A compressed file may be
+		// anything, such as a manual: it must name Linux.
+		if kind == Packed {
+			return !f.linux
+		}
 		return (kind == Plain || kind == Archive) && !f.linux && (linuxNamed || f.zip)
 	})
 }
@@ -161,16 +169,22 @@ func pick(cands []fileFacts, kind Kind, version string) FileChoice {
 	return FileChoice{Ask: fileNames(cands), Kind: kind}
 }
 
-// oneArchive leaves one of the archives that differ only by their ending
-// (eza's .tar.gz and .zip): the one whose ending comes first in archiveEndings.
+// oneArchive leaves one of the archives, or compressed programs, that differ
+// only by their ending (eza's .tar.gz and .zip): the one whose ending comes
+// first in archiveEndings or packedEndings.
 func oneArchive(cands []fileFacts) []fileFacts {
 	rank := func(f fileFacts) (stem string, place int) {
 		lower := strings.ToLower(f.name)
 		kind, _, ending := kindOf(lower)
-		if kind != Archive {
+		endings := archiveEndings
+		switch kind {
+		case Archive:
+		case Packed:
+			endings = packedEndings
+		default:
 			return lower, 0
 		}
-		return strings.TrimSuffix(lower, ending), slices.Index(archiveEndings, ending)
+		return strings.TrimSuffix(lower, ending), slices.Index(endings, ending)
 	}
 	return slices.DeleteFunc(slices.Clone(cands), func(f fileFacts) bool {
 		stem, place := rank(f)
@@ -286,6 +300,10 @@ func classify(name string, t Target) fileFacts {
 // first.
 var archiveEndings = []string{".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".tzst", ".tar", ".zip"}
 
+// packedEndings are the endings of the compressed programs relup unpacks, the
+// preferred first.
+var packedEndings = []string{".gz", ".bz2"}
+
 // kindOf reads the kind from a lower-case name's ending, and returns the
 // ending the tools need to read the file (".AppImage" as the AppImage tools
 // write it; "" for a plain program), which LocalName keeps.
@@ -307,6 +325,14 @@ func kindOf(lower string) (kind Kind, format system.Format, ending string) {
 	for _, ext := range archiveEndings {
 		if strings.HasSuffix(lower, ext) {
 			return Archive, system.None, ext
+		}
+	}
+	for _, ext := range packedEndings {
+		if packed, ok := strings.CutSuffix(lower, ext); ok {
+			if kind, _, _ := kindOf(packed); kind == Plain {
+				return Packed, system.None, ext
+			}
+			return NoKind, system.None, ""
 		}
 	}
 	// A plain program has no extension, or ".bin"; any other extension

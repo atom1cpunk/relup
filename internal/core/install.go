@@ -146,12 +146,15 @@ func (in *Installer) Prepare(ctx context.Context, s *github.Session, p store.Pro
 		r.Package, err = in.sys.PackageFile(ctx, file)
 	case Archive:
 		err = in.unpack(ctx, p, &r)
-	default:
-		var appImage bool
-		appImage, err = in.checkProgram(file)
-		if appImage && err == nil {
-			err = in.lookAppImage(ctx, &r)
+	case Packed:
+		if r.file, err = in.decompress(ctx, file); err != nil {
+			break
 		}
+		if r.state.ProgramSHA256, err = sha256File(ctx, r.file); err == nil {
+			err = in.lookProgram(ctx, &r)
+		}
+	default:
+		err = in.lookProgram(ctx, &r)
 	}
 	if ctx.Err() != nil {
 		return Ready{}, context.Cause(ctx)
@@ -160,6 +163,27 @@ func (in *Installer) Prepare(ctx context.Context, s *github.Session, p store.Pro
 		return Ready{}, fmt.Errorf("%s: %w", a.Name, err)
 	}
 	return r, nil
+}
+
+// decompress unpacks a compressed program into the run's temporary folder, and
+// returns its path there.
+func (in *Installer) decompress(ctx context.Context, file string) (string, error) {
+	dir, err := os.MkdirTemp(in.tmp, "program-")
+	if err != nil {
+		return "", err
+	}
+	to := filepath.Join(dir, "program")
+	return to, install.Decompress(ctx, file, to)
+}
+
+// lookProgram checks r's single file, and finds what it needs when it's an
+// AppImage.
+func (in *Installer) lookProgram(ctx context.Context, r *Ready) error {
+	appImage, err := in.checkProgram(r.file)
+	if appImage && err == nil {
+		err = in.lookAppImage(ctx, r)
+	}
+	return err
 }
 
 // SizeText shows a file's size.
@@ -429,6 +453,9 @@ type Existing struct {
 	// Recorded: relup installed it, and has the record still, though the
 	// program is only being added: the settings were reset.
 	Recorded bool
+	// state is its record, or for a file relup didn't install, what one would
+	// say of its place.
+	state store.ProgramState
 }
 
 // FindExisting looks at what has the command name of the program p, and
@@ -463,7 +490,7 @@ func (in *Installer) FindExisting(ctx context.Context, p store.Program, releases
 		here := FilesFor(assetNames(r), t)
 		for _, a := range r.Assets {
 			if strings.EqualFold(a.Digest, "sha256:"+sum) && slices.Contains(here, a.Name) {
-				return Existing{Found: true, From: Candidate{Release: r, Version: ver, File: FileChoice{File: a.Name}}}, nil
+				return Existing{Found: true, From: Candidate{Release: r, Version: ver, File: FileChoice{File: a.Name}}, state: store.ProgramState{Name: p.Name, Command: command}}, nil
 			}
 		}
 	}
@@ -491,7 +518,7 @@ func (in *Installer) findRecorded(ctx context.Context, p store.Program, command 
 			from.Release = r
 		}
 	}
-	return Existing{Found: true, From: from, Recorded: true}, true, nil
+	return Existing{Found: true, From: from, Recorded: true, state: st}, true, nil
 }
 
 // Adopt records the file FindExisting recognised as the installed program.

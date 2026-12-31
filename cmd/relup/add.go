@@ -130,6 +130,17 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 	}
 	products := core.Products(releases, t)
 	options := addOptions(cfg, repo, core.Choosable(products))
+	several := len(options) > 1
+	tag := github.TagInLink(typed)
+	if tag != "" {
+		// The link says which program is meant: never another of the
+		// repository's.
+		prefix, _, _, _ := core.SplitTag(tag)
+		options = slices.DeleteFunc(options, func(o addOption) bool { return o.prefix() != prefix })
+		if len(options) == 0 {
+			return a.fail("the link is to %s, and no recent release of that program has a file for this system", safetext.Line(tag)), ""
+		}
+	}
 	if len(options) > 1 && !slices.ContainsFunc(options, func(o addOption) bool { return o.tracked == nil }) {
 		// Only one that isn't installed can be meant.
 		var names []string
@@ -204,6 +215,9 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		return a.fail("%v", err), ""
 	}
 	ch := search.Choice
+	if tag != "" && ch.Found() && ch.Best.Release.Tag != tag {
+		a.say("The link is to %s; this adds the newest, %s. '%s pin' can install another version.\n", safetext.Line(tag), ch.Best.Version, name)
+	}
 	var summary string
 	var asset github.Asset
 	switch {
@@ -220,20 +234,21 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		summary = fmt.Sprintf("%s, %s", ch.Best.Version, safetext.Line(asset.Name))
 	}
 
-	n := newProgram{repo: repo, several: len(options) > 1, summary: summary, best: ch.Best, asset: asset, recent: search.FirstPage}
-	if asset.Name == "" || core.KindOfFile(asset.Name) == core.Package {
+	n := newProgram{repo: repo, several: several, summary: summary, best: ch.Best, asset: asset, recent: search.FirstPage}
+	isPackage := core.KindOfFile(asset.Name) == core.Package
+	if asset.Name == "" || isPackage {
 		p.Name, err = a.programName(ctx, cfg, n, core.NameInFile(asset.Name, repo.Name), p.Product)
 		if code, done := a.answered(err); done {
 			return code, ""
 		}
+		if isPackage {
+			return a.addPackage(ctx, l, s, sys, t, p, n), ""
+		}
 		code := a.track(l, p, n)
-		if code == exitOK && asset.Name == "" {
+		if code == exitOK {
 			a.log.For(p.Name).Printf("tracked from now on; %s", n.summary)
 		}
-		if code != exitOK || asset.Name == "" {
-			return code, ""
-		}
-		return a.addPackage(ctx, l, s, sys, p, n), ""
+		return code, ""
 	}
 	return a.addFile(ctx, l, s, cfg, sys, t, p, n), ""
 }
@@ -243,6 +258,14 @@ type addOption struct {
 	name    string
 	product core.Product
 	tracked *store.Program // the tracked program it is; nil for a new one
+}
+
+// prefix returns the start of the program's release tags.
+func (o addOption) prefix() string {
+	if o.tracked != nil {
+		return o.tracked.Product
+	}
+	return o.product.Prefix
 }
 
 // addOptions returns the programs of a repository: those it publishes for this

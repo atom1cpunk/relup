@@ -62,17 +62,17 @@ These rules prevent accidents. They aren't more security layers.
 
 ### 3.3 Adding a program
 
-- `add` takes a GitHub link, `owner/repo`, or a name to search for.
-- **Search:** GitHub's first 10 results, READMEs searched too. Programs with a file for this system come first, then exact names, then GitHub's order; those without a file are marked. A person always picks; there's no default and scripts can't pick.
+- `add` takes a GitHub link, `owner/repo`, or a name to search for. A link to one release means the program that release is of, never another from the same repository; the newest version is installed, and relup says so when the link is to another.
+- **Search:** GitHub's first 10 results, READMEs searched too. Programs with a file for this system come first, then exact names, then GitHub's order; those without a file are marked, and so are archived projects. A person always picks; there's no default and scripts can't pick.
 - **Several products in one repository** (Ente Auth, Ente Photos) are told apart by their tag prefix. relup asks only if more than one fits this system. Products already tracked count too, and are marked in the list.
-- **Choosing the file:** for this system and processor only. The system's own package format first (§1); only without one a plain program, an AppImage, an archive, in that order. One build in two kinds of archive isn't unclear: `.tar.gz` is taken. relup asks only when it's truly unclear, and remembers the choice for later releases: the file as a name pattern, a program in an archive by its path there. It asks again when that program is gone. Files with the same SHA-256 are one file.
+- **Choosing the file:** for this system and processor only. The system's own package format first (§1); only without one a plain program, an AppImage, an archive, a compressed program (`.gz` or `.bz2`, restic's), in that order. One build in two kinds of archive isn't unclear: `.tar.gz` is taken. relup asks only when it's truly unclear, and remembers the choice for later releases: the file as a name pattern, a program in an archive by its path there. It asks again when that program is gone. Files with the same SHA-256 are one file.
 - **Its name** is the program's own, in relup and as a command: `zen` from `zen-x86_64.AppImage`, `rg` from inside ripgrep's archive. The repository's name is used only when the file doesn't show one. There are no rules for single programs: a name that isn't nice is the user's to change.
 - **The name in relup and the command are separate** once the user changes one. The name can be changed at any time and touches no file; the command, and the folder and menu entry named after it, stay until the user changes the command itself. No program can take another's name or command. A package has only the name.
 - **Tracked but not installed** (its download failed, or the user said no to the package tool): `add` installs it.
 - **Already installed:** relup says so. A package or file that the project publishes is tracked, and updated from then on.
   - **A package:** its name is read from the release's file, and its installed version from the package database.
   - **A file at `~/.local/bin/<name>`:** recognised when its SHA-256 matches a recent release's digest and it can run on this system. Then it's the one tracked, also when it hides a copy elsewhere. Otherwise (a program that came out of an archive, or the user's own script) relup asks once before replacing it, default no; `--yes` doesn't answer it.
-  - **Both** (phase 5): a project's single file is there, and the project publishes a package too. The file would hide the package's command, so relup says so and asks whether to replace the file with the package.
+  - **Both:** a project's single file is there, and the project publishes a package too. The file would hide the package's command, so relup says so and asks whether to replace the file with the package. The file goes once the package is installed; after a no nothing changes.
   - **A command elsewhere,** when the project publishes no package for this system: relup installs and tracks nothing. It says where the command is and, when it belongs to a package, that package's name and version and the system's own command to uninstall it (`dnf`, `apt` or `pacman`). The user who wants GitHub's uninstalls that one, then adds the program again.
 - **The repository's owner changed:** relup asks once whether to keep following it, since it may no longer be the program the user chose. No default, and `--yes` doesn't answer it.
 
@@ -122,7 +122,7 @@ When an old program folder is removed, only the files relup put there are delete
 | `pin <program> [version]`, `unpin <program>`, `skip <program> <version>` | version control |
 | `change <program>` | changes the settings: name, command, pre-releases, whether new versions are only reported |
 | `info [program]` | everything about one program, with every file relup manages for it; without one, a check of this system |
-| `watch` | the watch list (phase 5) |
+| `watch [link \| owner/repo \| name]`, `unwatch <name>` | the watch list: shows it, or adds a project; takes one off it (phase 5) |
 | `log [program]` | the last actions; or all about one program, even one that was removed |
 | `token set`, `token remove` | the GitHub token |
 | `self-update` | updates relup |
@@ -183,7 +183,7 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 | 3. Simplify (built 2026-12-22) | the signature and key code deleted, `--debug` and `log` dropped, code comments pointing at this plan; the digest check in place, with tests |
 | 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update, remove, pin, skip and change (built 2026-12-22); 4d self-update (built 2026-12-22); 4e the log and `--debug` (built 2026-12-22) | done: **`v0.5.0-alpha.1`** released 2026-12-26, for daily use |
 | 4f. Repairs: the bugs found after `alpha.1`, together with the work since then; and less to go wrong: `change` only for settings, the distribution's copies left alone | done: **`v0.5.0-alpha.2`** released 2026-12-31 |
-| 5. 5a search by name (built 2026-12-31); 5b a link to one release, single `.bz2` files, a single file that hides the project's package; 5c the watch list | the next alpha |
+| 5. 5a search by name (built 2026-12-31); 5b a link to one release, compressed programs, a single file that hides the project's package (built 2026-12-31); 5c the watch list | the next alpha |
 | 6. Debian, Ubuntu, Mint, Arch | the next alpha, checked on each |
 | 7. TUI: design agreed with the user first; its own lines in the log (opened, closed, choices, crashes), never raw keystrokes | **`v0.5.0-beta.1`** |
 | 8. Fixes from daily use, then docs | **`v0.5.0`**; `go` takes over `main` and the Bash version is retired |

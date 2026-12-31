@@ -42,8 +42,10 @@ type updating struct {
 	// before is the version that was there, for the log, when neither have
 	// nor n.from says it.
 	before string
-	ready  core.Ready
-	out    outcome
+	// file is a single file that its package replaces.
+	file  core.Existing
+	ready core.Ready
+	out   outcome
 }
 
 func (u *updating) installed() bool { return u.have.Name != "" }
@@ -434,6 +436,19 @@ func (r *updateRun) prepareAll(ctx context.Context, us []*updating) {
 			continue
 		}
 		var code int
+		if !u.installed() && u.isPackage() {
+			var ok bool
+			if u.file, ok, code = r.fileForPackage(ctx, r.in, u.p, u.n.recent, r.t); ctx.Err() != nil {
+				return
+			} else if !ok {
+				out := outSkipped
+				if code == exitFailure {
+					out = outFailed
+				}
+				r.end(u, out, code)
+				continue
+			}
+		}
 		u.ready, code = r.prepare(ctx, r.in, r.s, u.p, u.n.best, u.n.asset)
 		if ctx.Err() != nil {
 			return
@@ -501,7 +516,7 @@ func (r *updateRun) comparePackage(ctx context.Context, u *updating) {
 	u.before = have.Version
 	if err == nil && (check == core.PackageSame || check == core.PackageNewer && !r.exact) {
 		if err = r.in.RecordPackage(ctx, u.p, u.ready, have); err == nil {
-			r.end(u, outCurrent, exitOK)
+			r.end(u, outCurrent, r.removeReplaced(ctx, r.in, u.p, u.file))
 		}
 	}
 	if err != nil {
@@ -638,6 +653,8 @@ func (r *updateRun) placePackages(ctx context.Context, us []*updating) {
 		out, code := u.done(), r.sayPlaced(ctx, r.in, u.p, u.n, u.ready, placed[i])
 		if code != exitOK {
 			out = outFailed
+		} else {
+			code = r.removeReplaced(ctx, r.in, u.p, u.file)
 		}
 		r.end(u, out, code)
 	}

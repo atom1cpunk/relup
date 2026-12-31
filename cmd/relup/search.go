@@ -41,7 +41,12 @@ func (a *app) search(ctx context.Context, s *github.Session, words string, t cor
 // to fit.
 func resultLine(r core.Result) string {
 	line, end := r.Repo.Owner+"/"+r.Repo.Name, ""
-	if !r.HasFile {
+	switch {
+	case r.Repo.Archived && !r.HasFile:
+		end = " (archived, no file for this system)"
+	case r.Repo.Archived:
+		end = " (archived)"
+	case !r.HasFile:
 		end = " (no file for this system)"
 	}
 	about := []rune(safetext.Line(r.Repo.Description))

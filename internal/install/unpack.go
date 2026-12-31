@@ -69,6 +69,42 @@ func Unpack(ctx context.Context, tools *system.Tools, path, dir string) error {
 	return nil
 }
 
+// Decompress writes the compressed program at path, a .gz or .bz2, to the new
+// file to. A stop (ctx canceled) ends it with the stop's cause.
+func Decompress(ctx context.Context, path, to string) (err error) {
+	defer func() {
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+		} else if err != nil {
+			err = fmt.Errorf("unpacking: %w", err)
+		}
+	}()
+	f, err := os.Open(path) //nolint:gosec // G304: a path relup chose
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	var r io.Reader
+	in := bufio.NewReaderSize(stoppable{ctx, f}, 1<<20)
+	switch filepath.Ext(path) {
+	case ".gz":
+		if r, err = gzip.NewReader(in); err != nil {
+			return err
+		}
+	case ".bz2":
+		r = bzip2.NewReader(in)
+	default:
+		return fmt.Errorf("%s isn't a compressed file relup unpacks", filepath.Base(path))
+	}
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: a path relup chose
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, out.Close()) }()
+	_, err = io.Copy(out, r) //nolint:gosec // G110: as large as the program is, like any archive's
+	return err
+}
+
 // stoppable is a file whose reads fail once ctx is canceled.
 type stoppable struct {
 	ctx context.Context //nolint:containedctx // io.Reader has no other way to be stopped; it lives as long as one Unpack call

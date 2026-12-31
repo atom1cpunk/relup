@@ -14,8 +14,12 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 
 - [ ] [5] `relup add` a project with no file for this system → on the watch list, and relup says so. `relup watch` → what was released since the last look, with links; `relup check` doesn't ask GitHub about it.
 
+- [ ] [5] `relup add <link to an older release of one program of several>` → that program, without asking; relup says it adds the newest version.
+- [ ] [5] A project's own single file in `~/.local/bin`, then `relup add` of that project, which has a package → relup asks; after a no nothing changes; after a yes the package is installed and the file is gone; after a yes, but a no to dnf, the file stays.
+
 ## Installing
 
+- [ ] [5] restic's `.bz2` → `~/.local/bin/restic`, which starts.
 - [ ] [4] A program with a GitHub digest → installed; the installed file's `sha256sum` equals the digest on GitHub.
 - [ ] [4] An old release without a digest, by `relup pin <program> <version>` → installed; the summary says "no digest".
 - [ ] [4] ripgrep's `.tar.gz` → only `rg` in `~/.local/bin`.

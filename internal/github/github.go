@@ -37,6 +37,7 @@ type Repo struct {
 	ID          int64
 	Owner, Name string
 	Description string
+	Archived    bool // the project says it isn't worked on any more
 }
 
 // A Release is a release, as GitHub lists it.
@@ -470,6 +471,7 @@ type repoJSON struct {
 	ID          int64  `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Archived    bool   `json:"archived"`
 	Owner       struct {
 		Login string `json:"login"`
 	} `json:"owner"`
@@ -488,7 +490,7 @@ func (r repoJSON) repo() (Repo, error) {
 	if r.ID <= 0 || !ValidOwner(r.Owner.Login) || !ValidRepo(r.Name) {
 		return Repo{}, errors.New("reading GitHub's answer: not a repository relup can use")
 	}
-	return Repo{ID: r.ID, Owner: r.Owner.Login, Name: r.Name, Description: r.Description}, nil
+	return Repo{ID: r.ID, Owner: r.Owner.Login, Name: r.Name, Description: r.Description, Archived: r.Archived}, nil
 }
 
 type releaseJSON struct {
