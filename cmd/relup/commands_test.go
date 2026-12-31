@@ -41,6 +41,7 @@ type world struct {
 	tools      *system.Tools // the package tools, when a test needs them
 	libs       string        // the folder of the system's libraries
 	version    buildVersion  // relup's own; testRelease when not set
+	later      time.Duration // how long after testNow it is
 }
 
 func newWorld(t *testing.T) *world {
@@ -91,7 +92,7 @@ func (w *world) runCtx(ctx context.Context, stdin io.Reader, args ...string) (in
 		terminal:   w.terminal,
 		inTerminal: w.person || w.inTerminal,
 		tty:        w.ttyWriter(),
-		now:        func() time.Time { return testNow },
+		now:        func() time.Time { return testNow.Add(w.later) },
 		goarch:     "amd64",
 		fetchOptions: fetch.Options{
 			Hosts:   fetch.Hosts{API: u.Host, Downloads: []string{assets.Host}},

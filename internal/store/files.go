@@ -17,14 +17,24 @@ import (
 // Go's JSON reader would otherwise let an older build drop fields it
 // doesn't know.
 const (
-	ConfigFormat = 2 // 2: Program.Command, InsidePath, KeepInstalling
-	StateFormat  = 2 // 2: ProgramState.RepoID, Product, ProgramSHA256
+	ConfigFormat = 3 // 2: Program.Command, InsidePath, KeepInstalling; 3: Config.Watched
+	StateFormat  = 3 // 2: ProgramState.RepoID, Product, ProgramSHA256; 3: State.Watched
 )
 
 // Config is config.json: the user's choices.
 type Config struct {
 	Format   int       `json:"format"`
 	Programs []Program `json:"programs"`
+	Watched  []Watched `json:"watched"`
+}
+
+// A Watched project is one on the watch list: the user wants its news only.
+type Watched struct {
+	RepoID int64  `json:"repo_id"`
+	Owner  string `json:"owner"` // the repository's last known owner and name
+	Repo   string `json:"repo"`
+	// Prereleases: show its pre-releases too.
+	Prereleases bool `json:"prereleases"`
 }
 
 // A Program is one program relup follows, with the user's choices.
@@ -90,6 +100,19 @@ func (p *Program) Rename(name string) {
 type State struct {
 	Format   int            `json:"format"`
 	Programs []ProgramState `json:"programs"`
+	Watched  []WatchedState `json:"watched"`
+}
+
+// A WatchedState is what the user has seen of a watched project. Releases are
+// told apart by when they were published, by GitHub's clock alone.
+type WatchedState struct {
+	RepoID int64 `json:"repo_id"`
+	// Checked is when GitHub gave the answer last shown.
+	Checked time.Time `json:"checked"`
+	// Latest is the newest release in that answer, and Seen the newest in the
+	// one shown before it: what's between them is news.
+	Latest time.Time `json:"latest"`
+	Seen   time.Time `json:"seen"`
 }
 
 // A ProgramState is what relup keeps about one program, by its name.

@@ -226,7 +226,7 @@ func TestLogFailures(t *testing.T) {
 	}
 	w.gh.FailNext(1, http.StatusBadGateway)
 	w.run("add", "o/tool")
-	wantLog(t, w.logText(), "GitHub: /repos/o/tool: answer 502", "told you: GitHub isn't responding: answer 502")
+	wantLog(t, w.logText(), "GitHub: /repos/o/tool: answer 502", "told you: adding needs GitHub: GitHub isn't responding: answer 502")
 	w.run("remove", "page")
 	wantLog(t, w.logText(), "told you: removing needs a person to confirm it, or --yes", "finished, exit 3")
 

@@ -26,8 +26,13 @@ import (
 func cmdAdd(ctx context.Context, a *app, args []string) int {
 	code, tracked := a.add(ctx, args)
 	if tracked == "" {
-		return code
+		return a.unwatchInstalled(ctx, code)
 	}
+	return a.unwatchInstalled(ctx, a.installTracked(ctx, tracked))
+}
+
+// installTracked is cmdAdd for a program that is tracked but isn't installed.
+func (a *app) installTracked(ctx context.Context, tracked string) int {
 	return a.withPrograms(ctx, []string{tracked}, func(r *updateRun, us []*updating) int {
 		r.add = true
 		if us[0].out == outPending {
@@ -52,16 +57,9 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 // isn't installed, it only returns its name, as notInstalled.
 func (a *app) add(ctx context.Context, args []string) (code int, notInstalled string) {
 	typed := strings.Join(args, " ") // a name may have several words
-	owner, repoName, isRef := github.ParseRef(typed)
-	var words string
-	if !isRef {
-		if strings.Contains(typed, "/") {
-			return a.fail("%q isn't a github.com link, owner/repo or a program's name", safetext.Line(typed)), ""
-		}
-		var err error
-		if words, err = github.SearchWords(typed); err != nil {
-			return a.fail("%v", err), ""
-		}
+	want, err := parseWanted(typed)
+	if err != nil {
+		return a.fail("%v", err), ""
 	}
 	t, sys, err := a.target()
 	if err != nil {
@@ -87,34 +85,9 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 			a.tokenNotes(s, hasToken)
 		}
 	}()
-	var repo github.Repo
-	if isRef {
-		var from github.From
-		repo, from, err = s.RepoByName(ctx, owner, repoName)
-		if err == nil {
-			err = offline(from)
-		}
-	} else {
-		repo, err = a.search(ctx, s, words, t)
-	}
-	var nf *github.NotFoundError
-	switch {
-	case ctx.Err() != nil:
-		return exitFailure, ""
-	case errors.Is(err, errNoPerson), errors.Is(err, errCancelled):
-		code, _ := a.answered(err)
+	repo, code, done := a.findRepo(ctx, s, want, "adding", func(words string) ([]core.Result, error) { return core.SearchPrograms(ctx, s, words, t) })
+	if done {
 		return code, ""
-	case err == nil && repo.ID == 0:
-		return a.fail("GitHub finds nothing for %s", words), ""
-	case err != nil && !isRef:
-		return a.fail("searching needs GitHub: %v", err), ""
-	case errors.As(err, &nf):
-		return a.fail("%s/%s doesn't exist on GitHub", owner, repoName), ""
-	case err != nil:
-		return a.fail("%v", err), ""
-	}
-	if repo.ID == selfRepoID {
-		return a.fail("%s updates itself: run '%s self-update'", name, name), ""
 	}
 	full := repo.Owner + "/" + repo.Name
 
@@ -130,6 +103,9 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 	}
 	products := core.Products(releases, t)
 	options := addOptions(cfg, repo, core.Choosable(products))
+	if len(options) == 0 {
+		return a.watchInstead(ctx, l, s, repo), ""
+	}
 	several := len(options) > 1
 	tag := github.TagInLink(typed)
 	if tag != "" {
@@ -167,8 +143,6 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 	}
 	var option addOption
 	switch len(options) {
-	case 0:
-		return a.fail("no recent release of %s has a file for this system", full), ""
 	case 1:
 		option = options[0]
 	default:
@@ -199,8 +173,8 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		return search, err
 	}
 	search, err := find()
-	if err == nil && !search.Choice.Found() && product.OnlyPrereleases {
-		p.Prereleases, err = a.followPrereleases(ctx, cmp.Or(product.Name, full))
+	if err == nil && !search.Choice.Found() { // then a pre-release has the file
+		p.Prereleases, err = a.followPrereleases(ctx, cmp.Or(product.Name, full), product.OnlyPrereleases)
 		if code, done := a.answered(err); done {
 			return code, ""
 		}
@@ -224,7 +198,7 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 	case !ch.Found() && !p.Prereleases && product.OnlyPrereleases:
 		summary = "nothing to install until a release that isn't a pre-release"
 	case !ch.Found():
-		return a.fail("no release of %s has a file for this system", full), ""
+		return a.watchInstead(ctx, l, s, repo), ""
 	default:
 		asset, err = a.pickFile(ctx, full, ch.Best)
 		if code, done := a.answered(err); done {
@@ -317,10 +291,14 @@ func (a *app) addTracked(ctx context.Context, l *store.Lock, sys *system.System,
 	return exitOK, p.Name
 }
 
-// followPrereleases asks whether to follow the pre-releases of a product that
-// has no other recent releases.
-func (a *app) followPrereleases(ctx context.Context, product string) (bool, error) {
-	return a.confirm(ctx, safetext.Line(product)+" has only pre-releases so far. Follow pre-releases?")
+// followPrereleases asks whether to follow the pre-releases of a product: it
+// has only those, or only those have a file for this system.
+func (a *app) followPrereleases(ctx context.Context, product string, only bool) (bool, error) {
+	why := " has a file for this system only in its pre-releases"
+	if only {
+		why = " has only pre-releases so far"
+	}
+	return a.confirm(ctx, safetext.Line(product)+why+". Follow pre-releases?")
 }
 
 // A newProgram is what add found out about the program it adds, or update

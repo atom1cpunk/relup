@@ -12,7 +12,9 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [4] A program installed from the distribution, whose project publishes no package → nothing is installed or tracked; relup names the package, its version and the command to uninstall it. After uninstalling it, `relup add` installs GitHub's.
 - [ ] [5] `relup add keepassxc` → a list with no default; those without a file for this system are marked; picking one goes on as with a link. From a script, exit `3`.
 
-- [ ] [5] `relup add` a project with no file for this system → on the watch list, and relup says so. `relup watch` → what was released since the last look, with links; `relup check` doesn't ask GitHub about it.
+- [ ] [5] `relup add` a project with no file for this system → on the watch list, and relup says so. `relup check` doesn't ask GitHub about it.
+- [ ] [5] `relup watch <name>` of a project with pre-releases → asks whether to show those. `relup watch` → what was released since the last look, with links that open; again within the hour → the same list, with its age.
+- [ ] [5] `relup add` of a watched project → installed, and off the watch list. `relup watch` of one of your programs → refused.
 
 - [ ] [5] `relup add <link to an older release of one program of several>` → that program, without asking; relup says it adds the newest version.
 - [ ] [5] A project's own single file in `~/.local/bin`, then `relup add` of that project, which has a package → relup asks; after a no nothing changes; after a yes the package is installed and the file is gone; after a yes, but a no to dnf, the file stays.

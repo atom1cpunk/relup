@@ -75,6 +75,10 @@ type updateRun struct {
 // name, the version before, the newest version, what came of it (an
 // outcome); "-" for none.
 func cmdUpdate(ctx context.Context, a *app, args []string) int {
+	return a.unwatchInstalled(ctx, a.update(ctx, args))
+}
+
+func (a *app) update(ctx context.Context, args []string) int {
 	return a.withPrograms(ctx, args, func(r *updateRun, us []*updating) int {
 		for _, u := range us {
 			if u.out != outPending {

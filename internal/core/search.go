@@ -9,9 +9,9 @@ import (
 	"github.com/atom1cpunk/relup/internal/github"
 )
 
-// maxResults is how many of GitHub's results a search looks at. Each costs a
+// MaxResults is how many of GitHub's results a search looks at. Each costs a
 // request, and GitHub allows 60 an hour without a token.
-const maxResults = 10
+const MaxResults = 10
 
 // A Result is a repository a search found.
 type Result struct {
@@ -24,7 +24,7 @@ type Result struct {
 // with a file for t come first, then those called exactly that, then GitHub's
 // order (GO-PLAN.md §3.3). It needs GitHub's answers now, never saved ones.
 func SearchPrograms(ctx context.Context, s *github.Session, words string, t Target) ([]Result, error) {
-	repos, from, err := s.Search(ctx, words, maxResults)
+	repos, from, err := s.Search(ctx, words, MaxResults)
 	if err == nil {
 		err = from.Problem
 	}

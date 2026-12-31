@@ -39,8 +39,8 @@ These rules prevent accidents. They aren't more security layers.
 
 ### 3.1 Settings and records
 
-- `~/.config/relup/config.json`: tracked programs and the choices made for each. There are no global settings.
-- `~/.local/state/relup/state.json`: what relup installed: version, kind, every path, the file's SHA-256, whether GitHub had a digest, and when.
+- `~/.config/relup/config.json`: tracked programs and the choices made for each, and the watch list. There are no global settings.
+- `~/.local/state/relup/state.json`: what relup installed: version, kind, every path, the file's SHA-256, whether GitHub had a digest, and when; and which releases of the watched projects the user has seen.
 - `~/.cache/relup/`: saved GitHub answers and the temporary folder. It can be deleted at any time.
 - `~/.config/relup/token`: the optional GitHub token, readable by the user only. `GITHUB_TOKEN` wins when it's set.
 - `~/.local/state/relup/relup.log`: the log. What the user asked and answered; each change to packages and to relup's files, a line before it and one after (`config.json` and `state.json`, which are replaced whole, get one after or none); relup's own work (downloads, digest checks, GitHub errors, choices changed); package versions changed outside relup; how it ended.
@@ -122,7 +122,7 @@ When an old program folder is removed, only the files relup put there are delete
 | `pin <program> [version]`, `unpin <program>`, `skip <program> <version>` | version control |
 | `change <program>` | changes the settings: name, command, pre-releases, whether new versions are only reported |
 | `info [program]` | everything about one program, with every file relup manages for it; without one, a check of this system |
-| `watch [link \| owner/repo \| name]`, `unwatch <name>` | the watch list: shows it, or adds a project; takes one off it (phase 5) |
+| `watch [link \| owner/repo \| name]`, `unwatch <name>` | the watch list: shows it, or adds a project; takes one off it |
 | `log [program]` | the last actions; or all about one program, even one that was removed |
 | `token set`, `token remove` | the GitHub token |
 | `self-update` | updates relup |
@@ -135,13 +135,14 @@ After a failure relup names its log, and for a package the package tool's log to
 
 **Exit codes:** `0` done, or nothing to do; `1` something failed; `2` wrong usage; `3` something was skipped because it needs a person; `4` `check` found updates; `130`, `143`, `129` stopped by a signal.
 
-### 3.8 The watch list (phase 5)
+### 3.8 The watch list
 
 Projects the user only wants news of, for any kind of device. relup installs and downloads nothing for them, and doesn't look at what's on the system.
 
 - A project goes there when the user chooses that, or by itself, with a line saying so, when none of its recent releases has a file for this system. A pre-release that has one is offered first (§3.4).
+- A project is in one place only: `watch` refuses one that's among the tracked programs, and one that gets installed leaves the watch list, with a line saying so.
 - It reads like a news feed: what was released since the user last looked, then each project's latest release from before that. One line per project: name, version, date, link, and how many more releases there were. No versions are compared, no products chosen, no release notes shown.
-- Pre-releases are left out, unless the project publishes nothing else.
+- Pre-releases are left out, unless the project publishes nothing else. If it publishes both, `watch` asks when it's added, default no. Those shown are marked.
 - It's separate from the tracked programs. GitHub is asked only when the list is opened, never by `check` or `update`, so the programs come first. A project GitHub gave no answer for is named, and doesn't count as looked at.
 - An answer younger than an hour is used again, with its age shown, and the list stays as it was: what was new is still new. A project just added is asked about at once.
 
@@ -184,7 +185,7 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 | 3. Simplify (built 2026-12-22) | the signature and key code deleted, `--debug` and `log` dropped, code comments pointing at this plan; the digest check in place, with tests |
 | 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update, remove, pin, skip and change (built 2026-12-22); 4d self-update (built 2026-12-22); 4e the log and `--debug` (built 2026-12-22) | done: **`v0.5.0-alpha.1`** released 2026-12-26, for daily use |
 | 4f. Repairs: the bugs found after `alpha.1`, together with the work since then; and less to go wrong: `change` only for settings, the distribution's copies left alone | done: **`v0.5.0-alpha.2`** released 2026-12-31 |
-| 5. 5a search by name (built 2026-12-31); 5b a link to one release, compressed programs, a single file that hides the project's package (built 2026-12-31); 5c the watch list | the next alpha |
+| 5. 5a search by name (built 2026-12-31); 5b a link to one release, compressed programs, a single file that hides the project's package (built 2026-12-31); 5c the watch list (built 2026-12-31) | the next alpha |
 | 6. Debian, Ubuntu, Mint, Arch | the next alpha, checked on each |
 | 7. TUI: design agreed with the user first; its own lines in the log (opened, closed, choices, crashes), never raw keystrokes | **`v0.5.0-beta.1`** |
 | 8. Fixes from daily use, then docs | **`v0.5.0`**; `go` takes over `main` and the Bash version is retired |

@@ -57,7 +57,7 @@ func TestSearchNotPicked(t *testing.T) {
 	}{
 		{"Enter", "\n", func(*world) {}, exitOK, "Cancelled.", 5},
 		{"nobody to pick", "", func(w *world) { w.person = false }, exitSkipped, "needs a person", 0},
-		{"one with no file", "4\n", func(*world) {}, exitFailure, "no recent release of c/my-tool-docs has a file for this system", 5},
+		{"one with no file", "4\n", func(*world) {}, exitFailure, "c/my-tool-docs has no releases", 5},
 		{"the limit is reached halfway", "1\n", func(w *world) { w.gh.SetRateLimit(3, testNow.Add(time.Hour)) }, exitFailure, "A GitHub token raises the limit", 4},
 		{"GitHub fails", "1\n", func(w *world) { w.gh.FailNext(1, http.StatusBadGateway) }, exitFailure, "searching needs GitHub", 1},
 	} {
