@@ -4,6 +4,34 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.5.0-alpha.2] - 2026-12-31
+
+Repairs after the first alpha, and less that can go wrong. Fedora on x86_64 only for now. Once this version has changed your list of programs, `0.5.0-alpha.1` can still show it, but not change it.
+
+### Added
+- **Programs that update themselves are left alone.** `update` says so once and only reports their new versions from then on. `change` turns installing on again.
+- **Your own link or file at a program's command** is replaced only after a question, which `--yes` doesn't answer. A program skipped for this is named at the end, with what to run.
+
+### Changed
+- **What your distribution installed stays as it is.** When a project publishes no package for your system and you have the program already, `add` installs and tracks nothing; it says how to uninstall that copy if you want GitHub's.
+- **`change` only changes settings.** It no longer switches a program to another file or another program of the repository. To pick again where `add` asked which file, uninstall the program and add it again. A project's package is always taken when there is one, so switching from an `.rpm` to its AppImage is gone.
+- **The name in relup and the command are separate.** Changing one leaves the other alone.
+- **`add` lists the programs you already track** when a repository publishes several, so adding one again never installs another.
+- `list`, `check` and `update` go by name.
+- The log is shorter, and says what was installed already.
+- When a release has the same build as `.tar.gz` and `.zip`, relup takes the `.tar.gz` without asking.
+- "no digest" is shown with `--quiet` and by `self-update` too.
+- `add` exits with `1` when the repository doesn't exist, also without a terminal.
+
+### Fixed
+- Giving a program the name it already has made relup forget what it had installed.
+- After relup's settings were reset, a new program could be given another program's record.
+- When the package database couldn't be read, `remove` could forget a package that was still installed.
+- Ctrl-C just before `dnf` started to uninstall a package didn't always stop it.
+- A program picked from an archive with several wasn't always remembered.
+- A program whose folder was deleted counted as installed.
+- A file written by a newer relup could be taken for a damaged one.
+
 ## [0.5.0-alpha.1] - 2026-12-26
 
 The first pre-release of a new relup, written from scratch in Go. It isn't an update of 0.4.x: install it beside it, as `relup-next`. It imports nothing from 0.4.x. Fedora on x86_64 only for now.
@@ -156,7 +184,8 @@ First public release.
 - Interactive menu, `--help`, and plain-text per-program config files that are parsed as data, never executed.
 - Support for `.rpm` packages installed with `dnf`.
 
-[Unreleased]: https://github.com/atom1cpunk/relup/compare/v0.5.0-alpha.1...HEAD
+[Unreleased]: https://github.com/atom1cpunk/relup/compare/v0.5.0-alpha.2...HEAD
+[0.5.0-alpha.2]: https://github.com/atom1cpunk/relup/compare/v0.5.0-alpha.1...v0.5.0-alpha.2
 [0.5.0-alpha.1]: https://github.com/atom1cpunk/relup/compare/v0.4.1...v0.5.0-alpha.1
 [0.4.1]: https://github.com/atom1cpunk/relup/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/atom1cpunk/relup/compare/v0.3.1...v0.4.0

@@ -4,7 +4,7 @@
 
 You choose a program; relup gets its newest release from the project on GitHub, checks the download, and installs it, without waiting for your distribution's package manager or software store. After that, one command updates everything you installed this way.
 
-> **Status:** 0.5.0 is a new program, written in Go, and this is its first alpha. It works on **Fedora, x86_64**. Expect rough edges. The stable version is [0.4.1](https://github.com/atom1cpunk/relup/tree/v0.4.1), the older Bash program, which gets security fixes only.
+> **Status:** 0.5.0 is a new program, written in Go, and this is its second alpha. It works on **Fedora, x86_64**. Expect rough edges. The stable version is [0.4.1](https://github.com/atom1cpunk/relup/tree/v0.4.1), the older Bash program, which gets security fixes only.
 
 ## What it does
 
@@ -13,23 +13,24 @@ You choose a program; relup gets its newest release from the project on GitHub, 
 - **Updates one program or all of them**, in one command.
 - **Leaves you in control.** Pin a version, go back to an older one, skip one, or only be told about new ones.
 - **Keeps its hands off your settings.** relup only replaces or deletes the program itself and the menu entry and icon it added.
+- **Stays out of your distribution's way.** What your distribution installed stays as it is, and a project's package always goes through `dnf`.
 
 relup is not a package manager: it resolves no dependencies (`dnf` does that for packages; the one exception is what an AppImage needs to start), and GitHub is its only source.
 
 ## Install the alpha
 
-relup is one file and needs nothing else, except `xz` to unpack `.tar.xz` archives. Download `relup-0.5.0-alpha.1-linux-amd64` from the [releases page](https://github.com/atom1cpunk/relup/releases), then:
+relup is one file and needs nothing else, except `xz` to unpack `.tar.xz` archives. Download `relup-0.5.0-alpha.2-linux-amd64` from the [releases page](https://github.com/atom1cpunk/relup/releases), then:
 
 ```bash
-sha256sum relup-0.5.0-alpha.1-linux-amd64    # compare with the digest on the releases page
+sha256sum relup-0.5.0-alpha.2-linux-amd64    # compare with the digest on the releases page
 mkdir -p ~/.local/bin
-install -m 755 relup-0.5.0-alpha.1-linux-amd64 ~/.local/bin/relup-next
+install -m 755 relup-0.5.0-alpha.2-linux-amd64 ~/.local/bin/relup-next
 relup-next --version
 ```
 
 The name `relup-next` keeps it apart from 0.4.x, so you can have both. They don't share their lists of programs, and the alpha imports nothing from 0.4.x. This documentation, and relup's own messages, write `relup`: type `relup-next` instead.
 
-`relup-next self-update` installs the next pre-release when there is one.
+If you have an earlier alpha, `relup-next self-update` installs the newest one.
 
 ## Quick start
 
@@ -40,7 +41,7 @@ relup update                                        # update everything
 relup remove localsend
 ```
 
-`add` downloads and installs the program straight away. If you already have it, relup says so and updates that copy from then on.
+`add` downloads and installs the program straight away. If you already have it, relup says so: see [Programs you already have](docs/adding-programs.md#programs-you-already-have).
 
 ## Commands
 
@@ -54,7 +55,7 @@ relup remove localsend
 | `relup pin <program> [version]` | Hold a program at its version, or install another version and hold that |
 | `relup unpin <program>` | Release a pinned program |
 | `relup skip <program> <version>` | Pass over one version |
-| `relup change <program>` | Change its file, product, pre-releases or name, or only report new versions |
+| `relup change <program>` | Change its settings: name, command, pre-releases, or only report new versions |
 | `relup info [program]` | Everything about a program; without one, about this system |
 | `relup log [program]` | What relup did lately, or everything it did with one program |
 | `relup token set`, `relup token remove` | Set or remove a GitHub token |

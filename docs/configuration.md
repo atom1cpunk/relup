@@ -2,7 +2,7 @@
 
 Back to the [README](../README.md).
 
-There are no global settings. The choices made for each program are changed with `relup change`, `pin`, `unpin` and `skip`.
+There are no global settings. Each program's settings are changed with `relup change`, `pin`, `unpin` and `skip`.
 
 ## Files
 
@@ -20,7 +20,7 @@ There are no global settings. The choices made for each program are changed with
 
 The standard variables `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME` are followed.
 
-relup keeps one previous copy of `config.json` and `state.json`. If one is damaged, the next command that changes something offers to restore that copy or start again. Nothing is read from relup 0.4.x, which keeps other files in the same folders.
+relup keeps one previous copy of `config.json` and `state.json`. If one is damaged, the next command that changes something offers to restore that copy or start again. A file written by a newer relup is left alone. Nothing is read from relup 0.4.x, which keeps other files in the same folders.
 
 ## GitHub's limit and a token
 

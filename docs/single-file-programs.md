@@ -28,7 +28,7 @@ relup checks for no other library. To find out what's missing:
 
 ## Archives
 
-`.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst` and `.zip`.
+`.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst` and `.zip`. If a release has the same build as `.tar.gz` and `.zip`, relup takes the `.tar.gz`.
 
 - **If the program stands alone**, only the program is installed, as `~/.local/bin/<name>`. ripgrep's archive gives you just `rg`.
 - **If it needs the files around it**, the whole folder goes to `~/.local/share/relup/apps/<name>-<version>/`, with a command in `~/.local/bin` that starts it.

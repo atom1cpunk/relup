@@ -22,7 +22,9 @@ relup only considers files for your system and processor. It takes the first of 
 3. an AppImage
 4. an archive
 
-If several files suit equally, it asks. It remembers the choice as a name pattern (`KeePassXC-{version}-x86_64.AppImage`) and uses it for later releases. `relup change` lets you pick another file.
+If several files suit equally, it asks. It remembers the choice as a name pattern (`KeePassXC-{version}-x86_64.AppImage`) and uses it for later releases. If an archive holds several programs, it remembers the one you picked too. When a later release no longer has your choice, relup asks again.
+
+To pick another of those files, uninstall the program with `relup remove` and add it again; the program's own settings stay. The order above always holds: when there's a package, relup takes the package.
 
 ## Which version
 
@@ -30,20 +32,18 @@ The highest version among the recent releases, not the latest date. Pre-releases
 
 ## Several programs in one repository
 
-Some projects publish several programs from one repository, as [ente-io/ente](https://github.com/ente-io/ente) does. If more than one fits your system, relup asks which one you want. Run `add` again for another.
+Some projects publish several programs from one repository, as [ente-io/ente](https://github.com/ente-io/ente) does. If more than one fits your system, relup asks which one you want. Run `add` again for another; those you have already are marked in the list.
 
 ## The name
 
-A program gets its own name, in relup and as a command: `rg` from ripgrep's archive, `zen` from `zen-x86_64.AppImage`. If that name is already taken in relup, you're asked for another. `relup change` renames a program later.
-
-If the name would hide a command that's already on your system, relup says so. You can install it under another name, or have relup only report new versions.
+A program gets its own name, in relup and as a command: `rg` from ripgrep's archive, `zen` from `zen-x86_64.AppImage`. If that name is already taken in relup, you're asked for another. `relup change` changes the name or the command later, each on its own.
 
 ## Programs you already have
 
-- **A package that's already installed**, from relup 0.4.x, by hand or from Fedora: relup recognises it from the downloaded file, tracks it, and offers the newer version through `dnf` if there is one.
+- **A package that the project publishes too**, installed by relup 0.4.x, by hand or from Fedora: relup recognises it from the downloaded file, tracks it, and offers the newer version through `dnf` if there is one.
 - **A file in `~/.local/bin`** that matches one of the project's recent releases: relup recognises it, says which version it is, and updates it if it's older.
 - **Any other file there with that name**: relup asks before replacing it. `--yes` doesn't answer that question.
-- **A program installed elsewhere or in another way**, for example Fedora's package when the project publishes only a single file: relup can't update that copy. It offers to only report new versions.
+- **A program installed elsewhere or in another way**, for example Fedora's package when the project publishes none: relup leaves it alone, and installs and tracks nothing. It says where the program is and, for a package, how to uninstall it. If you want GitHub's version, uninstall that one first, then add the program again.
 
 ## If a project moves
 

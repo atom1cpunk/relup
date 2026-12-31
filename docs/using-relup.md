@@ -8,9 +8,9 @@ A program is named as `relup list` shows it (`localsend`), or by its repository 
 
 - **`relup list`** shows each program's repository, installed version, the newest version known, and when that was last checked. It doesn't ask GitHub, so it works offline.
 - **`relup check`** asks GitHub what's new for every program. It changes nothing. Offline, or at GitHub's limit, it shows the saved answers with their age.
-- **`relup info <program>`** shows everything about one program: its choices, what's installed, every file relup manages for it, and whether the download matched GitHub's digest. **`relup info`** alone shows your system and where relup keeps its files.
+- **`relup info <program>`** shows everything about one program: its settings, what's installed, every file relup manages for it, and whether the download matched GitHub's digest. **`relup info`** alone shows your system and where relup keeps its files.
 
-A `-` means "none" or "not known".
+Programs are sorted by name. A `-` means "none" or "not known".
 
 ## Updating
 
@@ -20,6 +20,14 @@ If you answer no to `dnf`, those packages stay as they are, and relup says which
 
 A named program that isn't installed is offered. relup never replaces a version with an older one by itself.
 
+### Programs that update themselves
+
+If a program's own file has changed since relup installed it, `update` leaves it alone, says so once, and only reports new versions from then on. relup can't tell whether the program or you changed it. To let relup install new versions over it, run `relup change <program>` and turn installing on again.
+
+### Something else in a program's place
+
+If you put your own link where relup had put a program, or your own file where relup had put a link or starter script, `update` asks before replacing it. `--yes` doesn't answer that question: the program is skipped, and named at the end with what to run. `relup remove` leaves your link or file alone.
+
 ## Holding a version
 
 - **`relup pin gum`** holds gum at the installed version. **`relup pin gum 2.0.0`** installs 2.0.0, older or newer, and holds it. `update` leaves a pinned program alone.
@@ -28,17 +36,16 @@ A named program that isn't installed is offered. relup never replaces a version 
 
 A pin holds back relup only. If your distribution also provides the package, the system's own updates can still change it.
 
-## Changing a program's choices
+## Changing a program's settings
 
 `relup change <program>` asks what to change:
 
-- **The file**: another file of the newest release, such as an AppImage instead of an `.rpm`.
-- **The program in the repository**, when it publishes several.
+- **The name in relup.** No file changes, and the command stays as it is.
 - **Pre-releases**: follow them or not.
-- **The name**, and with it the command.
 - **New versions**: install them, or only report them.
+- **The command**: the name you start the program by. Packages don't have this choice.
 
-A new file is downloaded and checked before anything changes. When a package is involved, the old one is uninstalled before the new one is installed, so you never have both. The program's settings stay.
+It installs nothing. If relup asked which file to take and you want another one, uninstall the program and add it again. For another program from the same repository, just add it.
 
 ## Removing
 
@@ -65,8 +72,8 @@ relup doesn't see why `dnf` failed, so a no to `dnf` looks like any other failur
 Without a terminal, relup asks nothing. An ordinary question takes its default; anything that needs a person is skipped and reported.
 
 - **Packages are never installed or removed without a person**, because `dnf` asks for a password and a confirmation. Single files and archives are, except an AppImage that needs a package you don't have (see [AppImages](single-file-programs.md#appimages)).
-- **`--yes`** answers yes to ordinary questions, such as adding a menu entry. `relup remove --yes` uninstalls. It doesn't choose from a list, replace a file relup doesn't recognise, or accept a repository's new owner.
-- **`--quiet`** shows only errors and the final summary.
+- **`--yes`** answers yes to ordinary questions, such as adding a menu entry. `relup remove --yes` uninstalls. It doesn't choose from a list, replace a file or link relup doesn't recognise, or accept a repository's new owner.
+- **`--quiet`** shows only errors, the final summary, and when an installed file had no digest.
 
 When the output is piped, `list`, `check` and `update` write one line per program, its fields separated by tabs, with no header:
 
