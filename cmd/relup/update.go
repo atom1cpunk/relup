@@ -440,7 +440,8 @@ func (r *updateRun) prepareAll(ctx context.Context, us []*updating) {
 			continue
 		}
 		var code int
-		if !u.installed() && u.isPackage() {
+		// A file relup installed counts as installed, and is replaced too.
+		if u.have.Package == "" && u.isPackage() {
 			var ok bool
 			if u.file, ok, code = r.fileForPackage(ctx, r.in, u.p, u.n.recent, r.t); ctx.Err() != nil {
 				return

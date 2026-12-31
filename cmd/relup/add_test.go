@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -208,5 +209,152 @@ func TestArchivedMarked(t *testing.T) {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("the results are %q, want %q", stderr, want)
 		}
+	}
+}
+
+// rollingRepo has a rolling build for this system, and with final a normal
+// release too.
+func rollingRepo(final bool) githubtest.Repo {
+	rs := []githubtest.Release{{ID: 9, TagName: "nightly", Name: "Nightly", PublishedAt: testNow, Assets: []githubtest.Asset{{ID: 9, Name: "vim-linux-amd64", Data: []byte(script1)}}}}
+	if final {
+		rs = append(rs, githubtest.Release{ID: 8, TagName: "v1", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 8, Name: "vim-linux-amd64", Data: []byte(script2)}}})
+	}
+	return githubtest.Repo{ID: 90, Owner: "o", Name: "vim", Releases: rs}
+}
+
+// TestAddRollingOnly checks that the reason is said, and nothing is watched.
+func TestAddRollingOnly(t *testing.T) {
+	w := newWorld(t)
+	w.gh.AddRepo(rollingRepo(false))
+	code, _, stderr := w.run("add", "o/vim")
+	if !strings.Contains(stderr, "only a rolling build for this system (") || w.watched() != "" {
+		t.Errorf("add = %d, %q; want it to say that rolling builds aren't supported", code, stderr)
+	}
+}
+
+// TestAddRollingLink checks that a link to a rolling build says why it's refused.
+func TestAddRollingLink(t *testing.T) {
+	w := newWorld(t)
+	w.gh.AddRepo(rollingRepo(true))
+	code, _, stderr := w.run("add", "https://github.com/o/vim/releases/tag/nightly")
+	if code != exitFailure || !strings.Contains(stderr, "the link is to nightly, a rolling build") {
+		t.Errorf("add = %d, %q; the release linked to has vim-linux-amd64", code, stderr)
+	}
+}
+
+// TestStopWhilePackageReplacesFile checks that a stop while dnf works still
+// ends with the file gone that the package replaces.
+func TestStopWhilePackageReplacesFile(t *testing.T) {
+	w, file := hidingWorld(t, "", "install")
+	started := filepath.Join(w.home, "started")
+	w.replaceTool("dnf5", strings.Replace(fakeDNF, "shift\nfor file", "touch '"+started+"'; sleep 1; shift\nfor file", 1))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for range 1000 {
+			if _, err := os.Stat(started); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	f, err := os.Open(w.put(filepath.Join(w.home, "answers"), "y\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	w.person = true
+	_, _, stderr := w.runCtx(ctx, f, "add", "o/send")
+	if _, st := w.installed("send"); st.Package != "send_app" {
+		t.Fatalf("add said %q; the package isn't recorded: %+v", stderr, st)
+	}
+	_, again := w.answer("y\ny\n", "add", "o/send")
+	_, update := w.answer("y\ny\n", "update", "send")
+	if _, err := os.Lstat(file); err == nil {
+		t.Errorf("the package is installed and %s still hides it\nadd, stopped: %q\nadd again: %q\nupdate: %q", file, stderr, again, update)
+	}
+}
+
+// TestUpdateReplacesRecordedFile checks that update asks about a file relup
+// installed itself, when the settings were lost and the package comes now.
+func TestUpdateReplacesRecordedFile(t *testing.T) {
+	w := newWorld(t)
+	w.vars["PATH"] = w.dirs().Bin
+	w.release(5, "send", "1.18.0", "send-linux-amd64", script1)
+	w.mustAdd("send")
+	if err := os.Remove(w.dirs().ConfigFile()); err != nil {
+		t.Fatal(err)
+	}
+	w.gh.AddRepo(githubtest.Repo{ID: 5, Owner: "o", Name: "send", Releases: []githubtest.Release{
+		{ID: 51, TagName: "v1.19.1", PublishedAt: testNow.Add(time.Hour), Assets: []githubtest.Asset{
+			{ID: 510, Name: "Send-1.19.1-linux-x86-64.rpm", Data: []byte(thisPackage)}}}}})
+	w.fakeTools("", "refuse")
+	_, stderr := w.answer("y\n", "add", "o/send")
+	w.fakeTools("", "install")
+	code, stderr2 := w.answer("y\ny\n", "update", "send")
+	_, st := w.installed("send")
+	if _, err := os.Lstat(filepath.Join(w.dirs().Bin, "send")); st.Package == "send_app" && err == nil {
+		t.Errorf("update = %d; the package is installed and the file still hides it\nadd: %q\nupdate: %q", code, stderr, stderr2)
+	}
+}
+
+// TestReplacedFileTakesItsMenu checks that the menu entry goes with an AppImage that
+// updated itself, when the settings were lost and its package replaces it.
+func TestReplacedFileTakesItsMenu(t *testing.T) {
+	w := newWorld(t)
+	w.vars["PATH"] = w.dirs().Bin
+	one, two := string(elfHeader(true)), string(elfHeader(true))+"2"
+	rel := func(id int64, tag string, h int, file, data string) githubtest.Release {
+		return githubtest.Release{ID: id, TagName: tag, PublishedAt: testNow.Add(time.Duration(h) * time.Hour), Assets: []githubtest.Asset{{ID: id, Name: file, Data: []byte(data)}}}
+	}
+	r1, r2 := rel(1, "v1", 0, "send-x86_64.AppImage", one), rel(2, "v2", 1, "send-x86_64.AppImage", two)
+	r3 := rel(3, "v1.19.1", 2, "Send-1.19.1-linux-x86-64.rpm", thisPackage)
+	r3.TagName = "v3"
+	r3.Assets[0].Name = "send-3-linux-x86-64.rpm"
+	w.gh.AddRepo(githubtest.Repo{ID: 5, Owner: "o", Name: "send", Releases: []githubtest.Release{r1}})
+	if code, stderr := w.answer("y\n", "add", "o/send"); code != exitOK {
+		t.Fatalf("add = %d, %q", code, stderr)
+	}
+	_, st := w.installed("send")
+	if st.Menu.Path == "" {
+		t.Fatalf("no menu entry: %+v", st)
+	}
+	w.put(filepath.Join(w.dirs().Bin, "send"), two)
+	if err := os.Remove(w.dirs().ConfigFile()); err != nil {
+		t.Fatal(err)
+	}
+	w.gh.AddRepo(githubtest.Repo{ID: 5, Owner: "o", Name: "send", Releases: []githubtest.Release{r3, r2, r1}})
+	w.fakeTools("", "install")
+	code, stderr := w.answer("y\n", "add", "o/send")
+	if _, err := os.Lstat(filepath.Join(w.dirs().Bin, "send")); err == nil {
+		t.Fatalf("add = %d, %q; the file is still there", code, stderr)
+	}
+	if _, err := os.Lstat(st.Menu.Path); err == nil {
+		t.Errorf("add = %d, %q; the menu entry %s is left, for a program that is gone", code, stderr, st.Menu.Path)
+	}
+}
+
+// TestKeptFileKeepsItsMenu checks that relup still knows its menu entry of a
+// program that updated itself, when it's added again after the settings were
+// lost.
+func TestKeptFileKeepsItsMenu(t *testing.T) {
+	w := newWorld(t)
+	w.vars["PATH"] = w.dirs().Bin
+	one, two := string(elfHeader(true)), string(elfHeader(true))+"2"
+	rel := func(id int64, tag, data string) githubtest.Release {
+		return githubtest.Release{ID: id, TagName: tag, PublishedAt: testNow.Add(time.Duration(id) * time.Hour), Assets: []githubtest.Asset{{ID: id, Name: "send-x86_64.AppImage", Data: []byte(data)}}}
+	}
+	w.gh.AddRepo(githubtest.Repo{ID: 5, Owner: "o", Name: "send", Releases: []githubtest.Release{rel(1, "v1", one)}})
+	w.answer("y\n", "add", "o/send")
+	_, before := w.installed("send")
+	w.put(filepath.Join(w.dirs().Bin, "send"), two)
+	if err := os.Remove(w.dirs().ConfigFile()); err != nil {
+		t.Fatal(err)
+	}
+	w.gh.AddRepo(githubtest.Repo{ID: 5, Owner: "o", Name: "send", Releases: []githubtest.Release{rel(2, "v2", two), rel(1, "v1", one)}})
+	code, stderr := w.answer("y\n", "add", "o/send")
+	if _, st := w.installed("send"); code != exitOK || before.Menu.Path == "" || st.Version != "2" || st.Menu != before.Menu {
+		t.Errorf("add = %d, %q; recorded %+v, want the menu entry %+v kept", code, stderr, st, before.Menu)
 	}
 }

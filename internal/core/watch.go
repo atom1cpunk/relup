@@ -29,33 +29,42 @@ type News struct {
 }
 
 // LookAtProject returns the news of a watched project. st is its record, nil
-// when there is none yet: then nothing is news. An answer that was shown before,
-// and a saved one used because GitHub gave none, leave the record as it is,
-// so the same releases are news again.
+// when there is none yet: then nothing is news. What was news stays news until
+// an answer from at least WatchAge later is shown, whoever asked for the ones
+// in between; a saved answer used because GitHub gave none doesn't count.
 func LookAtProject(ctx context.Context, s *github.Session, w store.Watched, st *store.WatchedState) (News, error) {
 	releases, _, from, err := s.Releases(ctx, w.RepoID, 1)
 	if err != nil {
 		return News{}, err
 	}
 	n := News{Project: w, From: from}
+	for _, r := range releases {
+		if r.Owner != "" {
+			n.Project.Owner, n.Project.Repo = r.Owner, r.Repo
+			break
+		}
+	}
+	releases = shown(releases, w.Prereleases)
+	// Only of those shown: a pre-release keeps its date when it becomes the
+	// final release, which is news then.
 	var newest time.Time
 	for _, r := range releases {
 		if r.Published.After(newest) {
 			newest = r.Published
-			if r.Owner != "" {
-				n.Project.Owner, n.Project.Repo = r.Owner, r.Repo
-			}
 		}
 	}
 	switch {
 	case st == nil:
 		n.Seen = store.WatchedState{RepoID: w.RepoID, Checked: from.Saved, Latest: newest, Seen: newest}
-	case from.Problem == nil && from.Saved.After(st.Checked):
+	case from.Problem == nil && from.Saved.Sub(st.Checked) >= WatchAge:
 		n.Seen = store.WatchedState{RepoID: w.RepoID, Checked: from.Saved, Latest: newest, Seen: st.Latest}
 	default:
 		n.Seen = *st
+		if from.Problem == nil {
+			n.Seen.Latest = newest
+		}
 	}
-	for _, r := range shown(releases, w.Prereleases) {
+	for _, r := range releases {
 		if r.Published.After(n.Latest.Published) {
 			n.Latest = r
 		}

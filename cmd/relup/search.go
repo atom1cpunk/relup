@@ -25,10 +25,12 @@ type wanted struct {
 // parseWanted reads a github.com link, owner/repo, or a name to search for,
 // which may have several words.
 func parseWanted(typed string) (wanted, error) {
-	if owner, repo, ok := github.ParseRef(typed); ok {
+	owner, repo, ok := github.ParseRef(typed)
+	// Several arguments can still read as one link, with a space in its path.
+	if ok && len(strings.Fields(typed)) == 1 {
 		return wanted{owner: owner, name: repo}, nil
 	}
-	if strings.Contains(typed, "/") {
+	if ok || strings.Contains(typed, "/") {
 		return wanted{}, fmt.Errorf("%q isn't a github.com link, owner/repo or a program's name", safetext.Line(typed))
 	}
 	words, err := github.SearchWords(typed)
@@ -100,13 +102,17 @@ func (a *app) search(ctx context.Context, words string, find finder) (github.Rep
 // to fit.
 func resultLine(r core.Result) string {
 	line, end := r.Repo.Owner+"/"+r.Repo.Name, ""
-	switch {
-	case r.Repo.Archived && !r.HasFile:
-		end = " (archived, no file for this system)"
-	case r.Repo.Archived:
-		end = " (archived)"
-	case !r.HasFile:
-		end = " (no file for this system)"
+	var notes []string
+	if r.Repo.Archived {
+		notes = append(notes, "archived")
+	}
+	if r.NoAnswer {
+		notes = append(notes, "GitHub didn't say what files it has")
+	} else if !r.HasFile {
+		notes = append(notes, "no file for this system")
+	}
+	if len(notes) > 0 {
+		end = " (" + strings.Join(notes, ", ") + ")"
 	}
 	about := []rune(safetext.Line(r.Repo.Description))
 	left := maxResultLine - len(line) - len(end) - len(": ")

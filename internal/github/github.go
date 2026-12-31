@@ -103,6 +103,13 @@ type UnavailableError struct {
 	Err     error
 }
 
+// OneAnswerFailed reports whether err is GitHub failing to answer one request,
+// so that others may still work: not a rate limit, nor being offline.
+func OneAnswerFailed(err error) bool {
+	var u *UnavailableError
+	return errors.As(err, &u) && !u.Offline
+}
+
 func (e *UnavailableError) Error() string {
 	if e.Offline {
 		cause := e.Err

@@ -475,6 +475,16 @@ func (in *Installer) FindExisting(ctx context.Context, p store.Program, releases
 	if !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
 		return Existing{Found: true}, nil
 	}
+	// A program that updated itself isn't the file recorded, but the menu entry
+	// relup added is still its own.
+	s, _, err := store.LoadState(in.dirs)
+	if err != nil {
+		return Existing{}, err
+	}
+	var menu store.MenuEntry
+	if st, ok := s.Program(p); ok && st.RepoID != 0 && st.Command == command {
+		menu = st.Menu
+	}
 	if _, err := in.checkProgram(command); err != nil {
 		return Existing{Found: true}, nil //nolint:nilerr // it isn't a program that runs here
 	}
@@ -490,7 +500,7 @@ func (in *Installer) FindExisting(ctx context.Context, p store.Program, releases
 		here := FilesFor(assetNames(r), t)
 		for _, a := range r.Assets {
 			if strings.EqualFold(a.Digest, "sha256:"+sum) && slices.Contains(here, a.Name) {
-				return Existing{Found: true, From: Candidate{Release: r, Version: ver, File: FileChoice{File: a.Name}}, state: store.ProgramState{Name: p.Name, Command: command}}, nil
+				return Existing{Found: true, From: Candidate{Release: r, Version: ver, File: FileChoice{File: a.Name}}, state: store.ProgramState{Name: p.Name, Command: command, Menu: menu}}, nil
 			}
 		}
 	}
@@ -528,7 +538,7 @@ func (in *Installer) Adopt(p store.Program, e Existing) error {
 		in.log(p).Printf("already installed: %s %s, by relup", filepath.Join(in.dirs.Bin, p.CommandName()), c.Version)
 		return nil
 	}
-	st := store.ProgramState{Name: p.Name, RepoID: p.RepoID, Product: p.Product, Version: c.Version, Released: c.Release.Published, Installed: in.now, Command: filepath.Join(in.dirs.Bin, p.CommandName()), File: c.File.File}
+	st := store.ProgramState{Name: p.Name, RepoID: p.RepoID, Product: p.Product, Version: c.Version, Released: c.Release.Published, Installed: in.now, Command: filepath.Join(in.dirs.Bin, p.CommandName()), File: c.File.File, Menu: e.state.Menu}
 	for _, a := range c.Release.Assets {
 		if a.Name == c.File.File {
 			st.SHA256 = strings.ToLower(strings.TrimPrefix(a.Digest, "sha256:"))

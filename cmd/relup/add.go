@@ -104,6 +104,9 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 	products := core.Products(releases, t)
 	options := addOptions(cfg, repo, core.Choosable(products))
 	if len(options) == 0 {
+		if i := slices.IndexFunc(products, func(p core.Product) bool { return p.Rolling && p.HasFile }); i >= 0 {
+			return a.fail("%s has only a rolling build for this system (%s), and those aren't supported", full, safetext.Line(products[i].Name)), ""
+		}
 		return a.watchInstead(ctx, l, s, repo), ""
 	}
 	several := len(options) > 1
@@ -111,7 +114,10 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 	if tag != "" {
 		// The link says which program is meant: never another of the
 		// repository's.
-		prefix, _, _, _ := core.SplitTag(tag)
+		prefix, _, rolling, _ := core.SplitTag(tag)
+		if rolling {
+			return a.fail("the link is to %s, a rolling build, and those aren't supported", safetext.Line(tag)), ""
+		}
 		options = slices.DeleteFunc(options, func(o addOption) bool { return o.prefix() != prefix })
 		if len(options) == 0 {
 			return a.fail("the link is to %s, and no recent release of that program has a file for this system", safetext.Line(tag)), ""

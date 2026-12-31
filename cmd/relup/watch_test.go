@@ -280,3 +280,58 @@ func TestWatchRenamed(t *testing.T) {
 		t.Errorf("unwatch mobile = %d, %q", code, stderr)
 	}
 }
+
+// TestWatchPromoted checks that a pre-release that was left out is news once
+// it's the final release: GitHub keeps its date.
+func TestWatchPromoted(t *testing.T) {
+	w := newWorld(t)
+	w.vars["PATH"] = w.dirs().Bin
+	publish := func(v2, pre bool) {
+		rs := []githubtest.Release{{ID: 1, TagName: "v1", PublishedAt: testNow, Assets: []githubtest.Asset{{ID: 1, Name: "phone.apk", Data: []byte("a")}}}}
+		if v2 {
+			rs = append([]githubtest.Release{{ID: 2, TagName: "v2", Prerelease: pre, PublishedAt: testNow.Add(24 * time.Hour), Assets: []githubtest.Asset{{ID: 2, Name: "phone.apk", Data: []byte("b")}}}}, rs...)
+		}
+		w.gh.AddRepo(githubtest.Repo{ID: 80, Owner: "o", Name: "phone", Releases: rs})
+	}
+	publish(false, false)
+	if code, _, stderr := w.run("watch", "o/phone"); code != exitOK {
+		t.Fatalf("watch o/phone = %d, %q", code, stderr)
+	}
+	publish(true, true) // day 1: v2 as a pre-release, left out
+	if got := w.news(48 * time.Hour); !strings.Contains(got, "\tv1\t") {
+		t.Fatalf("watch with a pre-release = %q, want v1", got)
+	}
+	publish(true, false) // day 3: the same release is final now
+	if got := w.news(96 * time.Hour); !strings.Contains(got, "\tv2\t") || !strings.HasSuffix(got, "\t1\n") {
+		t.Errorf("watch once v2 is final = %q, want v2 as 1 new release: it was never shown", got)
+	}
+}
+
+// TestWatchWithinTheHour checks that another command asking GitHub in between
+// doesn't end the news.
+func TestWatchWithinTheHour(t *testing.T) {
+	w := watchWorld(t, "v1")
+	w.run("watch", "o/phone")
+	w.releasePhone(1, "v2", "v1")
+	first := w.news(3 * time.Hour)
+	w.later = 3*time.Hour + 10*time.Minute
+	w.run("add", "o/phone")
+	if got := w.news(3*time.Hour + 20*time.Minute); got != first {
+		t.Errorf("watch 20 minutes later = %q, want %q", got, first)
+	}
+}
+
+// TestPinLeavesWatchList checks that a program pin installs is off the watch list.
+func TestPinLeavesWatchList(t *testing.T) {
+	w := packageWorld(t, "", "refuse")
+	w.run("watch", "o/send")
+	w.answer("", "add", "o/send")
+	w.fakeTools("", "install")
+	code, stderr := w.answer("y\n", "pin", "send", "1.19.1")
+	if _, st := w.installed("send"); code != exitOK || st.Package != "send_app" {
+		t.Fatalf("pin = %d, %q", code, stderr)
+	}
+	if w.watched() != "" {
+		t.Errorf("after pin installed send, watched %q, want nothing; it said %q", w.watched(), stderr)
+	}
+}

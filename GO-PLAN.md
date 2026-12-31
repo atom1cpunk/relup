@@ -139,7 +139,7 @@ After a failure relup names its log, and for a package the package tool's log to
 
 Projects the user only wants news of, for any kind of device. relup installs and downloads nothing for them, and doesn't look at what's on the system.
 
-- A project goes there when the user chooses that, or by itself, with a line saying so, when none of its recent releases has a file for this system. A pre-release that has one is offered first (§3.4).
+- A project goes there when the user chooses that, or by itself, with a line saying so, when none of its recent releases has a file for this system. A pre-release that has one is offered first (§3.4); a rolling build isn't supported, and that's said instead.
 - A project is in one place only: `watch` refuses one that's among the tracked programs, and one that gets installed leaves the watch list, with a line saying so.
 - It reads like a news feed: what was released since the user last looked, then each project's latest release from before that. One line per project: name, version, date, link, and how many more releases there were. No versions are compared, no products chosen, no release notes shown.
 - Pre-releases are left out, unless the project publishes nothing else. If it publishes both, `watch` asks when it's added, default no. Those shown are marked.

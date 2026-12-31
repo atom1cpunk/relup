@@ -66,17 +66,15 @@ func (a *app) fileForPackage(ctx context.Context, in *core.Installer, p store.Pr
 	return file, yes, exitOK
 }
 
-// removeReplaced removes the file that fileForPackage asked about, if any.
+// removeReplaced removes the file that fileForPackage asked about, if any. The
+// package is in place by now, so a stop doesn't keep it from finishing: the
+// file would hide the package.
 func (a *app) removeReplaced(ctx context.Context, in *core.Installer, p store.Program, file core.Existing) int {
 	if !file.Found {
 		return exitOK
 	}
 	path := filepath.Join(a.dirs.Bin, p.CommandName())
-	if err := in.RemoveReplaced(ctx, p, file); err != nil {
-		if ctx.Err() != nil {
-			a.say("%s is still there, and hides the package.\n", path)
-			return exitFailure // stopped: main's exit code says how
-		}
+	if err := in.RemoveReplaced(context.WithoutCancel(ctx), p, file); err != nil {
 		return a.fail("%s is still there, and hides the package: %v", path, err)
 	}
 	a.say("Removed %s: the package replaces it.\n", path)

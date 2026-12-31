@@ -14,6 +14,10 @@ import (
 // one given, older or newer, and holds it there. A version that couldn't be
 // installed isn't pinned; one that was skipped no longer is.
 func cmdPin(ctx context.Context, a *app, args []string) int {
+	return a.unwatchInstalled(ctx, a.pin(ctx, args))
+}
+
+func (a *app) pin(ctx context.Context, args []string) int {
 	want := ""
 	if len(args) > 1 {
 		var err error

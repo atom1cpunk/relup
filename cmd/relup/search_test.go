@@ -123,3 +123,35 @@ func TestAddOneRef(t *testing.T) {
 		}
 	}
 }
+
+// TestTwoLinks checks that a second link is never left out unsaid.
+func TestTwoLinks(t *testing.T) {
+	for _, cmd := range []string{"add", "watch"} {
+		w := searchWorld(t)
+		code, _, stderr := w.run(cmd, "https://github.com/d/my-tool/", "https://github.com/b/my-tool-gui")
+		if code != exitFailure || strings.Contains(stderr, "Installed") || strings.Contains(stderr, "Watching") {
+			t.Errorf("%s with two links = %d, %q; want it refused, not one link left out", cmd, code, stderr)
+		}
+	}
+}
+
+// TestSearchOneFails checks that one result GitHub gives no answer about doesn't
+// keep the others from being shown.
+func TestSearchOneFails(t *testing.T) {
+	w := searchWorld(t)
+	w.stdin = "\n"
+	w.gh.SetDelay(100 * time.Millisecond)
+	go func() {
+		for w.gh.Started() < 2 { // the search, then a/My-Tool, which isn't the one wanted
+			time.Sleep(time.Millisecond)
+		}
+		w.gh.FailNext(1, http.StatusBadGateway)
+	}()
+	code, _, stderr := w.run("add", "my tool")
+	if !strings.Contains(stderr, "d/my-tool") {
+		t.Errorf("add = %d, %q; want the results that GitHub answered for", code, stderr)
+	}
+	if !strings.Contains(stderr, "a/My-Tool (GitHub didn't say what files it has)") {
+		t.Errorf("add = %d, %q; want the one without an answer marked", code, stderr)
+	}
+}
