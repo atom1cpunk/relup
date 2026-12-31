@@ -143,6 +143,7 @@ Projects the user only wants news of, for any kind of device. relup installs and
 - It reads like a news feed: what was released since the user last looked, then each project's latest release from before that. One line per project: name, version, date, link, and how many more releases there were. No versions are compared, no products chosen, no release notes shown.
 - Pre-releases are left out, unless the project publishes nothing else.
 - It's separate from the tracked programs. GitHub is asked only when the list is opened, never by `check` or `update`, so the programs come first. A project GitHub gave no answer for is named, and doesn't count as looked at.
+- An answer younger than an hour is used again, with its age shown, and the list stays as it was: what was new is still new. A project just added is asked about at once.
 
 ### 3.9 Systems
 
