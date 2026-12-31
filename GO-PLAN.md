@@ -185,7 +185,7 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 | 3. Simplify (built 2026-12-22) | the signature and key code deleted, `--debug` and `log` dropped, code comments pointing at this plan; the digest check in place, with tests |
 | 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update, remove, pin, skip and change (built 2026-12-22); 4d self-update (built 2026-12-22); 4e the log and `--debug` (built 2026-12-22) | done: **`v0.5.0-alpha.1`** released 2026-12-26, for daily use |
 | 4f. Repairs: the bugs found after `alpha.1`, together with the work since then; and less to go wrong: `change` only for settings, the distribution's copies left alone | done: **`v0.5.0-alpha.2`** released 2026-12-31 |
-| 5. 5a search by name (built 2026-12-31); 5b a link to one release, compressed programs, a single file that hides the project's package (built 2026-12-31); 5c the watch list (built 2026-12-31) | the next alpha |
+| 5. 5a search by name (built 2026-12-31); 5b a link to one release, compressed programs, a single file that hides the project's package (built 2026-12-31); 5c the watch list (built 2026-12-31) | done 2026-12-31, checked on Fedora; no release of its own: it goes out with the next alpha |
 | 6. Debian, Ubuntu, Mint, Arch | the next alpha, checked on each |
 | 7. TUI: design agreed with the user first; its own lines in the log (opened, closed, choices, crashes), never raw keystrokes | **`v0.5.0-beta.1`** |
 | 8. Fixes from daily use, then docs | **`v0.5.0`**; `go` takes over `main` and the Bash version is retired |
