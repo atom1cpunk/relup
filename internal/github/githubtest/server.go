@@ -14,8 +14,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -140,6 +142,7 @@ func NewServer(t testing.TB) *Server {
 	api.HandleFunc("GET /repositories/{id}/releases/assets/{asset}", s.api(s.assetByID))
 	api.HandleFunc("GET /repos/{owner}/{repo}", s.api(s.repoByName))
 	api.HandleFunc("GET /repos/{owner}/{repo}/releases", s.api(s.releasesByName))
+	api.HandleFunc("GET /search/repositories", s.api(s.search))
 	api.HandleFunc("GET /rate_limit", s.rateLimit)
 	api.HandleFunc("/", notFoundOn("api"))
 	assets := http.NewServeMux()
@@ -279,29 +282,33 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, server string, an
 		Accept: r.Header.Get("Accept"), Authorization: r.Header.Get("Authorization"),
 		IfNoneMatch: r.Header.Get("If-None-Match"),
 	}
-	defer func() {
+	// Before the answer goes out: a test may look as soon as it has it.
+	record := func(status int) {
+		rec.Status = status
 		s.mu.Lock()
 		s.requests = append(s.requests, rec)
 		s.mu.Unlock()
-	}()
+	}
 	s.mu.Lock()
 	s.faults.started++
 	n := s.faults.started
 	s.mu.Unlock()
 	if !s.wait(r, n) {
+		record(0)
 		return
 	}
 	if s.takeDrop() {
+		record(0)
 		dropConnection(w)
 		return
 	}
 	if status, ok := s.takeFail(server); ok {
-		rec.Status = status
+		record(status)
 		writeJSON(w, status, message{http.StatusText(status)})
 		return
 	}
 	status, v := answer()
-	rec.Status = status
+	record(status)
 	if loc, ok := v.(redirect); ok {
 		http.Redirect(w, r, string(loc), status)
 		return
@@ -404,6 +411,30 @@ func unix(t time.Time) int64 {
 
 // A redirect is an answer that sends the client to another address.
 type redirect string
+
+// search finds the repositories that have every word of q in their owner,
+// name or description, in the order of their IDs; GitHub's qualifiers
+// ("in:name") are left out of the words.
+func (s *Server) search(r *http.Request) (int, any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, err := strconv.Atoi(r.URL.Query().Get("per_page"))
+	if err != nil {
+		n = 30
+	}
+	items := []any{}
+	for _, id := range slices.Sorted(maps.Keys(s.repos)) {
+		repo := s.repos[id]
+		text, found := strings.ToLower(repo.Owner+" "+repo.Name+" "+repo.Description), true
+		for word := range strings.FieldsSeq(r.URL.Query().Get("q")) {
+			found = found && (strings.Contains(word, ":") || strings.Contains(text, strings.ToLower(word)))
+		}
+		if found && len(items) < n {
+			items = append(items, s.repoJSON(repo))
+		}
+	}
+	return http.StatusOK, map[string]any{"total_count": len(items), "items": items}
+}
 
 func (s *Server) repoByID(r *http.Request) (int, any) {
 	repo, ok := s.findByID(r.PathValue("id"))

@@ -61,7 +61,7 @@ func (a *app) programs() (store.Config, bool, int) {
 		return cfg, false, a.fail("%v", err)
 	}
 	if len(cfg.Programs) == 0 {
-		a.say("No programs yet: add one with '%s add <link | owner/repo>'.\n", name)
+		a.say("No programs yet: add one with '%s add <name | link | owner/repo>'.\n", name)
 		return cfg, false, exitOK
 	}
 	cfg.Programs = byName(cfg.Programs)

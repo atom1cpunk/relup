@@ -18,8 +18,8 @@ import (
 	"github.com/atom1cpunk/relup/internal/system"
 )
 
-// cmdAdd adds a program from a github.com link or owner/repo (no search
-// yet), and installs it. It asks about the product or the file only when
+// cmdAdd adds a program from a github.com link, owner/repo, or a name to
+// search for, and installs it. It asks about the product or the file only when
 // it's unclear, and without a person that's exit 3. A program that is tracked
 // already but isn't installed (its download failed, the user said no to the
 // package tool, or the copy that was kept is gone) is installed.
@@ -51,9 +51,17 @@ func cmdAdd(ctx context.Context, a *app, args []string) int {
 // add is cmdAdd for a program that isn't tracked yet. For one that is, but
 // isn't installed, it only returns its name, as notInstalled.
 func (a *app) add(ctx context.Context, args []string) (code int, notInstalled string) {
-	owner, repoName, ok := github.ParseRef(args[0])
-	if !ok {
-		return a.fail("%q isn't a github.com link or owner/repo (searching by name comes in a later version)", safetext.Line(args[0])), ""
+	typed := strings.Join(args, " ") // a name may have several words
+	owner, repoName, isRef := github.ParseRef(typed)
+	var words string
+	if !isRef {
+		if strings.Contains(typed, "/") {
+			return a.fail("%q isn't a github.com link, owner/repo or a program's name", safetext.Line(typed)), ""
+		}
+		var err error
+		if words, err = github.SearchWords(typed); err != nil {
+			return a.fail("%v", err), ""
+		}
 	}
 	t, sys, err := a.target()
 	if err != nil {
@@ -79,14 +87,27 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 			a.tokenNotes(s, hasToken)
 		}
 	}()
-	repo, from, err := s.RepoByName(ctx, owner, repoName)
-	if err == nil {
-		err = offline(from)
+	var repo github.Repo
+	if isRef {
+		var from github.From
+		repo, from, err = s.RepoByName(ctx, owner, repoName)
+		if err == nil {
+			err = offline(from)
+		}
+	} else {
+		repo, err = a.search(ctx, s, words, t)
 	}
 	var nf *github.NotFoundError
 	switch {
 	case ctx.Err() != nil:
 		return exitFailure, ""
+	case errors.Is(err, errNoPerson), errors.Is(err, errCancelled):
+		code, _ := a.answered(err)
+		return code, ""
+	case err == nil && repo.ID == 0:
+		return a.fail("GitHub finds nothing for %s", words), ""
+	case err != nil && !isRef:
+		return a.fail("searching needs GitHub: %v", err), ""
 	case errors.As(err, &nf):
 		return a.fail("%s/%s doesn't exist on GitHub", owner, repoName), ""
 	case err != nil:

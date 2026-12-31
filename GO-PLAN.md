@@ -62,8 +62,8 @@ These rules prevent accidents. They aren't more security layers.
 
 ### 3.3 Adding a program
 
-- `add` takes a GitHub link, `owner/repo`, or a name to search for (phase 5).
-- **Search:** programs with a file for this system come first, then exact names, then GitHub's order. A person always picks; there's no default and scripts can't pick.
+- `add` takes a GitHub link, `owner/repo`, or a name to search for.
+- **Search:** GitHub's first 10 results, READMEs searched too. Programs with a file for this system come first, then exact names, then GitHub's order; those without a file are marked. A person always picks; there's no default and scripts can't pick.
 - **Several products in one repository** (Ente Auth, Ente Photos) are told apart by their tag prefix. relup asks only if more than one fits this system. Products already tracked count too, and are marked in the list.
 - **Choosing the file:** for this system and processor only. The system's own package format first (§1); only without one a plain program, an AppImage, an archive, in that order. One build in two kinds of archive isn't unclear: `.tar.gz` is taken. relup asks only when it's truly unclear, and remembers the choice for later releases: the file as a name pattern, a program in an archive by its path there. It asks again when that program is gone. Files with the same SHA-256 are one file.
 - **Its name** is the program's own, in relup and as a command: `zen` from `zen-x86_64.AppImage`, `rg` from inside ripgrep's archive. The repository's name is used only when the file doesn't show one. There are no rules for single programs: a name that isn't nice is the user's to change.
@@ -183,7 +183,7 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 | 3. Simplify (built 2026-12-22) | the signature and key code deleted, `--debug` and `log` dropped, code comments pointing at this plan; the digest check in place, with tests |
 | 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update, remove, pin, skip and change (built 2026-12-22); 4d self-update (built 2026-12-22); 4e the log and `--debug` (built 2026-12-22) | done: **`v0.5.0-alpha.1`** released 2026-12-26, for daily use |
 | 4f. Repairs: the bugs found after `alpha.1`, together with the work since then; and less to go wrong: `change` only for settings, the distribution's copies left alone | done: **`v0.5.0-alpha.2`** released 2026-12-31 |
-| 5. Search by name; the watch list | the next alpha |
+| 5. 5a search by name (built 2026-12-31); 5b a link to one release, single `.bz2` files, a single file that hides the project's package; 5c the watch list | the next alpha |
 | 6. Debian, Ubuntu, Mint, Arch | the next alpha, checked on each |
 | 7. TUI: design agreed with the user first; its own lines in the log (opened, closed, choices, crashes), never raw keystrokes | **`v0.5.0-beta.1`** |
 | 8. Fixes from daily use, then docs | **`v0.5.0`**; `go` takes over `main` and the Bash version is retired |

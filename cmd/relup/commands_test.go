@@ -194,7 +194,9 @@ func TestAddRefused(t *testing.T) {
 		{"a missing repository, in a script", "nosuch/repo", false, false, exitFailure, "nosuch/repo doesn't exist on GitHub"},
 		{"a missing repository, --yes", "nosuch/repo", true, true, exitFailure, "nosuch/repo doesn't exist on GitHub"},
 		{"a missing repository", "nosuch/repo", true, false, exitFailure, "nosuch/repo doesn't exist on GitHub"},
-		{"a name: searching comes later", "keepassxc", false, false, exitFailure, "searching by name comes in a later version"},
+		{"a name, in a script", "keepassxc", false, true, exitSkipped, "needs a person"},
+		{"a name GitHub doesn't find", "nosuchprogram", true, false, exitFailure, "GitHub finds nothing for nosuchprogram"},
+		{"nothing to search for", ` "`, true, false, exitFailure, "nothing to search for"},
 		{"another site", "https://gitlab.com/o/r", false, false, exitFailure, "isn't a github.com link"},
 	}
 	for _, tt := range tests {

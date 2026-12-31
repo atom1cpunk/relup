@@ -480,6 +480,11 @@ func parseRepo(body []byte) (Repo, error) {
 	if err := json.Unmarshal(body, &r); err != nil {
 		return Repo{}, fmt.Errorf("reading GitHub's answer: %v", err)
 	}
+	return r.repo()
+}
+
+// repo returns r, or an error when its names aren't ones relup can use.
+func (r repoJSON) repo() (Repo, error) {
 	if r.ID <= 0 || !ValidOwner(r.Owner.Login) || !ValidRepo(r.Name) {
 		return Repo{}, errors.New("reading GitHub's answer: not a repository relup can use")
 	}

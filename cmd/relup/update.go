@@ -125,7 +125,7 @@ func (a *app) withPrograms(ctx context.Context, args []string, work func(*update
 		return a.fail("%v", err)
 	}
 	if len(programs) == 0 {
-		a.say("No programs yet: add one with '%s add <link | owner/repo>'.\n", name)
+		a.say("No programs yet: add one with '%s add <name | link | owner/repo>'.\n", name)
 		return exitOK
 	}
 	t, sys, err := a.target()

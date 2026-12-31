@@ -10,7 +10,7 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [4] An rpm that's already installed (one from 0.4.x, one from Fedora's repositories) → relup says it's installed and tracks it; `relup list` shows its version and `relup update` updates it.
 - [ ] [4] A program already in `~/.local/bin` → tracked, with its version, when it matches a release; otherwise relup asks before replacing it.
 - [ ] [4] A program installed from the distribution, whose project publishes no package → nothing is installed or tracked; relup names the package, its version and the command to uninstall it. After uninstalling it, `relup add` installs GitHub's.
-- [ ] [5] `relup add keepassxc` → a list with no default; picking one goes on as with a link. With `--yes`, exit `3`.
+- [ ] [5] `relup add keepassxc` → a list with no default; those without a file for this system are marked; picking one goes on as with a link. From a script, exit `3`.
 
 - [ ] [5] `relup add` a project with no file for this system → on the watch list, and relup says so. `relup watch` → what was released since the last look, with links; `relup check` doesn't ask GitHub about it.
 
