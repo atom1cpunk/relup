@@ -260,3 +260,86 @@ func TestAptGet(t *testing.T) {
 		t.Errorf("ran %q, want %q", ran, want)
 	}
 }
+
+func TestPackageFilePacman(t *testing.T) {
+	info := func(name, version, arch string) string {
+		return "Name            : " + name + "\nVersion         : " + version + "\nDescription     : A tool\n                  Name : other\nArchitecture    : " + arch + "\nOptional Deps   : git: for repositories\n"
+	}
+	tests := []struct {
+		name, out string
+		want      Package
+		wantErr   string
+	}{
+		{"this processor's", info("gum", "1:0.17.0-1", "x86_64"), Package{"gum", "1:0.17.0-1", "x86_64", NotInstalled}, ""},
+		{"for every processor", info("gum", "0.17.0-1", "any"), Package{"gum", "0.17.0-1", "any", NotInstalled}, ""},
+		{"another processor's", info("gum", "0.17.0-1", "aarch64"), Package{}, "another processor"},
+		{"a name that is an option", info("--root", "0.17.0-1", "x86_64"), Package{}, "can read"},
+		{"nothing", "", Package{}, "can read"},
+	}
+	for _, tt := range tests {
+		s := &System{Format: Pacman, Arch: "x86_64", Tools: fakeTools(t, map[string]string{"pacman": "cat <<'END'\n" + tt.out + "END"})}
+		got, err := s.PackageFile(t.Context(), "/tmp/download.pkg.tar.zst")
+		if diff := cmp.Diff(tt.want, got); diff != "" || (err == nil) != (tt.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tt.wantErr)) {
+			t.Errorf("%s: PackageFile() error %v, want %q; (-want +got):\n%s", tt.name, err, tt.wantErr, diff)
+		}
+	}
+}
+
+// TestRealPacman asks the real pacman, where there is one.
+func TestRealPacman(t *testing.T) {
+	s := &System{Format: Pacman, Arch: "x86_64", Tools: NewTools(t.TempDir())}
+	for _, tool := range Pacman.tools() {
+		if _, err := s.Tools.Path(tool); err != nil {
+			t.Skip("no pacman here")
+		}
+	}
+	for _, tt := range []struct {
+		a, b string
+		want int
+	}{
+		{"1.9-1", "1.10-1", -1},
+		{"1:1.0-1", "2.0-1", 1},
+		{"1.0rc1-1", "1.0-1", -1},
+		{"1.0-1", "1.0-1", 0},
+	} {
+		if got, err := s.CompareVersions(t.Context(), tt.a, tt.b); got != tt.want || err != nil {
+			t.Errorf("CompareVersions(%s, %s) = %d, %v; want %d", tt.a, tt.b, got, err, tt.want)
+		}
+	}
+	if pkgs, err := s.Installed(t.Context(), "pacman"); err != nil || len(pkgs) != 1 || pkgs[0].State != Installed {
+		t.Errorf("Installed(pacman) = %+v, %v; want pacman itself", pkgs, err)
+	}
+	if pkgs, err := s.Installed(t.Context(), "relup-no-such-package"); err != nil || len(pkgs) != 0 {
+		t.Errorf("Installed() of a missing package = %+v, %v; want none", pkgs, err)
+	}
+	junk := filepath.Join(t.TempDir(), "download.pkg.tar.zst")
+	if err := os.WriteFile(junk, []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.PackageFile(t.Context(), junk); err == nil {
+		t.Errorf("PackageFile() of a broken file = %+v, want an error", got)
+	}
+}
+
+// TestPacman checks the exact commands pacman gets: no option that answers or
+// skips a check, and none that refreshes its package list.
+func TestPacman(t *testing.T) {
+	record := filepath.Join(t.TempDir(), "ran")
+	s := &System{Format: Pacman, Arch: "x86_64", Tools: fakeTools(t, map[string]string{"sudo": `shift; exec "$@"`, "pacman": `echo "$*" >> ` + record})}
+	if err := s.InstallPackages(Terminal{}, "/tmp/a/download.pkg.tar.zst", "/tmp/b/download.pkg.tar.zst"); err != nil {
+		t.Error(err)
+	}
+	if err := s.InstallNamed(Terminal{}, "fuse2"); err != nil {
+		t.Error(err)
+	}
+	if err := s.RemovePackage(Terminal{}, Package{Name: "gum"}); err != nil { // as Installed returns it
+		t.Error(err)
+	}
+	if err := s.RemovePackage(Terminal{}, Package{Name: "--all"}); err == nil {
+		t.Error("RemovePackage(--all) = nil, want it refused")
+	}
+	want := "-U /tmp/a/download.pkg.tar.zst /tmp/b/download.pkg.tar.zst\n-S fuse2\n-R gum\n"
+	if ran, _ := os.ReadFile(record); string(ran) != want {
+		t.Errorf("ran %q, want %q", ran, want)
+	}
+}

@@ -38,11 +38,11 @@ type world struct {
 	terminal   bool          // stdout is a terminal
 	tty        *bytes.Buffer // that terminal's screen, when set
 	stdin      string
-	tools      *system.Tools // the package tools, when a test needs them
-	libs       string        // the folder of the system's libraries
-	debian     bool          // a Debian system instead of Fedora
-	version    buildVersion  // relup's own; testRelease when not set
-	later      time.Duration // how long after testNow it is
+	tools      *system.Tools  // the package tools, when a test needs them
+	libs       string         // the folder of the system's libraries
+	system     *system.System // instead of Fedora; its Tools are tools
+	version    buildVersion   // relup's own; testRelease when not set
+	later      time.Duration  // how long after testNow it is
 }
 
 func newWorld(t *testing.T) *world {
@@ -100,8 +100,10 @@ func (w *world) runCtx(ctx context.Context, stdin io.Reader, args ...string) (in
 			RootCAs: w.gh.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
 		},
 		detect: func() (*system.System, error) {
-			if w.debian {
-				return &system.System{OS: system.OSRelease{ID: "debian", VersionID: "13", Codename: "trixie"}, Format: system.Deb, Arch: "amd64", Tools: w.tools, Libs: w.libs}, nil
+			if w.system != nil {
+				s := *w.system
+				s.Tools, s.Libs = w.tools, w.libs
+				return &s, nil
 			}
 			return &system.System{OS: system.OSRelease{ID: "fedora", VersionID: "45", PrettyName: "Fedora Linux 45"}, Format: system.RPM, Arch: "x86_64", Tools: w.tools, Libs: w.libs}, nil
 		},

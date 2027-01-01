@@ -46,23 +46,31 @@ exit 0`
 func debianWorld(t *testing.T, installed, apt string) *world {
 	t.Helper()
 	w := newWorld(t)
-	w.debian, w.person = true, true
+	w.person = true
+	w.system = &system.System{OS: system.OSRelease{ID: "debian", VersionID: "13", Codename: "trixie"}, Format: system.Deb, Arch: "amd64"}
 	w.gh.AddRepo(githubtest.Repo{ID: 5, Owner: "o", Name: "send", Releases: []githubtest.Release{
 		{ID: 51, TagName: "v1.19.1", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{
 			{ID: 510, Name: "Send-1.19.1-linux-x86-64.rpm", Data: []byte("the wrong one")},
 			{ID: 511, Name: "Send-1.19.1-linux-x86-64.deb", Data: []byte("send\t1.19.1\tamd64\n")}}},
 	}})
-	bin := t.TempDir()
-	w.tools = system.NewTools(w.home, bin)
-	for name, body := range map[string]string{"dpkg": fakeDpkg, "dpkg-deb": `cat "$4"`, "dpkg-query": fakeDpkgQuery, "apt-get": fakeAptGet, "sudo": "shift\nexec \"$@\""} {
-		w.put(filepath.Join(bin, name), "#!/bin/sh\n"+body+"\n")
-		if err := os.Chmod(filepath.Join(bin, name), 0o700); err != nil { //nolint:gosec // G302: a script to run
-			t.Fatal(err)
-		}
-	}
+	w.putTools(map[string]string{"dpkg": fakeDpkg, "dpkg-deb": `cat "$4"`, "dpkg-query": fakeDpkgQuery, "apt-get": fakeAptGet})
 	w.put(filepath.Join(w.home, "dpkgdb"), installed)
 	w.put(filepath.Join(w.home, "apt"), apt)
 	return w
+}
+
+// putTools gives the world scripts as package tools, and a sudo.
+func (w *world) putTools(scripts map[string]string) {
+	w.t.Helper()
+	bin := w.t.TempDir()
+	w.tools = system.NewTools(w.home, bin)
+	scripts["sudo"] = "shift\nexec \"$@\""
+	for name, body := range scripts {
+		w.put(filepath.Join(bin, name), "#!/bin/sh\n"+body+"\n")
+		if err := os.Chmod(filepath.Join(bin, name), 0o700); err != nil { //nolint:gosec // G302: a script to run
+			w.t.Fatal(err)
+		}
+	}
 }
 
 // TestDebianPackage adds, updates and removes a package on Debian.

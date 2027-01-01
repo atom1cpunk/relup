@@ -74,7 +74,7 @@ func (s *System) Installed(ctx context.Context, name string) ([]Package, error) 
 		}
 		return parsePacman(out, name), nil
 	}
-	return nil, fmt.Errorf("this system has no package tool relup uses")
+	return nil, errNoFormat
 }
 
 // query asks the package database about one package or file, and returns

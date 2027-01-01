@@ -153,7 +153,7 @@ func fakeTools(t *testing.T, scripts map[string]string) *Tools {
 }
 
 func TestDetect(t *testing.T) {
-	all := map[string]string{"rpm": "", "dnf5": "", "dpkg": "", "dpkg-deb": "", "dpkg-query": "", "apt-get": "", "pacman": ""}
+	all := map[string]string{"rpm": "", "dnf5": "", "dpkg": "", "dpkg-deb": "", "dpkg-query": "", "apt-get": "", "pacman": "", "vercmp": ""}
 	tests := []struct {
 		name    string
 		os      string

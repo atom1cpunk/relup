@@ -24,15 +24,20 @@ func (s *System) PackageFile(ctx context.Context, path string) (Package, error) 
 		tool, args = "rpm", []string{"-qp", "--qf", `%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{ARCH}\n`, "--", path}
 	case Deb:
 		tool, args = "dpkg-deb", []string{"--show", `--showformat=${Package}\t${Version}\t${Architecture}\n`, "--", path}
+	case Pacman:
+		tool, args = "pacman", []string{"-Qip", "--", path}
 	default:
-		return Package{}, fmt.Errorf("installing %s packages isn't built yet", s.Format)
+		return Package{}, errNoFormat
 	}
 	out, _, err := s.Tools.Output(ctx, tool, args)
 	if err != nil {
 		return Package{}, err
 	}
+	if s.Format == Pacman {
+		out = pacmanLine(out)
+	}
 	name, _, _ := strings.Cut(string(out), "\t")
-	pkgs := parseRPM(out, name) // dpkg-deb was asked for the same line
+	pkgs := parseRPM(out, name) // the others give the same line
 	if len(pkgs) != 1 || !validPackageName(name) || !packageVersion.MatchString(pkgs[0].Version) {
 		return Package{}, errors.New("the file isn't a package relup can read")
 	}
@@ -41,6 +46,24 @@ func (s *System) PackageFile(ctx context.Context, path string) (Package, error) 
 	}
 	pkgs[0].State = NotInstalled
 	return pkgs[0], nil
+}
+
+// errNoFormat reports a system without a package tool relup uses; relup offers
+// no packages there.
+var errNoFormat = errors.New("this system has no package tool relup uses")
+
+// pacmanLine returns the name, version and processor in what pacman -Qi says
+// about one package ("Name            : gum"), as the line rpm is asked for.
+func pacmanLine(out []byte) []byte {
+	fields := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		key, value, ok := strings.Cut(line, ":")
+		key = strings.TrimSpace(key)
+		if _, seen := fields[key]; ok && !seen { // the first: a description may have lines like these
+			fields[key] = strings.TrimSpace(value)
+		}
+	}
+	return []byte(fields["Name"] + "\t" + fields["Version"] + "\t" + fields["Architecture"] + "\n")
 }
 
 // packageVersion matches a package's version, epoch and release included.
@@ -59,8 +82,11 @@ func (s *System) CompareVersions(ctx context.Context, a, b string) (int, error) 
 		return s.compareRPM(ctx, a, b)
 	case Deb:
 		return s.compareDeb(ctx, a, b)
+	case Pacman:
+		out, _, err := s.Tools.Output(ctx, "vercmp", []string{a, b})
+		return compared("vercmp", a, b, out, err)
 	}
-	return 0, fmt.Errorf("comparing %s versions isn't built yet", s.Format)
+	return 0, errNoFormat
 }
 
 // compareDeb is CompareVersions with dpkg, which answers a yes-or-no question
@@ -84,12 +110,18 @@ func (s *System) compareDeb(ctx context.Context, a, b string) (int, error) {
 
 func (s *System) compareRPM(ctx context.Context, a, b string) (int, error) {
 	out, _, err := s.Tools.Output(ctx, "rpm", []string{"--eval", fmt.Sprintf(`%%{lua: print(rpm.vercmp("%s","%s"))}`, a, b)})
+	return compared("rpm", a, b, out, err)
+}
+
+// compared reads the answer out, or err, of a tool that compared the versions
+// a and b: -1, 0 or 1.
+func compared(tool, a, b string, out []byte, err error) (int, error) {
 	if err != nil {
 		return 0, err
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	if err != nil || n < -1 || n > 1 {
-		return 0, fmt.Errorf("rpm compared %s and %s as %q", a, b, strings.TrimSpace(string(out)))
+		return 0, fmt.Errorf("%s compared %s and %s as %q", tool, a, b, strings.TrimSpace(string(out)))
 	}
 	return n, nil
 }
@@ -118,7 +150,7 @@ func (s *System) InstallPackages(t Terminal, files ...string) error {
 			return fmt.Errorf("%q isn't an absolute path", f)
 		}
 	}
-	return s.packageTool(t, "install", files...)
+	return s.packageTool(t, installFiles, files...)
 }
 
 // InstallNamed is InstallPackages for packages of the system's own
@@ -129,7 +161,7 @@ func (s *System) InstallNamed(t Terminal, names ...string) error {
 			return fmt.Errorf("%q isn't a package", n)
 		}
 	}
-	return s.packageTool(t, "install", names...)
+	return s.packageTool(t, installNamed, names...)
 }
 
 // PackageLog returns the package tool's own log, "" when there's none relup
@@ -144,30 +176,44 @@ func (s *System) PackageLog() string {
 // RemovePackage runs the package tool as root to remove an installed
 // package, with the terminal, as InstallPackages does.
 func (s *System) RemovePackage(t Terminal, p Package) error {
-	if !validPackageName(p.Name) || !validPackageName(p.Arch) {
+	if !validPackageName(p.Name) || s.Format != Pacman && !validPackageName(p.Arch) {
 		return fmt.Errorf("%q isn't a package", p.Name+"."+p.Arch)
 	}
-	separator := "."
-	if s.Format == Deb {
-		separator = ":"
+	name := p.Name
+	switch s.Format { // with the processor: a library may be installed for two
+	case RPM:
+		name += "." + p.Arch
+	case Deb:
+		name += ":" + p.Arch
 	}
-	// With the processor: a library may be installed for two.
-	return s.packageTool(t, "remove", p.Name+separator+p.Arch)
+	return s.packageTool(t, remove, name)
 }
 
-// packageTool runs the package tool as root: action ("install" or "remove")
-// on packages.
-func (s *System) packageTool(t Terminal, action string, packages ...string) error {
+// An action is what the package tool is run for.
+type action int
+
+const (
+	installFiles action = iota
+	installNamed
+	remove
+)
+
+// packageTool runs the package tool as root to do what on packages.
+func (s *System) packageTool(t Terminal, what action, packages ...string) error {
 	var tool string
+	commands := map[action]string{installFiles: "install", installNamed: "install", remove: "remove"}
 	switch s.Format {
 	case RPM:
 		tool = "dnf5"
 	case Deb:
 		tool = "apt-get" // apt's commands may change between versions; apt-get's don't
+	case Pacman:
+		tool = "pacman"
+		commands = map[action]string{installFiles: "-U", installNamed: "-S", remove: "-R"}
 	default:
-		return fmt.Errorf("installing and removing %s packages isn't built yet", s.Format)
+		return errNoFormat
 	}
-	return s.asRoot(t, tool, append([]string{action}, packages...))
+	return s.asRoot(t, tool, append([]string{commands[what]}, packages...))
 }
 
 // RemoveCommand returns the command with which the user can uninstall the
