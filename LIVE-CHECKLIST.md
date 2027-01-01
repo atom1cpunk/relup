@@ -17,6 +17,7 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [5] `relup add` of a watched project → installed, and off the watch list. `relup watch` of one of your programs → refused.
 
 - [ ] [5] `relup add <link to an older release of one program of several>` → that program; relup says which version is the newest and asks whether to install the older one. After a yes it's installed and pinned: `relup update` leaves it, and after `relup unpin` updates it.
+- [ ] [5] The same with a project that has renamed its file since (duf 0.9.0 on Arch) → after `relup unpin`, `relup update` installs the newest.
 - [ ] [5] A project's own single file in `~/.local/bin`, then `relup add` of that project, which has a package → relup asks; after a no nothing changes; after a yes the package is installed and the file is gone; after a yes, but a no to dnf, the file stays.
 
 ## Installing

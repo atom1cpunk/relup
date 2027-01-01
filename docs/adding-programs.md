@@ -36,7 +36,7 @@ relup only considers files for your system and processor. It takes the first of 
 4. an archive
 5. a compressed program (`.gz` or `.bz2`)
 
-If several files suit equally, it asks. It remembers the choice as a name pattern (`KeePassXC-{version}-x86_64.AppImage`) and uses it for later releases. If an archive holds several programs, it remembers the one you picked too. When a later release no longer has your choice, relup asks again.
+If several files suit equally, it asks. It remembers the choice as a name pattern (`KeePassXC-{version}-x86_64.AppImage`) and uses it for later releases. If an archive holds several programs, it remembers the one you picked too. If the program you picked is gone from a later archive, relup asks again. Releases with no file of that name are passed over, and after three in a row `relup check` says so: to choose another file, uninstall the program and add it again.
 
 To pick another of those files, uninstall the program with `relup remove` and add it again; the program's own settings stay. The order above always holds: when there's a package, relup takes the package.
 
