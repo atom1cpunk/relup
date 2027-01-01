@@ -189,7 +189,7 @@ func (in *Installer) PlacePackages(ctx context.Context, items []PackageToPlace) 
 	// in its own way.
 	err := ChangeStep(ctx, nil, func(ctx context.Context) error {
 		for i, it := range items {
-			in.log(it.Program).Printf("giving package %s to dnf, %s → %s", it.Ready.Package.Name, before[i], it.Ready.Package.Version)
+			in.log(it.Program).Printf("giving package %s to %s, %s → %s", it.Ready.Package.Name, in.sys.PackageTool(), before[i], it.Ready.Package.Version)
 		}
 		toolErr := in.sys.InstallPackages(in.Terminal, files...)
 		for i, it := range items {
@@ -218,7 +218,7 @@ func (e *ToolError) Unwrap() error { return e.Err }
 // recordPlaced records it, if the package database has it. toolErr is the
 // package tool's error.
 func (in *Installer) recordPlaced(ctx context.Context, it PackageToPlace, toolErr error) PlacedPackage {
-	log, result := in.log(it.Program), toolResult(toolErr)
+	log, result := in.log(it.Program), in.toolResult(toolErr)
 	have, err := installedPackage(ctx, in.sys, it.Ready.Package.Name)
 	switch {
 	case err != nil:
@@ -251,7 +251,7 @@ func (in *Installer) InstallNeeded(ctx context.Context, programs []store.Program
 	return ChangeStep(ctx, nil, func(context.Context) error {
 		what := strings.Join(needs, ", ")
 		for _, p := range programs {
-			in.log(p).Printf("giving to dnf what it needs to start: %s", what)
+			in.log(p).Printf("giving to %s what it needs to start: %s", in.sys.PackageTool(), what)
 		}
 		err := in.sys.InstallNamed(in.Terminal, needs...)
 		result := "installed " + what
@@ -260,7 +260,7 @@ func (in *Installer) InstallNeeded(ctx context.Context, programs []store.Program
 			result = "still missing: " + strings.Join(missing, ", ")
 		}
 		for _, p := range programs {
-			in.log(p).Printf("%s (%s)", result, toolResult(err))
+			in.log(p).Printf("%s (%s)", result, in.toolResult(err))
 		}
 		if len(missing) == 0 {
 			return nil
@@ -273,15 +273,16 @@ func (in *Installer) InstallNeeded(ctx context.Context, programs []store.Program
 }
 
 // toolResult says how the package tool ended, for the log.
-func toolResult(err error) string {
+func (in *Installer) toolResult(err error) string {
+	tool := in.sys.PackageTool()
 	var run *system.RunError
 	switch {
 	case err == nil:
-		return "dnf exit 0"
+		return tool + " exit 0"
 	case errors.As(err, &run) && run.Code >= 0:
-		return fmt.Sprintf("dnf exit %d", run.Code)
+		return fmt.Sprintf("%s exit %d", tool, run.Code)
 	}
-	return fmt.Sprintf("dnf: %v", err)
+	return fmt.Sprintf("%s: %v", tool, err)
 }
 
 // versionOf returns the version of the installed package have, of the program

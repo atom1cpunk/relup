@@ -70,6 +70,10 @@ func (in *Installer) placesFor(p store.Program) install.Places {
 // PackageLog returns the package tool's own log (system.PackageLog).
 func (in *Installer) PackageLog() string { return in.sys.PackageLog() }
 
+// UpgradeFirst returns the command to run when InstallNeeded's download
+// failed (system.UpgradeFirst).
+func (in *Installer) UpgradeFirst() string { return in.sys.UpgradeFirst() }
+
 // say reports a line about the program p to the user and the log.
 func (in *Installer) say(p store.Program, line string) {
 	in.ui.Say(line)

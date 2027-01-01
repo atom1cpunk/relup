@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
 // Real os-release files, cut to the fields relup reads and a few others.
@@ -400,13 +401,11 @@ func TestUnreadableDatabase(t *testing.T) {
 		{Deb, "dpkg-query", `echo "dpkg-query: no packages found matching app" >&2; exit 1`, false},
 		{Pacman, "pacman", `echo "error: failed to initialize alpm library" >&2; exit 1`, true},
 		{Pacman, "pacman", `echo "error: package 'app' was not found" >&2; exit 1`, false},
+		{Pacman, "pacman", `echo "error: No package owns /usr/bin/app" >&2; exit 1`, false},
 	} {
 		s := &System{Format: tt.format, Arch: "x86_64", Tools: fakeTools(t, map[string]string{tt.tool: tt.answer})}
 		if pkgs, err := s.Installed(t.Context(), "app"); (err != nil) != tt.wantErr || len(pkgs) != 0 {
 			t.Errorf("Installed(app) with %s %q = %+v, %v; want an error: %v", tt.tool, tt.answer, pkgs, err, tt.wantErr)
-		}
-		if tt.format != RPM {
-			continue
 		}
 		if pkg, err := s.Owner(t.Context(), "/usr/bin/app"); (err != nil) != tt.wantErr || pkg.Name != "" {
 			t.Errorf("Owner(/usr/bin/app) with %q = %+v, %v; want an error: %v", tt.answer, pkg, err, tt.wantErr)
@@ -426,7 +425,7 @@ func TestOwner(t *testing.T) {
 		{"this processor's", RPM, lib, Package{"app", "2:1.4.7-2.fc45", "x86_64", Installed}},
 		{"for any processor", RPM, `printf 'app\t(none):1.0-1\tnoarch\n'`, Package{"app", "1.0-1", "noarch", Installed}},
 		{"no package's", RPM, `echo "file $5 is not owned by any package"; exit 1`, Package{}},
-		{"not asked yet", Deb, lib, Package{}},
+		{"no package tool", None, lib, Package{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -440,6 +439,141 @@ func TestOwner(t *testing.T) {
 	s := &System{Format: RPM, Arch: "x86_64", Tools: fakeTools(t, map[string]string{"rpm": lib})}
 	if got, err := s.Owner(t.Context(), "bin/app"); err == nil {
 		t.Errorf("Owner(bin/app) = %+v, want the relative path refused", got)
+	}
+}
+
+// TestOwnerDeb checks that a command's package is found by the path the package
+// has it under, which needn't be the path it was found at.
+func TestOwnerDeb(t *testing.T) {
+	usr := t.TempDir()
+	dir := filepath.Join(usr, "usr", "bin")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("usr/bin", filepath.Join(usr, "bin")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "app"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "app"), filepath.Join(dir, "mine")); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(dir, "app")
+	for _, tt := range []struct {
+		name, path, line string
+		want             string
+	}{
+		{"itself", real, "app: " + real, "app"},
+		{"through /bin", filepath.Join(usr, "bin", "app"), "app: " + real, "app"},
+		{"for two processors", real, "app:amd64, app:i386: " + real, "app"},
+		{"a diversion", real, "diversion by other from: " + real + "\napp: " + real, "app"},
+		{"another path the pattern matches", real, "other: " + real + "2", ""},
+		{"the user's link to it", filepath.Join(dir, "mine"), "app: " + real, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &System{Format: Deb, Arch: "amd64", Tools: fakeTools(t, map[string]string{"dpkg-query": `case "$1" in
+-W) printf 'app\t1.0\tamd64\tinstall ok installed\n';;
+-S) case "` + tt.line + `" in
+	*"$3"*) echo "` + tt.line + `";;
+	*) echo "dpkg-query: no path found matching pattern $3" >&2; exit 1;;
+	esac;;
+esac`})}
+			if got, err := s.Owner(t.Context(), tt.path); err != nil || got.Name != tt.want {
+				t.Errorf("Owner(%s) = %+v, %v; want %q", tt.path, got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestOwnerPacman(t *testing.T) {
+	s := &System{Format: Pacman, Arch: "x86_64", Tools: fakeTools(t, map[string]string{"pacman": `case "$1" in
+-Qoq) echo app;;
+-Q) echo app 1.0-1;;
+esac`})}
+	want := Package{Name: "app", Version: "1.0-1", State: Installed}
+	if got, err := s.Owner(t.Context(), "/usr/bin/app"); err != nil || got != want {
+		t.Errorf("Owner(/usr/bin/app) = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+// TestOriginDeb checks how apt-cache policy is read.
+func TestOriginDeb(t *testing.T) {
+	for _, tt := range []struct{ name, table, want string }{
+		{"a repository", " *** 1.0 500\n        500 http://deb.debian.org/debian stable/main amd64 Packages\n        100 /var/lib/dpkg/status\n", `by apt from "deb.debian.org/debian stable/main"`},
+		{"a downloaded .deb", " *** 9.0 100\n        100 /var/lib/dpkg/status\n     1.0 500\n        500 http://deb.debian.org/debian stable/main amd64 Packages\n", ""},
+		{"a newer one in the repository", "     2.0 500\n        500 http://new.example/debian stable/main amd64 Packages\n *** 1.0 100\n        100 /var/lib/dpkg/status\n", ""},
+		{"nothing", "", ""},
+	} {
+		s := &System{Format: Deb, Arch: "amd64", Tools: fakeTools(t, map[string]string{"apt-cache": "cat <<'END'\napp:\n  Installed: 1.0\n  Candidate: 1.0\n  Version table:\n" + tt.table + "END"})}
+		if got := s.Origin(t.Context(), Package{Name: "app", Version: "1.0", Arch: "amd64"}); got != tt.want {
+			t.Errorf("%s: Origin() = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestOriginPacman(t *testing.T) {
+	for _, tt := range []struct{ name, validated, repo, want string }{
+		{"a repository", "Signature", "echo 'Repository      : extra'", `by pacman from "extra"`},
+		{"a file", "None", "echo 'Repository      : extra'", "by pacman from a package file"},
+		{"a repository that's gone", "Signature", "exit 1", ""},
+	} {
+		s := &System{Format: Pacman, Arch: "x86_64", Tools: fakeTools(t, map[string]string{"pacman": `case "$1" in
+-Qi) echo 'Validated By    : ` + tt.validated + `';;
+-Si) ` + tt.repo + `;;
+esac`})}
+		if got := s.Origin(t.Context(), Package{Name: "app", Version: "1.0-1"}); got != tt.want {
+			t.Errorf("%s: Origin() = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestMissingForFUSE checks what each system is said to lack for an AppImage.
+func TestMissingForFUSE(t *testing.T) {
+	for _, tt := range []struct {
+		format           Format
+		library, program bool // whether they're there
+		want             []string
+	}{
+		{RPM, false, false, []string{"fuse-libs", "fuse"}},
+		{Deb, false, false, []string{"libfuse2t64", "fuse3"}},
+		{Deb, false, true, []string{"libfuse2t64"}},
+		{Deb, true, false, []string{"fuse3"}},
+		{Pacman, false, false, []string{"fuse2"}},
+		{Pacman, false, true, []string{"fuse2"}},
+		{Pacman, true, true, nil},
+		{None, false, false, nil},
+	} {
+		tools := map[string]string{}
+		if tt.program {
+			tools["fusermount"] = ""
+		}
+		s := &System{Format: tt.format, Tools: fakeTools(t, tools), Libs: t.TempDir()}
+		if tt.library {
+			if err := os.WriteFile(filepath.Join(s.Libs, "libfuse.so.2"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if diff := cmp.Diff(tt.want, s.MissingForFUSE(), cmpopts.EquateEmpty()); diff != "" {
+			t.Errorf("MissingForFUSE() for %s, library %v, program %v (-want +got):\n%s", tt.format, tt.library, tt.program, diff)
+		}
+	}
+}
+
+func TestLibs(t *testing.T) {
+	for _, tt := range []struct {
+		format Format
+		goarch string
+		want   string
+	}{
+		{RPM, "amd64", "/usr/lib64"},
+		{Deb, "amd64", "/usr/lib/x86_64-linux-gnu"},
+		{Deb, "arm64", "/usr/lib/aarch64-linux-gnu"},
+		{Pacman, "amd64", "/usr/lib"},
+	} {
+		if got := libs(tt.format, tt.goarch); got != tt.want {
+			t.Errorf("libs(%s, %s) = %q, want %q", tt.format, tt.goarch, got, tt.want)
+		}
 	}
 }
 
@@ -495,5 +629,22 @@ func TestInstalledRealRPM(t *testing.T) {
 	pkgs, err = s.Installed(t.Context(), "relup-no-such-package")
 	if err != nil || len(pkgs) != 0 {
 		t.Errorf("Installed() of a missing package = %+v, %v; want none", pkgs, err)
+	}
+}
+
+// TestOwnerReal asks the system's own package tool who has bash, by both of
+// its paths.
+func TestOwnerReal(t *testing.T) {
+	s, err := Detect()
+	if err != nil || s.Format == None {
+		t.Skip("no package tool here")
+	}
+	for _, path := range []string{"/usr/bin/bash", "/bin/bash"} {
+		if _, err := os.Stat(path); err != nil {
+			t.Skip("no bash here")
+		}
+		if got, err := s.Owner(t.Context(), path); err != nil || got.Name != "bash" || got.Version == "" {
+			t.Errorf("Owner(%s) = %+v, %v; want bash", path, got, err)
+		}
 	}
 }

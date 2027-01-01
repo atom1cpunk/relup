@@ -229,6 +229,9 @@ func (a *app) getNeeded(ctx context.Context, in *core.Installer, programs []stor
 	if err := in.InstallNeeded(ctx, need, needs); err != nil {
 		if ctx.Err() == nil {
 			a.toolFailed(&core.ToolError{What: fmt.Sprintf("%s %s installed: %s %s", who, not, they, what), Err: err}, in.PackageLog())
+			if command := in.UpgradeFirst(); command != "" {
+				a.say("If the download failed, run '%s' first.\n", command)
+			}
 		}
 		return false, exitFailure
 	}

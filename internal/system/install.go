@@ -55,6 +55,12 @@ var errNoFormat = errors.New("this system has no package tool relup uses")
 // pacmanLine returns the name, version and processor in what pacman -Qi says
 // about one package ("Name            : gum"), as the line rpm is asked for.
 func pacmanLine(out []byte) []byte {
+	fields := pacmanFields(out)
+	return []byte(fields["Name"] + "\t" + fields["Version"] + "\t" + fields["Architecture"] + "\n")
+}
+
+// pacmanFields reads what pacman -Qi or -Si says about one package.
+func pacmanFields(out []byte) map[string]string {
 	fields := map[string]string{}
 	for line := range strings.Lines(string(out)) {
 		key, value, ok := strings.Cut(line, ":")
@@ -63,7 +69,7 @@ func pacmanLine(out []byte) []byte {
 			fields[key] = strings.TrimSpace(value)
 		}
 	}
-	return []byte(fields["Name"] + "\t" + fields["Version"] + "\t" + fields["Architecture"] + "\n")
+	return fields
 }
 
 // packageVersion matches a package's version, epoch and release included.
@@ -167,10 +173,40 @@ func (s *System) InstallNamed(t Terminal, names ...string) error {
 // PackageLog returns the package tool's own log, "" when there's none relup
 // knows.
 func (s *System) PackageLog() string {
-	if s.Format == RPM {
+	switch s.Format {
+	case RPM:
 		return "/var/log/dnf5.log"
+	case Deb:
+		return "/var/log/apt/term.log"
+	case Pacman:
+		return "/var/log/pacman.log"
 	}
 	return ""
+}
+
+// PackageTool returns the name of the package tool, for messages and the log.
+func (s *System) PackageTool() string {
+	switch s.Format {
+	case RPM:
+		return "dnf"
+	case Deb:
+		return "apt-get"
+	case Pacman:
+		return "pacman"
+	}
+	return "the package tool"
+}
+
+// UpgradeFirst returns the command to run when the package tool couldn't
+// download a package of the system's own repositories, "" where the tool
+// renews its package list itself or an old list does no harm. Arch keeps only
+// the newest packages, and renewing the list alone could leave the system half
+// updated (GO-PLAN.md §3.5).
+func (s *System) UpgradeFirst() string {
+	if s.Format != Pacman {
+		return ""
+	}
+	return s.withRoot("pacman -Syu")
 }
 
 // RemovePackage runs the package tool as root to remove an installed
@@ -219,7 +255,11 @@ func (s *System) packageTool(t Terminal, what action, packages ...string) error 
 // RemoveCommand returns the command with which the user can uninstall the
 // package called name; it's only shown.
 func (s *System) RemoveCommand(name string) string {
-	command := map[Format]string{RPM: "dnf remove ", Deb: "apt remove ", Pacman: "pacman -R "}[s.Format] + name
+	return s.withRoot(map[Format]string{RPM: "dnf remove ", Deb: "apt remove ", Pacman: "pacman -R "}[s.Format] + name)
+}
+
+// withRoot returns command as the user types it to run it as root.
+func (s *System) withRoot(command string) string {
 	if root, _ := s.rootTool(); root != "" {
 		command = root + " " + command
 	}

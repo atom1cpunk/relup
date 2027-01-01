@@ -128,12 +128,13 @@ func TestDebianInstalled(t *testing.T) {
 // taken for installed, and that the next update finishes it.
 func TestDebianBroken(t *testing.T) {
 	w := debianWorld(t, "", "break")
-	if code, _, stderr := w.run("add", "o/send"); code != exitFailure || !strings.Contains(stderr, "send wasn't installed") {
-		t.Errorf("add = %d, %q; want it to say send wasn't installed", code, stderr)
+	if code, _, stderr := w.run("add", "o/send"); code != exitFailure || !strings.Contains(stderr, "send wasn't installed") || !strings.Contains(stderr, "/var/log/apt/term.log") {
+		t.Errorf("add = %d, %q; want it to say send wasn't installed, and apt-get's log", code, stderr)
 	}
 	if _, st := w.installed("send"); st.Package != "" {
 		t.Errorf("recorded %+v, want nothing", st)
 	}
+	wantLog(t, w.logText(), "send: giving package send to apt-get, not installed now → 1.19.1", "send: not updated: 1.19.1 is half installed (apt-get exit 100)")
 	w.put(filepath.Join(w.home, "apt"), "install")
 	if code, _, stderr := w.run("update", "send", "--yes"); code != exitOK || !strings.Contains(stderr, "apt-get install") {
 		t.Errorf("update = %d, %q; want apt-get to finish it", code, stderr)

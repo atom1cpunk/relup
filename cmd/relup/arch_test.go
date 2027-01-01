@@ -18,9 +18,13 @@ const (
 case "$1" in
 -Q) grep "^$3 " "$db" || { echo "error: package '$3' was not found" >&2; exit 1; }; exit;;
 -Qip) cat "$3"; exit;;
+-Qoq) grep "^$3	" "$HOME/owners" | cut -f2 | grep . || { echo "error: No package owns $3" >&2; exit 1; }; exit;;
+-Qi) echo 'Validated By    : Signature'; exit;;
+-Si) echo 'Repository      : extra'; exit;;
 esac
 echo "pacman $1"
 [ "$(cat "$HOME/pacman")" = refuse ] && exit 1
+[ "$1" = -S ] && { mkdir -p "$HOME/libs"; touch "$HOME/libs/libfuse.so.2"; echo '#!/bin/sh' > "${0%/*}/fusermount"; chmod +x "${0%/*}/fusermount"; exit 0; }
 name=$2
 [ "$1" = -U ] && name=$(sed -n 's/^Name *: //p' "$2")
 grep -v "^$name " "$db" > "$db.new"
@@ -101,5 +105,50 @@ func TestArchInstalled(t *testing.T) {
 				t.Errorf("recorded %+v, want %q", st, tt.wantVersion)
 			}
 		})
+	}
+}
+
+// TestArchNeedsFUSE checks that an AppImage gets the package it needs on Arch,
+// and that relup says what to do when pacman couldn't install it.
+func TestArchNeedsFUSE(t *testing.T) {
+	const hint = "If the download failed, run 'sudo pacman -Syu' first.\n"
+	for _, tt := range []struct {
+		name, pacman string
+		wantCode     int
+		wantVersion  string
+	}{
+		{"installed", "install", exitOK, "1.0"},
+		{"not installed", "refuse", exitFailure, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := archWorld(t, "", tt.pacman)
+			w.vars["PATH"] = w.dirs().Bin
+			w.libs = filepath.Join(w.home, "libs")
+			w.release(30, "zen", "1.0", "zen-x86_64.AppImage", needsFUSE)
+			code, stderr := w.answer("y\nn\n", "add", "o/zen")
+			if code != tt.wantCode || !strings.Contains(stderr, "zen 1.0 needs the package fuse2 to start. Install it?") || strings.Contains(stderr, hint) != (tt.wantVersion == "") {
+				t.Errorf("add = %d, %q; want %d, and the hint only after a failure", code, stderr, tt.wantCode)
+			}
+			if _, st := w.installed("zen"); st.Version != tt.wantVersion {
+				t.Errorf("recorded %+v, want %q", st, tt.wantVersion)
+			}
+		})
+	}
+}
+
+// TestArchElsewhere checks that add names the package a command is from, and
+// how to uninstall it.
+func TestArchElsewhere(t *testing.T) {
+	w := archWorld(t, "tool-pkg 1.0-2\n", "refuse")
+	usr := filepath.Join(t.TempDir(), "usr")
+	w.vars["PATH"] = w.dirs().Bin + ":" + usr
+	w.setOwners(w.put(filepath.Join(usr, "tool"), "the distribution's") + "\ttool-pkg\n")
+	if err := os.Chmod(filepath.Join(usr, "tool"), 0o700); err != nil { //nolint:gosec // G302: a program
+		t.Fatal(err)
+	}
+	w.release(31, "tool", "2.0", "tool-linux-amd64", string(elfHeader(false)))
+	code, stderr := w.answer("", "add", "o/tool")
+	if want := `(package tool-pkg 1.0-2, by pacman from "extra"). To use GitHub's, uninstall it with 'sudo pacman -R tool-pkg', then add it again`; code != exitFailure || !strings.Contains(stderr, want) {
+		t.Errorf("add = %d, %q; want %q", code, stderr, want)
 	}
 }

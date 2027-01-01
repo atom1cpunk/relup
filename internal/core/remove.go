@@ -142,19 +142,19 @@ func (in *Installer) uninstallPackage(ctx context.Context, p store.Program, st s
 	}
 	return ChangeStep(ctx, nil, func(ctx context.Context) error {
 		if have.State != system.NotInstalled {
-			log.Printf("giving package %s to dnf to remove, %s", have.Name, have.Version)
+			log.Printf("giving package %s to %s to remove, %s", have.Name, in.sys.PackageTool(), have.Version)
 			toolErr := in.sys.RemovePackage(in.Terminal, have)
 			if have, err = installedPackage(ctx, in.sys, st.Package); err != nil {
 				return err
 			}
 			if have.State != system.NotInstalled {
-				log.Printf("package %s %s is still installed (%s)", have.Name, have.Version, toolResult(toolErr))
+				log.Printf("package %s %s is still installed (%s)", have.Name, have.Version, in.toolResult(toolErr))
 				if toolErr == nil {
 					toolErr = errors.New("the package database still has it")
 				}
 				return &ToolError{p.Name + " wasn't removed", toolErr}
 			}
-			log.Printf("package %s is removed (%s)", st.Package, toolResult(toolErr))
+			log.Printf("package %s is removed (%s)", st.Package, in.toolResult(toolErr))
 		} else {
 			log.Printf("package %s was gone already", st.Package)
 		}

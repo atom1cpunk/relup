@@ -83,17 +83,37 @@ type System struct {
 // lacks to start: the library's own, and that of fusermount, the program the
 // library runs.
 func (s *System) MissingForFUSE() []string {
-	if s.Format != RPM {
+	var library, program string
+	switch s.Format {
+	case RPM:
+		library, program = "fuse-libs", "fuse"
+	case Deb:
+		library, program = "libfuse2t64", "fuse3"
+	case Pacman:
+		library, program = "fuse2", "fuse2"
+	default:
 		return nil
 	}
 	var missing []string
 	if _, err := os.Stat(filepath.Join(s.Libs, "libfuse.so.2")); err != nil {
-		missing = append(missing, "fuse-libs")
+		missing = append(missing, library)
 	}
 	if _, err := s.Tools.Path("fusermount"); err != nil {
-		missing = append(missing, "fuse")
+		missing = append(missing, program)
 	}
-	return missing
+	return slices.Compact(missing)
+}
+
+// libs returns the folder of the system's libraries.
+func libs(f Format, goarch string) string {
+	switch f {
+	case Deb:
+		// Debian's own names for the folders: the processor's as rpm spells it.
+		return "/usr/lib/" + RPM.Arch(goarch) + "-linux-gnu"
+	case Pacman:
+		return "/usr/lib"
+	}
+	return "/usr/lib64"
 }
 
 // Detect reads which system this is.
@@ -110,7 +130,7 @@ func Detect() (*System, error) {
 }
 
 func detect(osr OSRelease, tools *Tools, goarch string) *System {
-	s := &System{OS: osr, Format: FormatOf(osr), Tools: tools, Libs: "/usr/lib64"}
+	s := &System{OS: osr, Format: FormatOf(osr), Tools: tools}
 	for _, name := range s.Format.tools() {
 		if _, err := tools.Path(name); err != nil {
 			s.Format = None
@@ -121,6 +141,7 @@ func detect(osr OSRelease, tools *Tools, goarch string) *System {
 	if s.Format == None {
 		s.Arch = goarch
 	}
+	s.Libs = libs(s.Format, goarch)
 	return s
 }
 
