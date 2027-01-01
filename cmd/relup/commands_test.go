@@ -40,6 +40,7 @@ type world struct {
 	stdin      string
 	tools      *system.Tools // the package tools, when a test needs them
 	libs       string        // the folder of the system's libraries
+	debian     bool          // a Debian system instead of Fedora
 	version    buildVersion  // relup's own; testRelease when not set
 	later      time.Duration // how long after testNow it is
 }
@@ -99,6 +100,9 @@ func (w *world) runCtx(ctx context.Context, stdin io.Reader, args ...string) (in
 			RootCAs: w.gh.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
 		},
 		detect: func() (*system.System, error) {
+			if w.debian {
+				return &system.System{OS: system.OSRelease{ID: "debian", VersionID: "13", Codename: "trixie"}, Format: system.Deb, Arch: "amd64", Tools: w.tools, Libs: w.libs}, nil
+			}
 			return &system.System{OS: system.OSRelease{ID: "fedora", VersionID: "45", PrettyName: "Fedora Linux 45"}, Format: system.RPM, Arch: "x86_64", Tools: w.tools, Libs: w.libs}, nil
 		},
 		readSecret: func(context.Context) (string, error) { return w.stdin, nil },

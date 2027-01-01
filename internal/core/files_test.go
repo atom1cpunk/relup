@@ -83,8 +83,9 @@ func TestChooseFileRealReleases(t *testing.T) {
 		{"rustdesk_rustdesk", "1.5.5", fedoraARM, FileOptions{}, FileChoice{File: "rustdesk-1.5.5-0.aarch64.rpm", Kind: Package}},
 		{"rustdesk_rustdesk", "1.5.5", debian13, FileOptions{}, FileChoice{Ask: []string{"rustdesk-1.5.5-x86_64-sciter.deb", "rustdesk-1.5.5-x86_64.deb"}, Kind: Package}},
 		{"rustdesk_rustdesk", "1.5.5", archLinux, FileOptions{}, FileChoice{File: "rustdesk-1.5.5-0-x86_64.pkg.tar.zst", Kind: Package}},
-		// bat: a musl deb named apart from the plain one.
-		{"sharkdp_bat", "0.27.0", debian13, FileOptions{}, FileChoice{File: "bat-musl_0.27.0_musl-linux-amd64.deb", Kind: Package}},
+		// bat: a musl deb, for dpkg's architecture musl-linux-amd64, and the
+		// system's own.
+		{"sharkdp_bat", "0.27.0", debian13, FileOptions{}, FileChoice{File: "bat_0.27.0_amd64.deb", Kind: Package}},
 		{"sharkdp_bat", "0.27.0", fedora45, FileOptions{}, FileChoice{File: "bat-v0.27.0-x86_64-unknown-linux-musl.tar.gz", Kind: Archive}},
 		// chezmoi: rpms for 12 processors, every package format, plain
 		// programs.

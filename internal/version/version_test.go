@@ -120,25 +120,24 @@ func TestFromTag(t *testing.T) {
 func TestFromPackage(t *testing.T) {
 	tests := []struct {
 		name string
-		from func(string) string
 		in   string
 		want string
 	}{
-		{"rpm", FromRPM, "2:1.2.3-1.fc45", "1.2.3"},
-		{"rpm", FromRPM, "1.2.3~beta1-0.1.fc45", "1.2.3~beta1"},
-		{"rpm", FromRPM, "1.5.5-0", "1.5.5"},
-		{"rpm", FromRPM, "20240203_110809_5046fc22-1.fedora39", "20240203_110809_5046fc22"},
-		{"deb", FromDeb, "1:2.8.0+dfsg-1ubuntu1", "2.8.0+dfsg"},
-		{"deb", FromDeb, "1.19.7-0ppa1", "1.19.7"},
-		{"deb", FromDeb, "20240203-110809-5046fc22-1", "20240203-110809-5046fc22"},
-		{"deb", FromDeb, "1.0", "1.0"}, // a native package: no revision
-		{"pacman", FromPacman, "1:1.2.3-2", "1.2.3"},
-		{"pacman", FromPacman, "1.5.5-0", "1.5.5"},
-		{"pacman", FromPacman, ":1.0", ":1.0"}, // no epoch number: left as it is
+		{"rpm", "2:1.2.3-1.fc45", "1.2.3"},
+		{"rpm", "1.2.3~beta1-0.1.fc45", "1.2.3~beta1"},
+		{"rpm", "1.5.5-0", "1.5.5"},
+		{"rpm", "20240203_110809_5046fc22-1.fedora39", "20240203_110809_5046fc22"},
+		{"deb", "1:2.8.0+dfsg-1ubuntu1", "2.8.0+dfsg"},
+		{"deb", "1.19.7-0ppa1", "1.19.7"},
+		{"deb", "20240203-110809-5046fc22-1", "20240203-110809-5046fc22"},
+		{"deb", "1.0", "1.0"}, // a native package: no revision
+		{"pacman", "1:1.2.3-2", "1.2.3"},
+		{"pacman", "1.5.5-0", "1.5.5"},
+		{"pacman", ":1.0", ":1.0"}, // no epoch number: left as it is
 	}
 	for _, tt := range tests {
-		if got := tt.from(tt.in); got != tt.want {
-			t.Errorf("From%s(%q) = %q, want %q", strings.ToUpper(tt.name[:1])+tt.name[1:], tt.in, got, tt.want)
+		if got := FromPackage(tt.in); got != tt.want {
+			t.Errorf("FromPackage(%q) = %q, want %q (%s)", tt.in, got, tt.want, tt.name)
 		}
 	}
 }
@@ -147,13 +146,13 @@ func TestFromPackage(t *testing.T) {
 // from v1.2.3 is the tag's version, whatever its epoch and release.
 func TestPackageAgainstTag(t *testing.T) {
 	tag, _ := FromTag("v1.2.3")
-	for _, installed := range []string{FromRPM("2:1.2.3-1.fc45"), FromDeb("1:1.2.3-1"), FromPacman("1.2.3-3")} {
+	for _, installed := range []string{FromPackage("2:1.2.3-1.fc45"), FromPackage("1:1.2.3-1"), FromPackage("1.2.3-3")} {
 		if got, ok := Compare(installed, tag); got != 0 || !ok {
 			t.Errorf("Compare(%q, %q) = %d, %v; want 0, true", installed, tag, got, ok)
 		}
 	}
 	beta, _ := FromTag("v1.2.3-beta.1")
-	if got, ok := Compare(FromRPM("1.2.3~beta1-1.fc45"), beta); got != 0 || !ok {
+	if got, ok := Compare(FromPackage("1.2.3~beta1-1.fc45"), beta); got != 0 || !ok {
 		t.Errorf("Compare(rpm 1.2.3~beta1, tag %q) = %d, %v; want 0, true", beta, got, ok)
 	}
 }
@@ -208,10 +207,8 @@ func FuzzFromPackage(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, v string) {
-		for _, from := range []func(string) string{FromRPM, FromDeb, FromPacman} {
-			if got := from(v); len(got) > len(v) || !strings.Contains(v, got) {
-				t.Errorf("a package version %q became %q, want a part of it", v, got)
-			}
+		if got := FromPackage(v); len(got) > len(v) || !strings.Contains(v, got) {
+			t.Errorf("FromPackage(%q) = %q, want a part of it", v, got)
 		}
 	})
 }

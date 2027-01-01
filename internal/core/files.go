@@ -76,13 +76,13 @@ func (c FileChoice) Found() bool { return c.File != "" || len(c.Ask) > 0 }
 // never a program for another system, a checksum, a signature, sources
 // or debug symbols; only this processor's files, or files naming none; the
 // system's package first, then a single program, an AppImage, an archive, a
-// compressed program;
-// a file tagged for this system's release over the rest; never one tagged
+// compressed program; a file tagged for this system's release over the rest; never one tagged
 // for another distribution. Builds that differ only by a build number after
 // the version, by gnu against musl, or by the archive's ending, aren't
-// unclear: the highest build, musl (static, needs no libraries) and .tar.gz
-// are taken. version is the
-// release's version, which file names carry in many spellings.
+// unclear: the highest build, musl (static, needs no libraries; but gnu for a
+// package, since Debian counts musl as another processor) and .tar.gz are
+// taken. version is the release's version, which file names carry in many
+// spellings.
 func ChooseFile(names []string, version string, t Target, o FileOptions) FileChoice {
 	for _, kind := range kindsFor(t, o) {
 		if cands := usable(names, kind, t); len(cands) > 0 {
@@ -196,8 +196,8 @@ func oneArchive(cands []fileFacts) []fileFacts {
 }
 
 // sameBuild settles files that are one build in different forms: the
-// highest build number after the version, and musl over gnu. Anything else
-// is left to ask.
+// highest build number after the version, and musl over gnu, or gnu over musl
+// for packages. Anything else is left to ask.
 func sameBuild(cands []fileFacts, version string) []fileFacts {
 	type form struct {
 		key   string
@@ -229,7 +229,7 @@ func sameBuild(cands []fileFacts, version string) []fileFacts {
 	for i, f := range forms {
 		b := forms[best]
 		if f.musl != b.musl {
-			if f.musl {
+			if f.musl != (cands[i].kind == Package) {
 				best = i
 			}
 			continue

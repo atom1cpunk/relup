@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/atom1cpunk/relup/internal/safetext"
@@ -15,8 +16,8 @@ import (
 type State int
 
 // The states. Broken is a package its tool left half done (dpkg's
-// half-installed, unpacked, half-configured, or needing a reinstall):
-// relup reports it and changes nothing (the tool must fix it first).
+// half-installed, unpacked, half-configured, or needing a reinstall). Giving
+// the tool the package again finishes it.
 const (
 	NotInstalled State = iota
 	Installed
@@ -39,6 +40,11 @@ type Package struct {
 	Version string // as the tool writes it, epoch and release included
 	Arch    string // in the format's spelling; "noarch", "all" or "any" for none
 	State   State
+}
+
+// Runs reports whether p is for this system's processor, or for any.
+func (s *System) Runs(p Package) bool {
+	return p.Arch == s.Arch || slices.Contains([]string{"noarch", "all", "any"}, p.Arch)
 }
 
 // Installed returns the installed packages named name: none when it isn't
@@ -108,7 +114,7 @@ func (s *System) Owner(ctx context.Context, path string) (Package, error) {
 		return Package{}, err
 	}
 	for _, p := range parseRPM(out, "") {
-		if validPackageName(p.Name) && (p.Arch == s.Arch || p.Arch == "noarch") {
+		if validPackageName(p.Name) && s.Runs(p) {
 			return p, nil
 		}
 	}

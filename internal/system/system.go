@@ -63,7 +63,7 @@ func (f Format) tools() []string {
 	case RPM:
 		return []string{"rpm", "dnf5"}
 	case Deb:
-		return []string{"dpkg", "dpkg-query", "apt-get"}
+		return []string{"dpkg", "dpkg-deb", "dpkg-query", "apt-get"}
 	case Pacman:
 		return []string{"pacman"}
 	}

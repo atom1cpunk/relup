@@ -14,22 +14,29 @@ import (
 
 // PackageFile reads which package the file at path is, from the file itself.
 func (s *System) PackageFile(ctx context.Context, path string) (Package, error) {
-	if s.Format != RPM {
-		return Package{}, fmt.Errorf("installing %s packages isn't built yet", s.Format)
-	}
 	if !filepath.IsAbs(path) {
 		return Package{}, fmt.Errorf("%q isn't an absolute path", path)
 	}
-	out, _, err := s.Tools.Output(ctx, "rpm", []string{"-qp", "--qf", `%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{ARCH}\n`, "--", path})
+	var tool string
+	var args []string
+	switch s.Format {
+	case RPM:
+		tool, args = "rpm", []string{"-qp", "--qf", `%{NAME}\t%{EPOCH}:%{VERSION}-%{RELEASE}\t%{ARCH}\n`, "--", path}
+	case Deb:
+		tool, args = "dpkg-deb", []string{"--show", `--showformat=${Package}\t${Version}\t${Architecture}\n`, "--", path}
+	default:
+		return Package{}, fmt.Errorf("installing %s packages isn't built yet", s.Format)
+	}
+	out, _, err := s.Tools.Output(ctx, tool, args)
 	if err != nil {
 		return Package{}, err
 	}
 	name, _, _ := strings.Cut(string(out), "\t")
-	pkgs := parseRPM(out, name)
+	pkgs := parseRPM(out, name) // dpkg-deb was asked for the same line
 	if len(pkgs) != 1 || !validPackageName(name) || !packageVersion.MatchString(pkgs[0].Version) {
 		return Package{}, errors.New("the file isn't a package relup can read")
 	}
-	if p := pkgs[0]; p.Arch != "noarch" && p.Arch != s.Arch {
+	if p := pkgs[0]; !s.Runs(p) {
 		return Package{}, fmt.Errorf("the package is for another processor (%s)", p.Arch)
 	}
 	pkgs[0].State = NotInstalled
@@ -42,14 +49,40 @@ var packageVersion = regexp.MustCompile(`^[A-Za-z0-9._+~^:-]+$`)
 // CompareVersions compares two package versions as the package tool does:
 // -1 if a is older, 0 if they're the same, +1 if a is newer.
 func (s *System) CompareVersions(ctx context.Context, a, b string) (int, error) {
-	if s.Format != RPM {
-		return 0, fmt.Errorf("comparing %s versions isn't built yet", s.Format)
-	}
 	for _, v := range []string{a, b} {
 		if !packageVersion.MatchString(v) { // it becomes part of a macro
 			return 0, fmt.Errorf("%q isn't a package version", v)
 		}
 	}
+	switch s.Format {
+	case RPM:
+		return s.compareRPM(ctx, a, b)
+	case Deb:
+		return s.compareDeb(ctx, a, b)
+	}
+	return 0, fmt.Errorf("comparing %s versions isn't built yet", s.Format)
+}
+
+// compareDeb is CompareVersions with dpkg, which answers a yes-or-no question
+// with its exit status: 0 or 1.
+func (s *System) compareDeb(ctx context.Context, a, b string) (int, error) {
+	for _, q := range []struct {
+		relation string
+		result   int
+	}{{"lt", -1}, {"eq", 0}} {
+		_, _, err := s.Tools.Output(ctx, "dpkg", []string{"--compare-versions", a, q.relation, b})
+		if err == nil {
+			return q.result, nil
+		}
+		var run *RunError
+		if !errors.As(err, &run) || run.Code != 1 {
+			return 0, err
+		}
+	}
+	return 1, nil
+}
+
+func (s *System) compareRPM(ctx context.Context, a, b string) (int, error) {
 	out, _, err := s.Tools.Output(ctx, "rpm", []string{"--eval", fmt.Sprintf(`%%{lua: print(rpm.vercmp("%s","%s"))}`, a, b)})
 	if err != nil {
 		return 0, err
@@ -73,35 +106,30 @@ type Terminal struct {
 var ErrNoRoot = errors.New("installing and removing packages needs sudo, doas or run0")
 
 // InstallPackages runs the package tool as root on package files, with the
-// terminal: it shows what it will do and asks. No option answers for the
-// user or turns off a check of the tool's. A stop doesn't end it: Ctrl-C in
+// terminal: it shows what it will do and asks (apt-get only when more than
+// the packages given would change). No option answers for the user or turns
+// off a check of the tool's. A stop doesn't end it: Ctrl-C in
 // the terminal reaches the tool too, which knows how to stop safely. Whether
 // the packages are installed is the package database's to say, not the
 // error's.
 func (s *System) InstallPackages(t Terminal, files ...string) error {
-	if s.Format != RPM {
-		return fmt.Errorf("installing %s packages isn't built yet", s.Format)
-	}
 	for _, f := range files {
 		if !filepath.IsAbs(f) {
 			return fmt.Errorf("%q isn't an absolute path", f)
 		}
 	}
-	return s.asRoot(t, "dnf5", append([]string{"install"}, files...))
+	return s.packageTool(t, "install", files...)
 }
 
 // InstallNamed is InstallPackages for packages of the system's own
 // repositories, by name.
 func (s *System) InstallNamed(t Terminal, names ...string) error {
-	if s.Format != RPM {
-		return fmt.Errorf("installing %s packages isn't built yet", s.Format)
-	}
 	for _, n := range names {
 		if !validPackageName(n) {
 			return fmt.Errorf("%q isn't a package", n)
 		}
 	}
-	return s.asRoot(t, "dnf5", append([]string{"install"}, names...))
+	return s.packageTool(t, "install", names...)
 }
 
 // PackageLog returns the package tool's own log, "" when there's none relup
@@ -116,14 +144,30 @@ func (s *System) PackageLog() string {
 // RemovePackage runs the package tool as root to remove an installed
 // package, with the terminal, as InstallPackages does.
 func (s *System) RemovePackage(t Terminal, p Package) error {
-	if s.Format != RPM {
-		return fmt.Errorf("removing %s packages isn't built yet", s.Format)
-	}
 	if !validPackageName(p.Name) || !validPackageName(p.Arch) {
 		return fmt.Errorf("%q isn't a package", p.Name+"."+p.Arch)
 	}
+	separator := "."
+	if s.Format == Deb {
+		separator = ":"
+	}
 	// With the processor: a library may be installed for two.
-	return s.asRoot(t, "dnf5", []string{"remove", p.Name + "." + p.Arch})
+	return s.packageTool(t, "remove", p.Name+separator+p.Arch)
+}
+
+// packageTool runs the package tool as root: action ("install" or "remove")
+// on packages.
+func (s *System) packageTool(t Terminal, action string, packages ...string) error {
+	var tool string
+	switch s.Format {
+	case RPM:
+		tool = "dnf5"
+	case Deb:
+		tool = "apt-get" // apt's commands may change between versions; apt-get's don't
+	default:
+		return fmt.Errorf("installing and removing %s packages isn't built yet", s.Format)
+	}
+	return s.asRoot(t, tool, append([]string{action}, packages...))
 }
 
 // RemoveCommand returns the command with which the user can uninstall the

@@ -153,7 +153,7 @@ func fakeTools(t *testing.T, scripts map[string]string) *Tools {
 }
 
 func TestDetect(t *testing.T) {
-	all := map[string]string{"rpm": "", "dnf5": "", "dpkg": "", "dpkg-query": "", "apt-get": "", "pacman": ""}
+	all := map[string]string{"rpm": "", "dnf5": "", "dpkg": "", "dpkg-deb": "", "dpkg-query": "", "apt-get": "", "pacman": ""}
 	tests := []struct {
 		name    string
 		os      string
@@ -168,7 +168,7 @@ func TestDetect(t *testing.T) {
 		{"Mint", mint22, all, "amd64", Deb, "amd64", false},
 		{"Arch", arch, all, "arm64", Pacman, "aarch64", false},
 		{"Fedora without dnf 5", fedora45, map[string]string{"rpm": ""}, "amd64", None, "amd64", false},
-		{"Debian without apt-get", debian13, map[string]string{"dpkg": "", "dpkg-query": ""}, "amd64", None, "amd64", false},
+		{"Debian without apt-get", debian13, map[string]string{"dpkg": "", "dpkg-deb": "", "dpkg-query": ""}, "amd64", None, "amd64", false},
 		{"unknown", "ID=gentoo\n", all, "amd64", None, "amd64", false},
 	}
 	for _, tt := range tests {

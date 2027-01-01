@@ -26,28 +26,11 @@ func FromTag(tag string) (string, bool) {
 	return v, true
 }
 
-// FromRPM returns the upstream version in an rpm version: without the epoch
-// ("2:") and the release ("-1.fc45"). "~" (before) and "^" (after) stay.
-func FromRPM(evr string) string {
-	return withoutEpochAndRelease(evr)
-}
-
-// FromDeb returns the upstream version in a Debian version: without the
-// epoch ("1:") and the Debian revision (after the last "-": "-0ppa1",
-// "-1ubuntu2").
-func FromDeb(v string) string {
-	return withoutEpochAndRelease(v)
-}
-
-// FromPacman returns the upstream version in a pacman version: without the
-// epoch ("1:") and the package release ("-2").
-func FromPacman(v string) string {
-	return withoutEpochAndRelease(v)
-}
-
-// withoutEpochAndRelease removes "epoch:" before and "-release" after the
-// last "-", the form the three package managers share.
-func withoutEpochAndRelease(v string) string {
+// FromPackage returns the upstream version in an rpm, Debian or pacman
+// version, which share one form: without the epoch ("2:") and the package's
+// own release (after the last "-": "-1.fc45", "-0ppa1", "-2"). "~" (before)
+// and "^" (after) stay.
+func FromPackage(v string) string {
 	if i := strings.IndexByte(v, ':'); i >= 0 && i < len(v)-1 && allDigits(v[:i]) {
 		v = v[i+1:]
 	}

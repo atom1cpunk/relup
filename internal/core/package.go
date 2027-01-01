@@ -71,7 +71,7 @@ func RecordChanged(l *store.Lock, d store.Dirs, s store.State, p store.Program, 
 // from a release relup downloaded: nothing about a release or a file is
 // known.
 func otherPackage(st store.ProgramState, p system.Package) store.ProgramState {
-	return store.ProgramState{Name: st.Name, RepoID: st.RepoID, Product: st.Product, Installed: st.Installed, Package: p.Name, PackageVersion: p.Version, Version: version.FromRPM(p.Version)}
+	return store.ProgramState{Name: st.Name, RepoID: st.RepoID, Product: st.Product, Installed: st.Installed, Package: p.Name, PackageVersion: p.Version, Version: version.FromPackage(p.Version)}
 }
 
 // installedPackage returns the installed package called name, for this
@@ -82,7 +82,7 @@ func installedPackage(ctx context.Context, sys *system.System, name string) (sys
 		return system.Package{}, err
 	}
 	for _, p := range pkgs {
-		if p.Arch == sys.Arch || p.Arch == "noarch" || p.Arch == "" {
+		if sys.Runs(p) || p.Arch == "" { // pacman doesn't say
 			return p, nil
 		}
 	}
@@ -95,7 +95,7 @@ type PackageCheck int
 
 // The results.
 const (
-	PackageMissing PackageCheck = iota // none is installed
+	PackageMissing PackageCheck = iota // none is installed, or only half
 	PackageOlder                       // the installed one is older: an update
 	PackageSame                        // the installed one is the same version
 	PackageNewer                       // the installed one is newer
@@ -105,7 +105,7 @@ const (
 // returns.
 func (in *Installer) CheckPackage(ctx context.Context, r Ready) (PackageCheck, system.Package, error) {
 	have, err := installedPackage(ctx, in.sys, r.Package.Name)
-	if err != nil || have.State == system.NotInstalled {
+	if err != nil || have.State != system.Installed {
 		return PackageMissing, have, err
 	}
 	c, err := in.sys.CompareVersions(ctx, have.Version, r.Package.Version)
@@ -293,5 +293,5 @@ func (in *Installer) versionOf(p store.Program, have system.Package) string {
 			return st.Version
 		}
 	}
-	return version.FromRPM(have.Version)
+	return version.FromPackage(have.Version)
 }

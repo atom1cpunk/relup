@@ -86,7 +86,7 @@ These rules prevent accidents. They aren't more security layers.
 
 ### 3.5 Installing
 
-**Packages (`.rpm`, `.deb`, `.pkg.tar.zst`).** relup runs the system's tool on the checked files: `dnf install`, `apt-get install` or `pacman -U`. The tool has the terminal: its own list of changes, its own question, its own errors. relup doesn't judge them, and never passes a flag that answers yes or turns off one of the tool's checks. Several packages go to the tool together, for one question. Afterwards the package database says what is installed, and relup records that. When the tool ends with status `1` (a no to its question, or a problem it has just described), relup only says what wasn't done.
+**Packages (`.rpm`, `.deb`, `.pkg.tar.zst`).** relup runs the system's tool on the checked files: `dnf install`, `apt-get install` or `pacman -U`. The tool has the terminal: its own list of changes, its own question, its own errors. `apt-get` asks only when it would change more than the packages it was given; relup adds no question for that. relup doesn't judge them, and never passes a flag that answers yes or turns off one of the tool's checks. Several packages go to the tool together, for one question. Afterwards the package database says what is installed, and relup records that. When the tool ends with status `1` (a no to its question, or a problem it has just described), relup only says what wasn't done.
 
 **Single files.** One program or AppImage, as `~/.local/bin/<name>`. It must be a program for this processor, an AppImage, or a script with a `#!` line. A name that would hide an existing command is refused; what `add` does then is in §3.3.
 
@@ -94,7 +94,7 @@ These rules prevent accidents. They aren't more security layers.
 
 **Menu entries** for graphical programs, offered once. relup writes its own entry from the name, icon and file types; it never copies the program's `.desktop` file as it is. An AppImage is asked to unpack its own entry and icon; one that can't gets a plain entry with no icon.
 
-**An AppImage that needs `libfuse.so.2`** can't start without that library and `fusermount`. When one is missing, relup offers the system's package for it before it installs or replaces anything, with one question for a whole update. Without it, the AppImage isn't installed and what's there stays. Installing it needs a person. relup doesn't track that package or remove it.
+**An AppImage that needs `libfuse.so.2`** can't start without that library and `fusermount`. When one is missing, relup offers the system's package for it before it installs or replaces anything, with one question for a whole update. Without it, the AppImage isn't installed and what's there stays. Installing it needs a person. relup doesn't track that package or remove it. On Arch relup never refreshes pacman's package list, which could leave the system half updated: when the download fails, it says to run `pacman -Syu` first.
 
 When an old program folder is removed, only the files relup put there are deleted. If the program or the user added or changed anything in it, that stays, and relup says where; empty files don't count. If the program had updated itself, every file relup had put there goes, changed or not.
 
@@ -186,7 +186,7 @@ What leaving them out costs: after a crash or power cut in the middle of an inst
 | 4. Installing on Fedora: 4a single files and archives (built 2026-12-22); 4b rpm packages (built 2026-12-22); 4c update, remove, pin, skip and change (built 2026-12-22); 4d self-update (built 2026-12-22); 4e the log and `--debug` (built 2026-12-22) | done: **`v0.5.0-alpha.1`** released 2026-12-26, for daily use |
 | 4f. Repairs: the bugs found after `alpha.1`, together with the work since then; and less to go wrong: `change` only for settings, the distribution's copies left alone | done: **`v0.5.0-alpha.2`** released 2026-12-31 |
 | 5. 5a search by name (built 2026-12-31); 5b a link to one release, compressed programs, a single file that hides the project's package (built 2026-12-31); 5c the watch list (built 2026-12-31) | done 2026-12-31, checked on Fedora; no release of its own: it goes out with the next alpha |
-| 6. Debian, Ubuntu, Mint, Arch | the next alpha, checked on each |
+| 6. Debian, Ubuntu, Mint, Arch: 6a Debian, Ubuntu and Mint packages (built 2027-01-01); 6b Arch packages; 6c what an AppImage needs, which package owns a command, logs and wording, on all of them; 6d the review, then the live test on each (Mint and LMDE in virtual machines) | the next alpha, checked on each |
 | 7. TUI: design agreed with the user first; its own lines in the log (opened, closed, choices, crashes), never raw keystrokes | **`v0.5.0-beta.1`** |
 | 8. Fixes from daily use, then docs | **`v0.5.0`**; `go` takes over `main` and the Bash version is retired |
 
