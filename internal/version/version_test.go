@@ -130,7 +130,10 @@ func TestFromPackage(t *testing.T) {
 		{"deb", "1:2.8.0+dfsg-1ubuntu1", "2.8.0+dfsg"},
 		{"deb", "1.19.7-0ppa1", "1.19.7"},
 		{"deb", "20240203-110809-5046fc22-1", "20240203-110809-5046fc22"},
-		{"deb", "1.0", "1.0"}, // a native package: no revision
+		{"deb", "1.0", "1.0"},           // a native package: no revision
+		{"deb", "2.6.0-rc", "2.6.0-rc"}, // no revision but a pre-release
+		{"deb", "2.6.0-beta.1", "2.6.0-beta.1"},
+		{"deb", "2.6.0-rc1-1", "2.6.0-rc1"},
 		{"pacman", "1:1.2.3-2", "1.2.3"},
 		{"pacman", "1.5.5-0", "1.5.5"},
 		{"pacman", ":1.0", ":1.0"}, // no epoch number: left as it is

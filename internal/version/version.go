@@ -29,12 +29,13 @@ func FromTag(tag string) (string, bool) {
 // FromPackage returns the upstream version in an rpm, Debian or pacman
 // version, which share one form: without the epoch ("2:") and the package's
 // own release (after the last "-": "-1.fc45", "-0ppa1", "-2"). "~" (before)
-// and "^" (after) stay.
+// and "^" (after) stay, and so does a pre-release word after the last "-": Tauri
+// calls the .deb of v2.6.0-rc "2.6.0-rc", with no release of the package's own.
 func FromPackage(v string) string {
 	if i := strings.IndexByte(v, ':'); i >= 0 && i < len(v)-1 && allDigits(v[:i]) {
 		v = v[i+1:]
 	}
-	if i := strings.LastIndexByte(v, '-'); i > 0 {
+	if i := strings.LastIndexByte(v, '-'); i > 0 && !startsPre(v[i+1:]) {
 		v = v[:i]
 	}
 	return v
@@ -118,6 +119,12 @@ func preRank(word string) (int, bool) {
 		return 4, true
 	}
 	return 0, false
+}
+
+// startsPre reports whether v starts with a pre-release word ("rc", "beta.1").
+func startsPre(v string) bool {
+	t := tokens(v)
+	return len(t) > 0 && !t[0].num && t[0].pre
 }
 
 // tokens splits v into its numbers and words.

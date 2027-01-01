@@ -459,7 +459,7 @@ var (
 	fedoraTag = regexp.MustCompile(`^(?:fc|fedora)([0-9]+)$`)
 	debianTag = regexp.MustCompile(`^(?:debian|deb)([0-9]+)(?:u[0-9]+)?$`)
 	ubuntuTag = regexp.MustCompile(`^ubuntu([0-9]+\.[0-9]+)$`)
-	otherTag  = regexp.MustCompile(`^(?:el|rhel|centos|rocky|alma|almalinux|ol|amzn|suse|opensuse|sles|sle|leap|tumbleweed|mga|mageia|alpine|openeuler|manjaro|void|gentoo|nixos|slackware|solus)[0-9.]*$`)
+	otherTag  = regexp.MustCompile(`^(?:el|rhel|centos|rocky|alma|almalinux|ol|amzn|kali|raspbian|suse|opensuse|sles|sle|leap|tumbleweed|mga|mageia|alpine|openeuler|manjaro|void|gentoo|nixos|slackware|solus)[0-9.]*$`)
 )
 
 // readTag reads a distribution tag from one word.
@@ -478,8 +478,16 @@ func readTag(tok string, o system.OSRelease) (distroTag, bool) {
 		return distroTag{distro: strings.TrimSuffix(tok, "linux")}, true
 	case "buster", "bullseye", "bookworm", "trixie", "forky", "duke":
 		return distroTag{distro: "debian", codename: tok}, true
-	case "bionic", "focal", "jammy", "kinetic", "lunar", "mantic", "noble", "oracular", "plucky", "questing", "resolute":
+	case "bionic", "focal", "jammy", "kinetic", "lunar", "mantic", "noble", "oracular", "plucky", "questing", "resolute", "stonking":
 		return distroTag{distro: "ubuntu", codename: tok}, true
+	}
+	// Both in one word: "debiantrixie".
+	for _, distro := range []string{"debian", "ubuntu"} {
+		if codename, ok := strings.CutPrefix(tok, distro); ok {
+			if tag, ok := readTag(codename, o); ok && tag.distro == distro && tag.codename != "" {
+				return tag, true
+			}
+		}
 	}
 	// This system's own codenames, in case relup doesn't know them yet.
 	switch tok {

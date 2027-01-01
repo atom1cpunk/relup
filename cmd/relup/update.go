@@ -37,6 +37,9 @@ type updating struct {
 	have store.ProgramState // what's installed; empty for nothing
 	// record is what relup recorded, whether it's still installed or not.
 	record store.ProgramState
+	// half is true for a package that its tool left half installed; have is
+	// empty then.
+	half bool
 	// now is what its command is by now.
 	now core.Now
 	// before is the version that was there, for the log, when neither have
@@ -165,6 +168,9 @@ func (a *app) withPrograms(ctx context.Context, args []string, work func(*update
 		if u.have, err = core.InstalledNow(ctx, a.log, sys, st, p); err == nil {
 			err = core.RecordChanged(l, a.dirs, st, p, u.have)
 		}
+		if err == nil && !u.installed() {
+			u.half, err = core.HalfInstalled(ctx, sys, u.record)
+		}
 		if err == nil {
 			u.now, err = core.LookAt(ctx, a.dirs, p, u.have)
 		}
@@ -256,7 +262,7 @@ func (r *updateRun) check(ctx context.Context, u *updating) error {
 		r.end(u, outPinned, exitOK)
 		return nil
 	}
-	if !u.installed() && !r.named {
+	if !u.installed() && !u.half && !r.named {
 		r.end(u, outNone, exitOK)
 		return nil
 	}
@@ -303,6 +309,8 @@ func (r *updateRun) decide(ctx context.Context, u *updating, c core.Check) {
 		r.say("%s: no release with a file for this system.\n", u.p.Name)
 		r.end(u, outNone, exitOK)
 	case !u.installed() && r.add:
+	case u.half:
+		r.say("%s is only half installed: installing it again.\n", u.p.Name)
 	case !u.installed():
 		question := fmt.Sprintf("%s isn't installed. Install %s now?", u.p.Name, u.n.best.Version)
 		if u.record.Name == "" { // it may be there, unrecorded: its file tells

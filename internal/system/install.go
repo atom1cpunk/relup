@@ -37,7 +37,10 @@ func (s *System) PackageFile(ctx context.Context, path string) (Package, error) 
 		out = pacmanLine(out)
 	}
 	name, _, _ := strings.Cut(string(out), "\t")
-	pkgs := parseRPM(out, name) // the others give the same line
+	pkgs := parsePackages(out, name)
+	if s.Format == RPM {
+		pkgs = parseRPM(out, name)
+	}
 	if len(pkgs) != 1 || !validPackageName(name) || !packageVersion.MatchString(pkgs[0].Version) {
 		return Package{}, errors.New("the file isn't a package relup can read")
 	}

@@ -318,3 +318,34 @@ func TestChooseFileArchiveEnding(t *testing.T) {
 		}
 	}
 }
+
+// TestChooseFileOtherDistribution checks that a package for another distribution
+// is never taken, with the names LizardByte/Sunshine and kasmtech/KasmVNC give theirs.
+func TestChooseFileOtherDistribution(t *testing.T) {
+	for _, tt := range []struct {
+		name, version string
+		os            system.OSRelease
+		names         []string
+		notThis       string
+	}{
+		{"Debian's on Mint 22", "2026.914.233613",
+			system.OSRelease{ID: "linuxmint", IDLike: []string{"ubuntu", "debian"}, VersionID: "22.2", Codename: "zara", UbuntuCodename: "noble"},
+			[]string{
+				"sunshine_2026.914.233613-1+debiantrixie_amd64.deb", "sunshine_2026.914.233613-1+ubuntu22.04_amd64.deb",
+				"sunshine_2026.914.233613-1+ubuntu24.04_amd64.deb", "sunshine_2026.914.233613-1+ubuntu26.04_amd64.deb",
+				"sunshine_2026.914.233613-1+ubuntu26.10_amd64.deb",
+			}, "sunshine_2026.914.233613-1+debiantrixie_amd64.deb"},
+		{"Kali's on Ubuntu 26.10", "1.5.2",
+			system.OSRelease{ID: "ubuntu", IDLike: []string{"debian"}, VersionID: "26.10", Codename: "stonking", UbuntuCodename: "stonking"},
+			[]string{
+				"kasmvncserver_debian_bookworm_1.5.2_amd64.deb", "kasmvncserver_debian_bullseye_1.5.2_amd64.deb", "kasmvncserver_debian_trixie_1.5.2_amd64.deb",
+				"kasmvncserver_kali_kali-rolling_1.5.2_amd64.deb", "kasmvncserver_ubuntu_focal_1.5.2_amd64.deb", "kasmvncserver_ubuntu_jammy_1.5.2_amd64.deb",
+				"kasmvncserver_ubuntu_noble_1.5.2_amd64.deb", "kasmvncserver_ubuntu_resolute_1.5.2_amd64.deb",
+			}, "kasmvncserver_kali_kali-rolling_1.5.2_amd64.deb"},
+	} {
+		got := ChooseFile(tt.names, tt.version, Target{system.Deb, "amd64", tt.os}, FileOptions{})
+		if got.File == tt.notThis {
+			t.Errorf("%s: ChooseFile() = %+v, want this system's files to ask about", tt.name, got)
+		}
+	}
+}

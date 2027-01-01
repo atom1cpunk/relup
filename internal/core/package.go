@@ -40,7 +40,9 @@ func InstalledNow(ctx context.Context, log *store.Log, sys *system.System, s sto
 		}
 		return st, nil
 	}
-	st.PackageVersion = strings.TrimPrefix(st.PackageVersion, "0:") // as 0.5.0-alpha.1 recorded some
+	if sys.Format == system.RPM {
+		st.PackageVersion = strings.TrimPrefix(st.PackageVersion, "0:") // as 0.5.0-alpha.1 recorded some
+	}
 	pkg, err := installedPackage(ctx, sys, st.Package)
 	if err == nil && pkg.State != system.Installed {
 		log.For(name).Printf("changed outside relup: package %s is %s now, it was %s", st.Package, pkg.State, st.PackageVersion)
@@ -89,6 +91,17 @@ func installedPackage(ctx context.Context, sys *system.System, name string) (sys
 	return system.Package{}, nil
 }
 
+// HalfInstalled reports whether the package in the record st is one that its
+// tool left half installed. InstalledNow says it isn't installed; giving it to
+// the tool again finishes it, and it can be removed.
+func HalfInstalled(ctx context.Context, sys *system.System, st store.ProgramState) (bool, error) {
+	if st.Package == "" {
+		return false, nil
+	}
+	p, err := installedPackage(ctx, sys, st.Package)
+	return p.State == system.Broken, err
+}
+
 // A PackageCheck says how a prepared package compares with the installed
 // one.
 type PackageCheck int
@@ -102,16 +115,21 @@ const (
 )
 
 // CheckPackage compares a prepared package with the installed one, which it
-// returns.
+// returns. It's an error when the installed one is newer and only half
+// installed: installing r would be a downgrade.
 func (in *Installer) CheckPackage(ctx context.Context, r Ready) (PackageCheck, system.Package, error) {
 	have, err := installedPackage(ctx, in.sys, r.Package.Name)
-	if err != nil || have.State != system.Installed {
+	if err != nil || have.State == system.NotInstalled {
 		return PackageMissing, have, err
 	}
 	c, err := in.sys.CompareVersions(ctx, have.Version, r.Package.Version)
 	switch {
 	case err != nil:
 		return PackageMissing, have, err
+	case have.State == system.Broken && c > 0:
+		return PackageMissing, have, fmt.Errorf("the package %s %s is only half installed, and newer than %s; finish it with the system's package tool first", have.Name, have.Version, r.Package.Version)
+	case have.State == system.Broken:
+		return PackageMissing, have, nil
 	case c < 0:
 		return PackageOlder, have, nil
 	case c > 0:
@@ -236,6 +254,11 @@ func (in *Installer) recordPlaced(ctx context.Context, it PackageToPlace, toolEr
 	if have.State != system.Installed || have.Version != it.Ready.Package.Version {
 		if toolErr == nil {
 			toolErr = errors.New("the package database doesn't have it")
+		}
+		if have.State == system.Broken { // for HalfInstalled
+			if err := in.recordPackage(it.Program, it.Ready, have); err != nil {
+				return PlacedPackage{Err: err}
+			}
 		}
 		if have.State == system.Installed {
 			return PlacedPackage{Err: &ToolError{fmt.Sprintf("%s wasn't changed: %s is still installed", it.Program.Name, in.versionOf(it.Program, have)), toolErr}}

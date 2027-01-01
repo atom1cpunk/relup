@@ -152,3 +152,15 @@ func TestArchElsewhere(t *testing.T) {
 		t.Errorf("add = %d, %q; want %q", code, stderr, want)
 	}
 }
+
+// TestArchEpochZero checks a package with the epoch 0 written out, as nfpm writes
+// it for `epoch: "0"`; pacman -Q keeps it.
+func TestArchEpochZero(t *testing.T) {
+	w := archWorld(t, "", "install")
+	w.release(5, "send", "1.20.0", "send_{v}_linux_amd64.pkg.tar.zst", pacmanInfo("send", "0:1.20.0-1", "x86_64"))
+	code, _, stderr := w.run("add", "o/send")
+	db, _ := os.ReadFile(filepath.Join(w.home, "pacmandb"))
+	if _, st := w.installed("send"); code != exitOK || st.Version != "1.20.0" {
+		t.Errorf("add = %d, %q; recorded %+v, and pacman has %q", code, stderr, st, db)
+	}
+}

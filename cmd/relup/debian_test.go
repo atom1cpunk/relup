@@ -131,8 +131,8 @@ func TestDebianBroken(t *testing.T) {
 	if code, _, stderr := w.run("add", "o/send"); code != exitFailure || !strings.Contains(stderr, "send wasn't installed") || !strings.Contains(stderr, "/var/log/apt/term.log") {
 		t.Errorf("add = %d, %q; want it to say send wasn't installed, and apt-get's log", code, stderr)
 	}
-	if _, st := w.installed("send"); st.Package != "" {
-		t.Errorf("recorded %+v, want nothing", st)
+	if _, out, _ := w.run("list"); !strings.HasPrefix(out, "send\to/send\t-\t") {
+		t.Errorf("list = %q, want it not installed", out)
 	}
 	wantLog(t, w.logText(), "send: giving package send to apt-get, not installed now → 1.19.1", "send: not updated: 1.19.1 is half installed (apt-get exit 100)")
 	w.put(filepath.Join(w.home, "apt"), "install")
@@ -141,5 +141,83 @@ func TestDebianBroken(t *testing.T) {
 	}
 	if _, st := w.installed("send"); st.Version != "1.19.1" {
 		t.Errorf("after update recorded %+v, want 1.19.1", st)
+	}
+}
+
+// TestDebianPrereleaseThenFinal checks that a release candidate isn't recorded
+// as the final version. Tauri writes their versions 2.6.0-rc and 2.6.0, and
+// dpkg takes "rc" for the package's own release, so the final one is older to it.
+func TestDebianPrereleaseThenFinal(t *testing.T) {
+	w := debianWorld(t, "", "install")
+	rel := func(id int64, v string, pre bool, age time.Duration) githubtest.Release {
+		return githubtest.Release{ID: id, TagName: "v" + v, Prerelease: pre, PublishedAt: testNow.Add(-age), Assets: []githubtest.Asset{
+			{ID: id * 10, Name: "app_" + v + "_amd64.deb", Data: []byte("app\t" + v + "\tamd64\n")}}}
+	}
+	beta := rel(61, "2.6.0-rc", true, 48*time.Hour)
+	w.gh.AddRepo(githubtest.Repo{ID: 6, Owner: "o", Name: "app", Releases: []githubtest.Release{beta}})
+	if code, stderr := w.answer("y\n", "add", "o/app"); code != exitOK || !strings.Contains(stderr, "Installed app 2.6.0-rc") {
+		t.Fatalf("add = %d, %q", code, stderr)
+	}
+	w.gh.AddRepo(githubtest.Repo{ID: 6, Owner: "o", Name: "app", Releases: []githubtest.Release{rel(62, "2.6.0", false, time.Hour), beta}})
+	if code, out, stderr := w.run("check"); code != exitUpdates {
+		t.Fatalf("check = %d, %q, %q; want an update", code, out, stderr)
+	}
+	code, out, stderr := w.run("update")
+	t.Logf("update = %d, %q, %q", code, out, stderr)
+	_, st := w.installed("app")
+	db, _ := os.ReadFile(filepath.Join(w.home, "dpkgdb"))
+	_, list, _ := w.run("list")
+	code, out, _ = w.run("check")
+	t.Logf("list = %q; check = %d, %q", list, code, out)
+	if strings.Contains(string(db), "2.6.0-rc") && st.Version != "2.6.0-rc" {
+		t.Errorf("dpkg has %q, but relup recorded version %q (package version %q)", db, st.Version, st.PackageVersion)
+	}
+}
+
+// TestDebianRemoveHalfInstalled checks that remove uninstalls a package that an
+// update left half installed.
+func TestDebianRemoveHalfInstalled(t *testing.T) {
+	w := debianWorld(t, "", "install")
+	if code, _, stderr := w.run("add", "o/send"); code != exitOK {
+		t.Fatalf("add = %d, %q", code, stderr)
+	}
+	w.release(5, "send", "1.20.0", "Send-{v}-linux-x86-64.deb", "send\t1.20.0\tamd64\n")
+	w.put(filepath.Join(w.home, "apt"), "break")
+	if code, _, stderr := w.run("update"); code != exitFailure {
+		t.Fatalf("update = %d, %q; want a failure", code, stderr)
+	}
+	w.put(filepath.Join(w.home, "apt"), "install") // it works again
+	code, _, stderr := w.run("remove", "send", "--yes")
+	if db, _ := os.ReadFile(filepath.Join(w.home, "dpkgdb")); len(db) != 0 {
+		t.Errorf("remove --yes = %d, %q; dpkg still has %q, tracked: %q", code, stderr, db, w.tracked())
+	}
+}
+
+// TestDebianUpdateHalfInstalled checks that the next update finishes a package
+// that the last one left half installed.
+func TestDebianUpdateHalfInstalled(t *testing.T) {
+	w := debianWorld(t, "", "install")
+	if code, _, stderr := w.run("add", "o/send"); code != exitOK {
+		t.Fatalf("add = %d, %q", code, stderr)
+	}
+	w.release(5, "send", "1.20.0", "Send-{v}-linux-x86-64.deb", "send\t1.20.0\tamd64\n")
+	w.put(filepath.Join(w.home, "apt"), "break")
+	if code, _, stderr := w.run("update"); code != exitFailure {
+		t.Fatalf("update = %d, %q; want a failure", code, stderr)
+	}
+	w.put(filepath.Join(w.home, "apt"), "install") // it works again
+	code, out, stderr := w.run("update")
+	if db, _ := os.ReadFile(filepath.Join(w.home, "dpkgdb")); code != exitOK || !strings.Contains(string(db), "send\t1.20.0\tamd64\tinstall ok installed") {
+		t.Errorf("update = %d, %q, %q; dpkg still has %q", code, out, stderr, db)
+	}
+}
+
+// TestDebianNoDowngrade checks that a newer package that is half installed isn't
+// replaced by an older one.
+func TestDebianNoDowngrade(t *testing.T) {
+	w := debianWorld(t, "send\t2.0\tamd64\tinstall ok half-configured\n", "install")
+	code, _, stderr := w.run("add", "o/send")
+	if db, _ := os.ReadFile(filepath.Join(w.home, "dpkgdb")); strings.Contains(stderr, "apt-get install") {
+		t.Errorf("add = %d, %q; dpkg had send 2.0 and has %q", code, stderr, db)
 	}
 }

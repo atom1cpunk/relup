@@ -47,6 +47,16 @@ func cmdRemove(ctx context.Context, a *app, args []string) int {
 		if err != nil {
 			return a.fail("%v", err)
 		}
+		if have.Package == "" {
+			record, _ := st.Program(p)
+			half, err := core.HalfInstalled(ctx, sys, record)
+			if err != nil {
+				return a.fail("%v", err)
+			}
+			if half {
+				have = record
+			}
+		}
 	}
 
 	if have.Package == "" && have.Command == "" {
