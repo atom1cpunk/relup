@@ -155,6 +155,7 @@ Current releases only: Fedora, Debian stable, Ubuntu (LTS and newest), Linux Min
 Crash recovery records; checks for missing libraries and the Ubuntu sandbox; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures; taking a project's AppImage or archive when its package is broken (to be looked at again if it happens). A second source besides GitHub: not planned.
 
 What leaving them out costs: after a crash or power cut in the middle of an install, relup may not have recorded a file it had just put in place; it then treats it as already installed (§3.3). A program that needs a missing library (other than what an AppImage needs for FUSE) installs but doesn't start. The log doesn't have the package tool's reason for a failure, can't tell the user's "no" to it from an error, and doesn't list other packages it added or removed.
+- **From a release candidate to the final version, on Debian and its relatives** (decided 2027-01-01: only if it becomes a problem). Some projects call their `.deb` of a release candidate `2.6.0-rc`, and dpkg takes that for newer than `2.6.0`. `check` then offers 2.6.0, but `update` leaves the release candidate until a higher version is out. The fix would be to trust relup's own comparison in this one case and give 2.6.0 to `apt-get`, which calls it a downgrade and asks.
 
 ## 5. How it's built
 
