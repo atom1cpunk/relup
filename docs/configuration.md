@@ -8,9 +8,9 @@ There are no global settings. Each program's settings are changed with `relup ch
 
 | Path | What it holds |
 |---|---|
-| `~/.config/relup/config.json` | Your programs and the choices made for each |
+| `~/.config/relup/config.json` | Your programs and the choices made for each, and the watch list |
 | `~/.config/relup/token` | Your GitHub token, if you set one |
-| `~/.local/state/relup/state.json` | What relup installed: versions, files, digests |
+| `~/.local/state/relup/state.json` | What relup installed: versions, files, digests; and which releases of watched projects you've seen |
 | `~/.local/state/relup/relup.log` | [The log](using-relup.md#the-log); `relup.log.1` is the one before |
 | `~/.cache/relup/` | Saved GitHub answers and temporary files; can be deleted at any time |
 | `~/.local/bin/` | The programs' commands |

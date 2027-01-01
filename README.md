@@ -4,27 +4,28 @@
 
 You choose a program; relup gets its newest release from the project on GitHub, checks the download, and installs it, without waiting for your distribution's package manager or software store. After that, one command updates everything you installed this way.
 
-> **Status:** 0.5.0 is a new program, written in Go, and this is its second alpha. It works on **Fedora, x86_64**. Expect rough edges. The stable version is [0.4.1](https://github.com/atom1cpunk/relup/tree/v0.4.1), the older Bash program, which gets security fixes only.
+> **Status:** 0.5.0 is a new program, written in Go, and this is its third alpha. It works on **Fedora, Debian, Ubuntu, Linux Mint (and LMDE) and Arch**, in their current releases, on x86_64. Expect rough edges. The stable version is [0.4.1](https://github.com/atom1cpunk/relup/tree/v0.4.1), the older Bash program, which gets security fixes only.
 
 ## What it does
 
-- **Adds a program from a link.** Give it a GitHub link or `owner/repo`; relup picks the file for your system and asks only when the choice is unclear.
-- **Installs packages and single files.** `.rpm` packages go through `dnf`, which shows its own list and asks its own question. Programs, AppImages and archives go into your home folder, without root.
+- **Adds a program by name or link.** Search GitHub by name and pick from the list, or give a link or `owner/repo`. relup picks the file for your system and asks only when the choice is unclear.
+- **Installs packages and single files.** Packages go through your system's own tool (`dnf`, `apt-get` or `pacman`), which shows what it will change. Programs, AppImages and archives go into your home folder, without root.
 - **Updates one program or all of them**, in one command.
 - **Leaves you in control.** Pin a version, go back to an older one, skip one, or only be told about new ones.
+- **Watches other projects.** Keep a list of projects you only want news of, such as apps for your phone.
 - **Keeps its hands off your settings.** relup only replaces or deletes the program itself and the menu entry and icon it added.
-- **Stays out of your distribution's way.** What your distribution installed stays as it is, and a project's package always goes through `dnf`.
+- **Stays out of your distribution's way.** What your distribution installed stays as it is, and a project's package always goes through the system's package tool.
 
-relup is not a package manager: it resolves no dependencies (`dnf` does that for packages; the one exception is what an AppImage needs to start), and GitHub is its only source.
+relup is not a package manager: it resolves no dependencies (`dnf`, `apt-get` and `pacman` do that for packages; the one exception is what an AppImage needs to start), and GitHub is its only source.
 
 ## Install the alpha
 
-relup is one file and needs nothing else, except `xz` to unpack `.tar.xz` archives. Download `relup-0.5.0-alpha.2-linux-amd64` from the [releases page](https://github.com/atom1cpunk/relup/releases), then:
+relup is one file and needs nothing else, except `xz` to unpack `.tar.xz` archives. Download `relup-0.5.0-alpha.3-linux-amd64` from the [releases page](https://github.com/atom1cpunk/relup/releases), then:
 
 ```bash
-sha256sum relup-0.5.0-alpha.2-linux-amd64    # compare with the digest on the releases page
+sha256sum relup-0.5.0-alpha.3-linux-amd64    # compare with the digest on the releases page
 mkdir -p ~/.local/bin
-install -m 755 relup-0.5.0-alpha.2-linux-amd64 ~/.local/bin/relup-next
+install -m 755 relup-0.5.0-alpha.3-linux-amd64 ~/.local/bin/relup-next
 relup-next --version
 ```
 
@@ -35,19 +36,20 @@ If you have an earlier alpha, `relup-next self-update` installs the newest one.
 ## Quick start
 
 ```bash
-relup add https://github.com/localsend/localsend    # a link, or: relup add localsend/localsend
+relup add localsend                                 # search GitHub, and pick from the list
+relup add https://github.com/localsend/localsend    # or a link, or localsend/localsend
 relup check                                         # what's new?
 relup update                                        # update everything
 relup remove localsend
 ```
 
-`add` downloads and installs the program straight away. If you already have it, relup says so: see [Programs you already have](docs/adding-programs.md#programs-you-already-have).
+Once it knows which program you mean, `add` downloads and installs it straight away. If you already have it, relup says so: see [Programs you already have](docs/adding-programs.md#programs-you-already-have).
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `relup add <link \| owner/repo>` | Add a program and install it |
+| `relup add <name \| link \| owner/repo>` | Add a program and install it |
 | `relup list` | Show your programs and their versions, without asking GitHub |
 | `relup check` | Ask GitHub what's new; changes nothing |
 | `relup update [program…]` | Update the named programs, or all of them |
@@ -56,6 +58,8 @@ relup remove localsend
 | `relup unpin <program>` | Release a pinned program |
 | `relup skip <program> <version>` | Pass over one version |
 | `relup change <program>` | Change its settings: name, command, pre-releases, or only report new versions |
+| `relup watch [name \| link \| owner/repo]` | News of the projects you only watch; with a name, watch that one too |
+| `relup unwatch <name>` | Stop watching a project |
 | `relup info [program]` | Everything about a program; without one, about this system |
 | `relup log [program]` | What relup did lately, or everything it did with one program |
 | `relup token set`, `relup token remove` | Set or remove a GitHub token |
@@ -71,11 +75,7 @@ relup doesn't judge whether a project can be trusted: whoever controls a project
 
 ## Not there yet
 
-- Searching by name (`relup add localsend`)
-- Debian, Ubuntu, Linux Mint and Arch
-- A full-screen interface
-
-These are planned for 0.5.0, in that order.
+A full-screen interface is planned for 0.5.0.
 
 ## More documentation
 

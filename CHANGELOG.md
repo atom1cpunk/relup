@@ -4,6 +4,20 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.5.0-alpha.3] - 2027-01-01
+
+Search by name, a watch list, and four more families of systems. Once this version has changed your list of programs, earlier alphas can still show it, but not change it.
+
+### Added
+- **Debian, Ubuntu, Linux Mint, LMDE and Arch**, in their current releases, on x86_64. `.deb` packages go through `apt-get` and Arch packages through `pacman`, each with its own list of changes. Everything relup does on Fedora works there too.
+- **Search by name.** `relup add keepassxc` shows what GitHub finds, programs with a file for your system first, and you pick.
+- **The watch list.** `relup watch` shows the new releases of projects you only want news of; `relup watch <name>` adds one and `relup unwatch <name>` takes it off. A project with no file for your system goes there by itself when you `add` it.
+- **A link to one release** means that program and that version. If it isn't the newest, relup asks, installs it and pins it.
+- **Compressed programs**, `.gz` and `.bz2`, such as restic's.
+
+### Changed
+- **A project's own single file that would hide its package** is replaced by the package, after a question.
+
 ## [0.5.0-alpha.2] - 2026-12-31
 
 Repairs after the first alpha, and less that can go wrong. Fedora on x86_64 only for now. Once this version has changed your list of programs, `0.5.0-alpha.1` can still show it, but not change it.

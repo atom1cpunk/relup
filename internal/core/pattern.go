@@ -62,6 +62,21 @@ func FilePattern(name, ver string, t Target) string {
 	return pattern
 }
 
+// PatternFor is FilePattern for a file of version ver, which may not be the
+// newest: projects rename their files, so when the newest release has none that
+// the pattern describes, it returns the pattern of that release's own file of
+// the same kind, or "" when it has several, for update to ask.
+func PatternFor(name, ver string, newest Candidate, t Target) string {
+	pattern := FilePattern(name, ver, t)
+	switch {
+	case newest.File.Kind != KindOfFile(name), ChooseByPattern(assetNames(newest.Release), pattern, newest.Version, t).Found():
+		return pattern
+	case newest.File.File != "":
+		return FilePattern(newest.File.File, newest.Version, t)
+	}
+	return ""
+}
+
 // insidePath returns a program's path in the archive of version ver as relup
 // remembers it: with "{version}" wherever the version is a word of its own
 // ("tool-1.0/bin/tool"), so the same path in another version's archive gives

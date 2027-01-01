@@ -94,6 +94,38 @@ func TestAddOtherVersion(t *testing.T) {
 	}
 }
 
+// TestAddOlderRenamed checks that after a link to an older version, whose file
+// was named differently, the newest version is still found.
+func TestAddOlderRenamed(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		newest []string // the newest release's files
+		stdin  string   // the answer to update
+	}{
+		{"one file", []string{"tool_2_linux_amd64"}, ""},
+		{"several to choose from", []string{"tool_2_linux_amd64", "tool-lite_2_linux_amd64"}, "2\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.vars["PATH"] = w.dirs().Bin
+			newest := githubtest.Release{ID: 2, TagName: "v2", PublishedAt: testNow}
+			for i, name := range tt.newest {
+				newest.Assets = append(newest.Assets, githubtest.Asset{ID: int64(20 + i), Name: name, Data: []byte(script2)})
+			}
+			w.gh.AddRepo(githubtest.Repo{ID: 70, Owner: "o", Name: "tool", Releases: []githubtest.Release{newest,
+				{ID: 1, TagName: "v1", PublishedAt: testNow.Add(-time.Hour), Assets: []githubtest.Asset{{ID: 10, Name: "tool-linux-amd64", Data: []byte(script1)}}}}})
+			if code, stderr := w.answer("y\n", "add", toolTag+"v1"); code != exitOK {
+				t.Fatalf("add = %d, %q", code, stderr)
+			}
+			w.run("unpin", "tool")
+			code, stderr := w.answer(tt.stdin, "update")
+			if body, st := w.installed("tool"); code != exitOK || st.Version != "2" || body != script2 {
+				t.Errorf("update after unpin = %d, %q, version %q; want version 2", code, stderr, st.Version)
+			}
+		})
+	}
+}
+
 // TestAddOtherVersionThere checks a link to an older version when the
 // project's file is in place already.
 func TestAddOtherVersionThere(t *testing.T) {

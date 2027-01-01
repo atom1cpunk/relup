@@ -14,9 +14,9 @@ Programs are sorted by name. A `-` means "none" or "not known".
 
 ## Updating
 
-`relup update` updates every program that's installed; `relup update localsend gum` only those. relup downloads and checks everything first, then installs the single files, then the packages. Several packages go to `dnf` together, so there's one list and one question. If one program fails, the others still go on.
+`relup update` updates every program that's installed; `relup update localsend gum` only those. relup downloads and checks everything first, then installs the single files, then the packages. Several packages go to the system's package tool (`dnf`, `apt-get` or `pacman`) together, so there's one list and at most one question. If one program fails, the others still go on.
 
-If you answer no to `dnf`, those packages stay as they are, and relup says which versions you still have. To install only one of several, name it: `relup update gum`.
+If you answer no to it, those packages stay as they are, and relup says which versions you still have. To install only one of several, name it: `relup update gum`.
 
 A named program that isn't installed is offered. relup never replaces a version with an older one by itself.
 
@@ -49,7 +49,19 @@ It installs nothing. If relup asked which file to take and you want another one,
 
 ## Removing
 
-`relup remove <program>` asks one question: uninstall it, or stop tracking it and leave the program where it is. Uninstalling deletes the program and the menu entry and icon relup added; packages are removed with `dnf`. **Your settings and data are never touched.** A program that runs from its own folder has to be closed first.
+`relup remove <program>` asks one question: uninstall it, or stop tracking it and leave the program where it is. Uninstalling deletes the program and the menu entry and icon relup added; packages are removed with the system's package tool. **Your settings and data are never touched.** A program that runs from its own folder has to be closed first.
+
+## The watch list
+
+For projects you only want news of, such as an app for your phone. relup installs nothing for them and doesn't look at what you have.
+
+- **`relup watch localsend`** adds a project, by name, link or `owner/repo`. If it publishes both releases and pre-releases, relup asks whether to show the pre-releases too.
+- **`relup watch`** shows what was released since you last looked, then the other projects' latest releases: version, date and link.
+- **`relup unwatch localsend`** takes one off the list.
+
+A project that `add` finds no file for goes on the list by itself, and relup says so. A project is either watched or one of your programs: when you install a watched one, it leaves the list.
+
+GitHub is asked only when you open the list, never by `check` or `update`. Within an hour you see the same list again, with its age.
 
 ## Updating relup
 
@@ -63,25 +75,26 @@ relup writes down what it does: what you asked and answered, each download and i
 - **`relup log gum`** shows everything relup did with gum, even after you removed it.
 - **`--debug`**, with any command, adds more to the log: why a release and file were chosen, and each request to GitHub.
 
-When something fails, relup says where its log is, and for a package where `dnf`'s is. Your GitHub token is never logged, and only you can read the file. At 1 MB relup starts a new one and keeps the one before.
+When something fails, relup says where its log is, and for a package where the package tool's is. Your GitHub token is never logged, and only you can read the file. At 1 MB relup starts a new one and keeps the one before.
 
-relup doesn't see why `dnf` failed, so a no to `dnf` looks like any other failure in the log. A package that something else updated is logged as "changed outside relup" the next time relup changes or updates something.
+relup doesn't see why the package tool failed, so a no to its question looks like any other failure in the log. A package that something else updated is logged as "changed outside relup" the next time relup changes or updates something.
 
 ## Scripts
 
 Without a terminal, relup asks nothing. An ordinary question takes its default; anything that needs a person is skipped and reported.
 
-- **Packages are never installed or removed without a person**, because `dnf` asks for a password and a confirmation. Single files and archives are, except an AppImage that needs a package you don't have (see [AppImages](single-file-programs.md#appimages)).
-- **`--yes`** answers yes to ordinary questions, such as adding a menu entry. `relup remove --yes` uninstalls. It doesn't choose from a list, replace a file or link relup doesn't recognise, or accept a repository's new owner.
+- **Packages are never installed or removed without a person**, because they need root. Single files and archives are, except an AppImage that needs a package you don't have (see [AppImages](single-file-programs.md#appimages)).
+- **`--yes`** answers yes to ordinary questions, such as adding a menu entry. `relup remove --yes` uninstalls. It doesn't choose from a list (so scripts can't search by name), replace a file or link relup doesn't recognise, or accept a repository's new owner.
 - **`--quiet`** shows only errors, the final summary, and when an installed file had no digest.
 
-When the output is piped, `list`, `check` and `update` write one line per program, its fields separated by tabs, with no header:
+When the output is piped, `list`, `check`, `update` and `watch` write one line per program, its fields separated by tabs, with no header:
 
 | Command | Fields |
 |---|---|
 | `list` | name, repository, installed version, newest version, when it was checked |
 | `check` | name, installed version, newest version, status: `update`, `current`, `pinned`, `unknown`, `none`, `unclear` or `failed` |
 | `update` | name, version before, newest version, result: `updated`, `installed`, `current`, `pinned`, `none`, `unclear`, `skipped` or `failed` |
+| `watch` | repository, newest release, when it was published, its page, how many releases are new since the last look |
 
 Messages go to standard error, so they don't mix with these lines.
 

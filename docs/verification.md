@@ -22,7 +22,7 @@ relup reads no signatures, signing keys or checksum files, on purpose. Trusting 
 
 ## Care with your system
 
-- relup never runs as root. Only the package tool does, and it asks you first.
+- relup never runs as root. Only the package tool does, through `sudo`, `doas` or `run0`.
 - Names and versions from GitHub are checked before they become part of a path or a command, and control characters are removed before anything is shown.
 - Files are written under a temporary name and then renamed, so there's never half a program.
 - Your GitHub token is sent only to `api.github.com`, and never shown or logged.

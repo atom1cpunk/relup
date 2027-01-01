@@ -3,24 +3,38 @@
 Back to the [README](../README.md).
 
 ```bash
+relup add ripgrep
 relup add https://github.com/BurntSushi/ripgrep
 relup add BurntSushi/ripgrep
 ```
 
-Any link to the repository works, such as its releases page. relup finds the newest release, chooses the file for your system, downloads it, checks it and installs it. It doesn't ask first: adding a program means installing it. For a package, `dnf` still shows its list and asks.
+A name is searched for on GitHub (see below). Any link to the repository works, such as its releases page; a link to one release means [that release](#a-link-to-one-release). relup finds the newest release, chooses the file for your system, downloads it, checks it and installs it. It doesn't ask first: adding a program means installing it. For a package, your system's package tool still shows what it will change, and may ask (see [Packages](single-file-programs.md#packages)).
 
 If the download failed or you said no, the program stays on your list. Run the same `add` again to install it.
 
-Searching by name isn't there yet.
+## Searching by name
+
+`relup add keepassxc` shows GitHub's first ten results, and you pick one. There's no default: several projects can have the same name, so look at the owner. Programs with a file for your system come first; the others are marked, and so are archived projects. The name can have several words.
+
+Only a person can pick, so scripts need a link or `owner/repo`.
+
+## A link to one release
+
+A link to a release's page means the program that release is of, which matters when a repository publishes several. If it isn't the newest version, relup says which one is, and asks whether to install the older one. After a yes the program is pinned at that version: `update` leaves it alone until you run `relup unpin`. After a no nothing is installed.
+
+## When there's no file for your system
+
+If none of a project's recent releases has a file for your system, nothing is installed, and relup puts the project on [the watch list](using-relup.md#the-watch-list) instead.
 
 ## Which file
 
 relup only considers files for your system and processor. It takes the first of these that the release has:
 
-1. your system's package (`.rpm`)
+1. your system's package: `.rpm` on Fedora, `.deb` on Debian, Ubuntu and Mint, `.pkg.tar.zst` or `.pkg.tar.xz` on Arch
 2. a plain program
 3. an AppImage
 4. an archive
+5. a compressed program (`.gz` or `.bz2`)
 
 If several files suit equally, it asks. It remembers the choice as a name pattern (`KeePassXC-{version}-x86_64.AppImage`) and uses it for later releases. If an archive holds several programs, it remembers the one you picked too. When a later release no longer has your choice, relup asks again.
 
@@ -40,10 +54,11 @@ A program gets its own name, in relup and as a command: `rg` from ripgrep's arch
 
 ## Programs you already have
 
-- **A package that the project publishes too**, installed by relup 0.4.x, by hand or from Fedora: relup recognises it from the downloaded file, tracks it, and offers the newer version through `dnf` if there is one.
+- **A package that the project publishes too**, installed by relup 0.4.x, by hand or from your distribution: relup recognises it from the downloaded file, tracks it, and offers the newer version through the system's package tool if there is one.
 - **A file in `~/.local/bin`** that matches one of the project's recent releases: relup recognises it, says which version it is, and updates it if it's older.
+- **Such a file, when the project publishes a package too**: the file would hide the package's command, so relup asks whether to replace it with the package. The file goes once the package is installed. After a no nothing changes.
 - **Any other file there with that name**: relup asks before replacing it. `--yes` doesn't answer that question.
-- **A program installed elsewhere or in another way**, for example Fedora's package when the project publishes none: relup leaves it alone, and installs and tracks nothing. It says where the program is and, for a package, how to uninstall it. If you want GitHub's version, uninstall that one first, then add the program again.
+- **A program installed elsewhere or in another way**, for example your distribution's package when the project publishes none: relup leaves it alone, and installs and tracks nothing. It says where the program is and, for a package, how to uninstall it. If you want GitHub's version, uninstall that one first, then add the program again.
 
 ## If a project moves
 

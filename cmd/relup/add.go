@@ -258,6 +258,7 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		return a.fail("%v", err), ""
 	}
 	ch := search.Choice
+	newest := ch.Best
 	pin := tag != "" && ch.Found() && ch.Best.Release.Tag != tag
 	if pin {
 		linked, err := a.findLinked(ctx, s, p, t, full, tag)
@@ -297,7 +298,7 @@ func (a *app) add(ctx context.Context, args []string) (code int, notInstalled st
 		if code, done := a.answered(err); done {
 			return code, ""
 		}
-		p.FilePattern = core.FilePattern(asset.Name, ch.Best.Version, t)
+		p.FilePattern = core.PatternFor(asset.Name, ch.Best.Version, newest, t)
 		summary = fmt.Sprintf("%s, %s", ch.Best.Version, safetext.Line(asset.Name))
 	}
 
