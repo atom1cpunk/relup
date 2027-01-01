@@ -4,6 +4,12 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+- **When a project renames its file**, `check` shows the new version, and `update` asks whether the new file is the one you use. Before, relup stayed on the old version, and `check` said so only after three releases.
+
+### Fixed
+- A processor written straight after the system in a file's name (`LinuxARM64`) is read, so an ARM file is no longer offered on x86_64.
+
 ## [0.5.0-alpha.3] - 2027-01-01
 
 Search by name, a watch list, and four more families of systems. Once this version has changed your list of programs, earlier alphas can still show it, but not change it.

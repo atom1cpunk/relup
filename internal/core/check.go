@@ -317,6 +317,29 @@ func Matcher(p store.Program, t Target) func(github.Release, string) FileChoice 
 	}
 }
 
+// sameKind chooses a release's file of the kind of p's file, whatever its name.
+func sameKind(p store.Program, t Target, r github.Release, ver string) FileChoice {
+	return withoutCopies(r, ChooseFile(assetNames(r), ver, t, FileOptions{Only: KindOfFile(p.FilePattern)}))
+}
+
+// renamedMatcher is Matcher, but in a release with no file that p's pattern
+// describes, the user is to be asked about those of the same kind: projects
+// rename their files, and only the user knows which one is the program.
+func renamedMatcher(p store.Program, t Target) func(github.Release, string) FileChoice {
+	match := Matcher(p, t)
+	return func(r github.Release, ver string) FileChoice {
+		c := match(r, ver)
+		if c.Found() || p.FilePattern == "" {
+			return c
+		}
+		if c = sameKind(p, t, r, ver); c.File != "" {
+			c.Ask, c.File = []string{c.File}, ""
+		}
+		c.Renamed = c.Found()
+		return c
+	}
+}
+
 // withoutCopies leaves one of the files to ask about that are the same by
 // their digests, and nothing to ask when only one is left.
 func withoutCopies(r github.Release, c FileChoice) FileChoice {
@@ -363,7 +386,8 @@ type Check struct {
 	MovedTo string
 	// RenamedProduct is a product that may be this one under a new prefix.
 	RenamedProduct *Product
-	// Misses is how many recent releases had no matching file.
+	// Misses is how many recent releases had no file for the program, not
+	// even one to ask about.
 	Misses int
 }
 
@@ -373,7 +397,7 @@ type Check struct {
 func CheckProgram(ctx context.Context, s *github.Session, p store.Program, t Target, installed store.ProgramState) (Check, error) {
 	c := Check{Program: p, Installed: installed.Version, SelfUpdated: installed.Name != "" && installed.Version == ""}
 	opts := ReleaseOptions{Program: p.Name, Prefix: p.Product, Prereleases: p.Prereleases, Skipped: p.Skipped}
-	match := Matcher(p, t)
+	match := renamedMatcher(p, t)
 	search, err := FindRelease(ctx, s, p.RepoID, opts, match)
 	c.Search = search
 	if err != nil {
@@ -438,15 +462,12 @@ func movedTo(p store.Program, releases []github.Release) string {
 // release has several of that kind.
 func FindVersion(ctx context.Context, s *github.Session, p store.Program, t Target, ver string) (Check, error) {
 	match := Matcher(p, t)
-	sameKind := func(r github.Release, ver string) FileChoice {
-		return withoutCopies(r, ChooseFile(assetNames(r), ver, t, FileOptions{Only: KindOfFile(p.FilePattern)}))
-	}
 	other := false // the release's file isn't the pattern's
 	either := func(r github.Release, ver string) FileChoice {
 		c := match(r, ver)
 		other = !c.Found() && p.FilePattern != ""
 		if other {
-			return sameKind(r, ver)
+			return sameKind(p, t, r, ver)
 		}
 		return c
 	}
@@ -454,7 +475,7 @@ func FindVersion(ctx context.Context, s *github.Session, p store.Program, t Targ
 	if best := &search.Choice.Best; err == nil && best.File.File != "" {
 		either(best.Release, best.Version)
 		newest := ChooseRelease(search.FirstPage, ReleaseOptions{Prefix: p.Product, Prereleases: p.Prereleases}, match).Best
-		if other && newest.Version != "" && len(sameKind(newest.Release, newest.Version).Ask) > 0 {
+		if other && newest.Version != "" && len(sameKind(p, t, newest.Release, newest.Version).Ask) > 0 {
 			best.File = FileChoice{Ask: []string{best.File.File}, Kind: best.File.Kind}
 		}
 	}

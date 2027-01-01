@@ -431,13 +431,16 @@ type newProgram struct {
 }
 
 // pickFile returns the file of the release c to install, asking when several
-// suit this system. of names what the release is of.
+// suit this system or the program's file was renamed. of names what the release is of.
 func (a *app) pickFile(ctx context.Context, of string, c core.Candidate) (github.Asset, error) {
 	file := c.File.File
 	if file == "" {
 		question := fmt.Sprintf("%s %s has several files for this system. Which one?", of, c.Version)
-		if len(c.File.Ask) == 1 {
+		switch {
+		case len(c.File.Ask) == 1:
 			question = fmt.Sprintf("%s %s has no file named like the one you use. Is it this one?", of, c.Version)
+		case c.File.Renamed:
+			question = fmt.Sprintf("%s %s has no file named like the one you use. Which one is it?", of, c.Version)
 		}
 		i, err := a.choose(ctx, question, c.File.Ask)
 		if err != nil {

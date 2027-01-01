@@ -250,6 +250,8 @@ func checkStatus(c core.Check, err error, now time.Time) (string, string) {
 		status, word = "updates itself", "unknown"
 	case c.Update && c.Program.ReportOnly:
 		status, word = "new version on GitHub, only reported", "update"
+	case c.Update && ch.Best.File.Renamed:
+		status, word = "update available, its file has a new name", "update"
 	case c.Update:
 		status, word = "update available", "update"
 	case c.CantCompare:

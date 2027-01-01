@@ -39,6 +39,7 @@ Done by hand before each pre-release, with real releases from GitHub; automated 
 - [ ] [4] `relup change <program>` → offers only settings. A new name → `relup list` shows it; its command, files and menu entry stay as they were. A new command → the program starts by it.
 - [ ] [4] A program that updated itself, then `relup update` twice → none of its files change; relup says once that it only reports new versions now.
 - [ ] [4] Your own link at a program's command, then `relup update` → relup asks before replacing it; with `--yes` the program is skipped and named at the end, with the file, exit `3`; `relup remove` leaves the link.
+- [ ] [7] A program whose project renamed its file since the installed version → `relup check` says so; `relup update` asks about the new file; after Enter nothing changes; after a choice it's installed, and the next update doesn't ask.
 - [ ] [4] `relup skip <program> <version>` → that version isn't offered.
 - [ ] [4] Updating Zen while it runs → it keeps running; the old folder goes in a later run.
 - [ ] [4] Ctrl-C while a program is put in place → it finishes, then stops; exit `130`; `relup list` is right.

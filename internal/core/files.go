@@ -66,6 +66,9 @@ type FileChoice struct {
 	File string
 	Ask  []string
 	Kind Kind
+	// Renamed: none is named like the program's file so far, so the user is
+	// asked about the files in Ask, even a single one.
+	Renamed bool
 }
 
 // Found reports whether the release has a file for this system, chosen or
