@@ -349,3 +349,34 @@ func TestChooseFileOtherDistribution(t *testing.T) {
 		}
 	}
 }
+
+// Moonfin writes the processor straight after the system: "LinuxARM64".
+func TestChooseFileGluedProcessor(t *testing.T) {
+	var names []string
+	for _, a := range []string{"Linux", "LinuxARM64"} {
+		for _, e := range []string{"AppImage", "deb", "flatpak", "rpm", "snap", "tar.gz"} {
+			names = append(names, "Moonfin_"+a+"_v3.2.0."+e)
+		}
+	}
+	names = append(names, "Moonfin_WindowsARM64_v3.2.0.exe", "Moonfin_Windows_v3.2.0.exe", "Moonfin_macOS_v3.2.0.dmg")
+	for _, c := range []struct {
+		f              system.Format
+		id, arch, want string
+	}{
+		{system.RPM, "fedora", "amd64", "Moonfin_Linux_v3.2.0.rpm"},
+		{system.RPM, "fedora", "arm64", "Moonfin_LinuxARM64_v3.2.0.rpm"},
+		{system.Deb, "debian", "amd64", "Moonfin_Linux_v3.2.0.deb"},
+		{system.Deb, "debian", "arm64", "Moonfin_LinuxARM64_v3.2.0.deb"},
+		{system.Pacman, "arch", "amd64", "Moonfin_Linux_v3.2.0.AppImage"},
+		{system.Pacman, "arch", "arm64", "Moonfin_LinuxARM64_v3.2.0.AppImage"},
+	} {
+		got := ChooseFile(names, "3.2.0", Target{c.f, c.arch, system.OSRelease{ID: c.id}}, FileOptions{})
+		if got.File != c.want {
+			t.Errorf("%s %s: ChooseFile = %+v, want %s", c.id, c.arch, got, c.want)
+		}
+	}
+	got := ChooseFile([]string{"app-macosarm64.tar.gz", "app-windowsx64.tar.gz"}, "1", Target{system.RPM, "amd64", system.OSRelease{ID: "fedora"}}, FileOptions{})
+	if got.Found() {
+		t.Errorf("macOS/Windows only: ChooseFile = %+v, want none", got)
+	}
+}

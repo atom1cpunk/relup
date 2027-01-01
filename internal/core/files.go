@@ -357,7 +357,7 @@ var extPattern = regexp.MustCompile(`^[a-z0-9]*[a-z][a-z0-9]*$`)
 // tokens splits a lowercased name into words: at every character but
 // letters, digits and dots, and at dots not between two digits (so
 // "2.8.0" and "ubuntu24.04" stay whole). "x86_64", "x86-64", "arm-64" and
-// "64-bit" are joined back.
+// "64-bit" are joined back; "linuxarm64" is split into "linux" and "arm64".
 func tokens(lower string) []string {
 	var out []string
 	for _, part := range strings.FieldsFunc(lower, func(r rune) bool {
@@ -380,6 +380,7 @@ func tokens(lower string) []string {
 			out = append(out, part[start:])
 		}
 	}
+	out = splitGlued(out)
 	var joined []string
 	for i := 0; i < len(out); i++ {
 		if i+1 < len(out) {
@@ -393,6 +394,23 @@ func tokens(lower string) []string {
 		joined = append(joined, out[i])
 	}
 	return joined
+}
+
+// splitGlued splits a system's name from the processor written onto it:
+// "linuxarm64" is "linux" and "arm64".
+func splitGlued(toks []string) []string {
+	var out []string
+	for _, tok := range toks {
+		for i := 1; i < len(tok); i++ {
+			if (tok[:i] == "linux" || notLinux(tok[:i])) && archOf(tok[i:]) != "" {
+				out = append(out, tok[:i])
+				tok = tok[i:]
+				break
+			}
+		}
+		out = append(out, tok)
+	}
+	return out
 }
 
 func isDigit(c byte) bool { return '0' <= c && c <= '9' }
