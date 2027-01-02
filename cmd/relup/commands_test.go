@@ -306,7 +306,7 @@ func TestCheckTerminal(t *testing.T) {
 	if code := run(t.Context(), []string{"check"}, e); code != exitOK {
 		t.Fatalf("check = %d, %q", code, stderr.String())
 	}
-	want := "PROGRAM    INSTALLED  NEWEST  STATUS\nkeepassxc  -          2.8.0   installed version unknown\n"
+	want := "PROGRAM    INSTALLED  LATEST  STATUS\nkeepassxc  -          2.8.0   installed version unknown\n"
 	if stdout.String() != want {
 		t.Errorf("check in a terminal = %q, want %q", stdout.String(), want)
 	}

@@ -6,6 +6,7 @@ All notable changes to `relup` are listed here. The format follows [Keep a Chang
 
 ### Changed
 - **When a project renames its file**, `check` shows the new version, and `update` asks whether the new file is the one you use. Before, relup stayed on the old version, and `check` said so only after three releases.
+- `list` and `check` call the newest version `LATEST` in their column titles.
 
 ### Fixed
 - A processor written straight after the system in a file's name (`LinuxARM64`) is read, so an ARM file is no longer offered on x86_64.

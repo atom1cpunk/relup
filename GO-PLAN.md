@@ -39,7 +39,7 @@ These rules prevent accidents. They aren't more security layers.
 
 ### 3.1 Settings and records
 
-- `~/.config/relup/config.json`: tracked programs and the choices made for each, and the watch list. There are no global settings.
+- `~/.config/relup/config.json`: tracked programs and the choices made for each, the watch list, and the TUI's settings (§3.10). There are no other global settings.
 - `~/.local/state/relup/state.json`: what relup installed: version, kind, every path, the file's SHA-256, whether GitHub had a digest, and when; and which releases of the watched projects the user has seen.
 - `~/.cache/relup/`: saved GitHub answers and the temporary folder. It can be deleted at any time.
 - `~/.config/relup/token`: the optional GitHub token, readable by the user only. `GITHUB_TOKEN` wins when it's set.
@@ -150,12 +150,27 @@ Projects the user only wants news of, for any kind of device. relup installs and
 
 Current releases only: Fedora, Debian stable, Ubuntu (LTS and newest), Linux Mint and LMDE, Arch. x86_64 for now, with nothing that rules out arm64. The system is read from `/etc/os-release`. Every rule, feature and message is designed for all of them from the start, also while only Fedora can be tested (until phase 6).
 
+### 3.10 The TUI
+
+Decided so far (phase 7); the rest of its design is open (§8).
+
+- **Panels:** statistics, programs, details, watch list and activity (what relup is doing, or else its last actions). The number keys show or hide each; programs always stays.
+- **Layouts:** a layout is only the panels it starts with and the size of its logo. `v` steps through them: dashboard (all panels; the first one shown), focus (programs and details) and compact (programs, one line of statistics). Styles that need their own way around, such as tabs or a side menu, are left out, and so are layouts the user designs.
+- **Size:** everything follows the size of the window. Panels without room are left out until there is room again; the list of programs is usable down to 40 by 10 characters, and below that the TUI asks for a larger window.
+- **Colours:** dark blue, with the logo's blue and orange. Every status has a symbol and a word too.
+- **Logo:** relup's name in small dots (braille characters), four lines tall, fading from orange through cream to light blue. The version is in the top right corner, never part of the logo. In a low window the empty lines around it go first, and the statistics move beside it; only without room for it is the name written as ordinary text, in the same colours. There's no second drawing of it. Whether the dots are square or round is up to the terminal.
+- **Its movement:** the colours sway from side to side while relup is doing something, and are still otherwise, and always with `NO_COLOR`.
+- **Words:** "Latest" for the newest version, "Type" for what was installed (rpm package, AppImage, archive, single file), "watch list" in the statistics.
+- **Built for themes and other logos from the start:** every colour comes from one theme, which the screens only refer to by what it's for ("update", "pinned"), and the logo's picture and its movement are each chosen by name. 0.5.0 has one theme, one logo and one movement; adding another changes no screen.
+- **Settings of its own,** on a settings page in the TUI, saved with relup's other settings. They change only how the TUI looks and behaves, never what relup installs.
+
 ## 4. Later, not in 0.5.0
 
 Crash recovery records; checks for missing libraries and the Ubuntu sandbox; rolling builds; rollback; scheduled checks; man pages and shell completions; proxies; signatures; taking a project's AppImage or archive when its package is broken (to be looked at again if it happens). A second source besides GitHub: not planned.
 
 What leaving them out costs: after a crash or power cut in the middle of an install, relup may not have recorded a file it had just put in place; it then treats it as already installed (§3.3). A program that needs a missing library (other than what an AppImage needs for FUSE) installs but doesn't start. The log doesn't have the package tool's reason for a failure, can't tell the user's "no" to it from an error, and doesn't list other packages it added or removed.
 - **From a release candidate to the final version, on Debian and its relatives** (decided 2027-01-01: only if it becomes a problem). Some projects call their `.deb` of a release candidate `2.6.0-rc`, and dpkg takes that for newer than `2.6.0`. `check` then offers 2.6.0, but `update` leaves the release candidate until a higher version is out. The fix would be to trust relup's own comparison in this one case and give 2.6.0 to `apt-get`, which calls it a downgrade and asks.
+- **Themes for the TUI, and a choice of the logo's movement** (decided 2027-01-01): sway, flow, shine or still. They become choices on the TUI's settings page (§3.10).
 
 ## 5. How it's built
 
@@ -205,4 +220,4 @@ The first attempt spent phase 3 on signatures and keys. About 170 review finding
 
 ## 8. Open
 
-- The TUI's design, at the start of phase 7.
+- The rest of the TUI's design (§3.10): the screens for adding, finding, pinning and the other actions, the settings page and help, and a plain mode for terminals that can't show the dots. Its first settings, proposed: the layout, the logo's movement (while busy, or off) and plain symbols (automatic, or always).

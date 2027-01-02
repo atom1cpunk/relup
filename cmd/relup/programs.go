@@ -107,7 +107,7 @@ func cmdList(ctx context.Context, a *app, _ []string) int {
 		}
 		rows = append(rows, []string{p.Name, p.Owner + "/" + p.Repo, orNone(c.Installed), newest, checked})
 	}
-	if code := a.table([]string{"PROGRAM", "REPOSITORY", "INSTALLED", "NEWEST", "CHECKED"}, rows); code != exitOK {
+	if code := a.table([]string{"PROGRAM", "REPOSITORY", "INSTALLED", "LATEST", "CHECKED"}, rows); code != exitOK {
 		return code
 	}
 	return a.problems(problems)
@@ -208,7 +208,7 @@ func cmdCheck(ctx context.Context, a *app, _ []string) int {
 		}
 		notes = append(notes, checkNotes(a, c)...)
 	}
-	if code := a.table([]string{"PROGRAM", "INSTALLED", "NEWEST", "STATUS"}, rows); code != exitOK {
+	if code := a.table([]string{"PROGRAM", "INSTALLED", "LATEST", "STATUS"}, rows); code != exitOK {
 		return code
 	}
 	for _, n := range notes {
